@@ -766,6 +766,9 @@ class DesktopHost:
                 entry,
                 request.tool_name,
                 request.args,
+                reason=request.reason,
+                stage=request.stage,
+                rule_id=request.rule_id,
             ),
             on_ask_user=lambda request: self.ask_user(entry, request),
             on_local_command=lambda text: self._handle_local_command(entry, text),
@@ -1241,6 +1244,10 @@ class DesktopHost:
                 closed = True
                 self.page.pop_dialog()
 
+        def dismiss_dialog() -> None:
+            nonlocal closed
+            closed = True
+
         def confirm() -> None:
             close_dialog()
             self.page.run_task(self.remove_project, target)
@@ -1253,6 +1260,7 @@ class DesktopHost:
                 session_count=len(committed),
                 on_cancel=close_dialog,
                 on_confirm=confirm,
+                on_dismiss=dismiss_dialog,
             )
         )
 
@@ -1371,6 +1379,10 @@ class DesktopHost:
                 closed = True
                 self.page.pop_dialog()
 
+        def dismiss_dialog() -> None:
+            nonlocal closed
+            closed = True
+
         async def browse_parent() -> None:
             nonlocal parent_dir
             if self._picker is None:
@@ -1411,6 +1423,7 @@ class DesktopHost:
             on_submit=submit,
             on_cancel=close_dialog,
             on_update=self.page.update,
+            on_dismiss=dismiss_dialog,
         )
         self.page.show_dialog(dialog)
 
@@ -1945,6 +1958,10 @@ class DesktopHost:
         entry: _SessionEntry,
         name: str,
         args: dict[str, object],
+        *,
+        reason: str = "",
+        stage: str = "",
+        rule_id: str = "",
     ) -> str:
         """Ask the user to approve a tool call (deny or allow_once)."""
         async with self._modal_lock:
@@ -1959,18 +1976,26 @@ class DesktopHost:
             decision: asyncio.Future[str] = loop.create_future()
 
             closed = False
+            dismissed = False
 
             def close_dialog() -> None:
                 nonlocal closed
                 if not closed:
                     closed = True
-                    self.page.pop_dialog()
+                    if not dismissed:
+                        self.page.pop_dialog()
 
             def resolve(choice: str) -> None:
                 if decision.done():
                     return
                 decision.set_result(choice)
                 close_dialog()
+
+            def dismiss_dialog() -> None:
+                nonlocal dismissed
+                dismissed = True
+                if not decision.done():
+                    decision.set_result("deny")
 
             view = entry.session.snapshot()
             dialog = build_approval_dialog(
@@ -1979,6 +2004,10 @@ class DesktopHost:
                 args=args,
                 workspace=Path(view.workspace),
                 on_decision=resolve,
+                reason=reason,
+                stage=stage,
+                rule_id=rule_id,
+                on_dismiss=dismiss_dialog,
             )
             self.page.show_dialog(dialog)
             try:
@@ -2011,12 +2040,14 @@ class DesktopHost:
             response: asyncio.Future[views.AskUserResponse] = loop.create_future()
 
             closed = False
+            dismissed = False
 
             def close_dialog() -> None:
                 nonlocal closed
                 if not closed:
                     closed = True
-                    self.page.pop_dialog()
+                    if not dismissed:
+                        self.page.pop_dialog()
 
             def resolve(result: dict[str, object]) -> None:
                 if response.done():
@@ -2031,6 +2062,17 @@ class DesktopHost:
                 )
                 close_dialog()
 
+            def dismiss_dialog() -> None:
+                nonlocal dismissed
+                dismissed = True
+                resolve(
+                    {
+                        "answer": request.default_if_no_answer,
+                        "selected_option": None,
+                        "timed_out": True,
+                    }
+                )
+
             options = [
                 {"label": option.label, "detail": option.detail}
                 for option in request.options
@@ -2042,6 +2084,7 @@ class DesktopHost:
                 allow_free_text=request.allow_free_text,
                 default_if_no_answer=request.default_if_no_answer,
                 on_answer=resolve,
+                on_dismiss=dismiss_dialog,
             )
             self.page.show_dialog(dialog)
             try:

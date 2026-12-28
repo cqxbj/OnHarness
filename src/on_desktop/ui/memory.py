@@ -357,6 +357,13 @@ def MemoryPanel(
 
     memory_by_id = {str(item.id): item for item in memories}
 
+    def _close_deleted_edit() -> None:
+        if editing and editing not in memory_by_id:
+            set_editing(None)
+            set_status(("Memory no longer exists", True))
+
+    ft.use_effect(_close_deleted_edit, [editing, memories])
+
     def open_new(_e: object = None) -> None:
         set_editing("")
         set_content_seed("")
@@ -432,11 +439,15 @@ def MemoryPanel(
         if on_save is None:
             return
         memory_id = str(item.id)
+        next_pinned = not bool(item.pinned)
         message, is_error = on_save(
-            {"pinned": not bool(item.pinned)},
+            {"pinned": next_pinned},
             memory_id,
         )
         set_status((message, is_error))
+        if not is_error and editing == memory_id:
+            # Keep an open edit form in sync so Save cannot revert the toggle.
+            set_pinned_val(next_pinned)
 
     def handle_delete(memory_id: str) -> None:
         if on_delete is None:
@@ -579,8 +590,10 @@ def MemoryPanel(
         )
     ]
 
-    # Inline add / edit form.
-    if editing is not None:
+    # Inline add / edit form. A record deleted while its edit form is open
+    # closes via the effect above instead of morphing into "New memory" with
+    # a stale id.
+    if editing is not None and not (editing and editing not in memory_by_id):
         seeded = memory_by_id.get(editing) if editing else None
         content_field = compact_input(
             palette,

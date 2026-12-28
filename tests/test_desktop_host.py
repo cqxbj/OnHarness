@@ -281,6 +281,79 @@ async def test_desktop_host_memory_cache_invalidates_via_subscribe(tmp_path: Pat
             await host._shutdown()
 
 
+async def test_dialogs_do_not_pop_underlying_on_dismiss(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "desktop"
+    page = FakePage()
+
+    async with Engine(root) as engine:
+        engine.save_connection(
+            views.ConnectionInput(
+                name="Test",
+                provider="custom",
+                base_url="https://example.test/v1",
+                api_key="k",
+                default_model="m",
+            )
+        )
+
+        async def fake_list_models(_name: str, *, force: bool = False):
+            return ()
+
+        monkeypatch.setattr(engine, "list_models", fake_list_models)
+        host = DesktopHost(
+            page,  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            root / "desktop.json",
+            fallback_workspace=ws,
+        )
+        try:
+            await host.mount()
+            await host._open_session(ws)
+
+            # Approval dismissal resolves as deny without popping another dialog.
+            approval_task = asyncio.create_task(
+                host.confirm_tool(host.active, "shell", {"command": "ls"})
+            )
+            await asyncio.sleep(0.02)
+            approval_dialog = page.dialogs[-1]
+            approval_dialog.on_dismiss(None)
+            assert await asyncio.wait_for(approval_task, timeout=1.0) == "deny"
+            assert page.popped == 0
+
+            # Ask-user dismissal returns the default answer without popping.
+            ask_task = asyncio.create_task(
+                host.ask_user(
+                    host.active,
+                    views.AskUserRequest(
+                        question="Continue?",
+                        default_if_no_answer="fallback",
+                    ),
+                )
+            )
+            await asyncio.sleep(0.02)
+            ask_dialog = page.dialogs[-1]
+            ask_dialog.on_dismiss(None)
+            response = await asyncio.wait_for(ask_task, timeout=1.0)
+            assert response.answer == "fallback"
+            assert response.timed_out is True
+            assert page.popped == 0
+
+            # Model picker dismissal is handled locally, not via pop_dialog.
+            host.open_model_picker()
+            await asyncio.sleep(0.02)
+            picker_dialog = page.dialogs[-1]
+            picker_dialog.on_dismiss(None)
+            assert page.popped == 0
+        finally:
+            await host._shutdown()
+
+
 async def test_desktop_host_ask_user_returns_typed_response(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -364,7 +437,14 @@ async def test_desktop_host_confirm_tool_serializes_with_ask_user(
             await host.mount()
             await host._open_session(ws)
             t_confirm = asyncio.create_task(
-                host.confirm_tool(host.active, "shell", {"command": "ls"})
+                host.confirm_tool(
+                    host.active,
+                    "shell",
+                    {"command": "ls"},
+                    reason="configured shell rule confirm: ls*",
+                    stage="rule",
+                    rule_id="shell.confirm",
+                )
             )
             t_ask = asyncio.create_task(
                 host.ask_user(host.active, views.AskUserRequest(question="Continue?"))
@@ -372,6 +452,9 @@ async def test_desktop_host_confirm_tool_serializes_with_ask_user(
             await asyncio.sleep(0.02)
             # Only ONE modal may be visible on the window at a time.
             assert events_log == ["confirm_shown"]
+            assert confirm_cb["reason"] == "configured shell rule confirm: ls*"
+            assert confirm_cb["stage"] == "rule"
+            assert confirm_cb["rule_id"] == "shell.confirm"
             confirm_cb["on_decision"]("allow_once")
             assert await asyncio.wait_for(t_confirm, timeout=1.0) == "allow_once"
 
@@ -584,6 +667,212 @@ async def test_desktop_host_open_model_picker_works_imperatively(
             await host._shutdown()
 
 
+async def test_model_picker_preserves_context_above_window_max(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "desktop"
+    page = FakePage()
+
+    async with Engine(root) as engine:
+        engine.save_connection(
+            views.ConnectionInput(
+                name="Big",
+                provider="custom",
+                base_url="https://example.test/v1",
+                api_key="k",
+                default_model="big-model",
+                default_context_window=1_048_576,
+            )
+        )
+
+        async def fake_list_models(_name: str, *, force: bool = False):
+            return (
+                views.ModelOptionOutput("big-model", "Big Model", 1_048_576, True),
+            )
+
+        monkeypatch.setattr(engine, "list_models", fake_list_models)
+        host = DesktopHost(
+            page,  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            root / "desktop.json",
+            fallback_workspace=ws,
+        )
+        try:
+            await host.mount()
+            await host._open_session(ws)
+            host.set_session_connection(
+                "Big", model="big-model", context_window=1_048_576
+            )
+            host.open_model_picker()
+            await asyncio.sleep(0.02)
+            body = page.dialogs[-1].content.content.controls  # type: ignore[attr-defined]
+            footer = body[6].controls
+            footer[1].content.controls[1].controls[1].on_click(None)
+            assert host.session.snapshot().model == "big-model"
+            assert host.session.context_usage().context_window == 1_048_576
+
+            # Default picker: a stored default above 1M survives when metadata
+            # is unavailable, and manual entries stay capped at max_win.
+            engine.set_connection_default_model(
+                "Big", "big-model", context_window=2_000_000
+            )
+
+            async def failing_list_models(_name: str, *, force: bool = False):
+                raise RuntimeError("offline")
+
+            monkeypatch.setattr(engine, "list_models", failing_list_models)
+            host.open_default_model_picker("Big")
+            await asyncio.sleep(0.02)
+            def_body = page.dialogs[-1].content.content.controls  # type: ignore[attr-defined]
+            def_footer = def_body[6].controls
+            ctx_host = def_footer[1].content.controls[0]
+            ctx_host.content.on_click(None)
+            ctx_field = ctx_host.content
+            assert ctx_field.data == "selected_ctx"
+            ctx_field.value = "3000000"
+            ctx_field.on_change(SimpleNamespace(control=ctx_field))
+            def_footer[1].content.controls[1].controls[1].on_click(None)
+            assert def_body[6].controls[0].visible is True
+            assert "1,000,000" in def_body[6].controls[0].value
+            assert engine.connections()[0].default_context_window == 2_000_000
+
+            host.open_default_model_picker("Big")
+            await asyncio.sleep(0.02)
+            fresh_body = page.dialogs[-1].content.content.controls  # type: ignore[attr-defined]
+            fresh_body[6].controls[1].content.controls[1].controls[1].on_click(None)
+            assert engine.connections()[0].default_context_window == 2_000_000
+        finally:
+            await host._shutdown()
+
+
+async def test_model_picker_typed_id_and_context_reset(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "desktop"
+    page = FakePage()
+
+    async with Engine(root) as engine:
+        engine.save_connection(
+            views.ConnectionInput(
+                name="Test",
+                provider="custom",
+                base_url="https://example.test/v1",
+                api_key="k",
+                default_model="deepseek-chat",
+                default_context_window=200_000,
+            )
+        )
+
+        async def fake_list_models(_name: str, *, force: bool = False):
+            return (
+                views.ModelOptionOutput("deepseek-chat", "DeepSeek Chat", 200_000, True),
+                views.ModelOptionOutput("gpt-4o-mini", "GPT-4o mini", 128_000, False),
+            )
+
+        monkeypatch.setattr(engine, "list_models", fake_list_models)
+        host = DesktopHost(
+            page,  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            root / "desktop.json",
+            fallback_workspace=ws,
+        )
+        try:
+            await host.mount()
+            await host._open_session(ws)
+            host.set_session_connection(
+                "Test", model="deepseek-chat", context_window=200_000
+            )
+
+            # A typed ID that is a substring of a listed model applies the typed ID.
+            host.open_model_picker()
+            await asyncio.sleep(0.02)
+            body = page.dialogs[-1].content.content.controls  # type: ignore[attr-defined]
+            search_field = body[2]
+            search_field.value = "gpt-4o"
+            search_field.on_change(SimpleNamespace(control=search_field))
+            footer = body[6].controls
+            footer[1].content.controls[1].controls[1].on_click(None)
+            assert host.session.snapshot().model == "gpt-4o"
+            assert host.session.context_usage().context_window == 300_000
+
+            # Selecting a catalog model then typing a custom ID resets the
+            # carried-over context window to the custom model's default.
+            host.open_model_picker()
+            await asyncio.sleep(0.02)
+            body = page.dialogs[-1].content.content.controls  # type: ignore[attr-defined]
+            search_field = body[2]
+            search_field.value = "gpt-4o-mini"
+            search_field.on_change(SimpleNamespace(control=search_field))
+            rows = body[4].content.content.controls
+            rows[0].on_click(None)
+            search_field.value = "my-1m-model"
+            search_field.on_change(SimpleNamespace(control=search_field))
+            footer = body[6].controls
+            footer[1].content.controls[1].controls[1].on_click(None)
+            assert host.session.snapshot().model == "my-1m-model"
+            assert host.session.context_usage().context_window == 300_000
+        finally:
+            await host._shutdown()
+
+
+def test_build_connection_dialog_preserves_custom_base_url_on_preset_edit() -> None:
+    from on_desktop.ui.connections import build_connection_dialog
+    from on_desktop.ui.theme import build_palette
+
+    saved: list[tuple[dict[str, object], str | None, bool]] = []
+    presets = (
+        views.ProviderPresetOutput(
+            provider="openai",
+            provider_label="OpenAI",
+            base_url="https://api.openai.com/v1",
+            model_hint="",
+        ),
+        views.ProviderPresetOutput(
+            provider="custom",
+            provider_label="Custom",
+            base_url="",
+            model_hint="",
+        ),
+    )
+    existing = views.ConnectionOutput(
+        name="EU OpenAI",
+        provider="openai",
+        provider_label="OpenAI",
+        base_url="https://eu.api.openai.com/v1",
+        has_api_key=True,
+        is_default=True,
+        default_model="gpt-4o",
+        default_context_window=128_000,
+    )
+    dialog = build_connection_dialog(
+        build_palette("light"),
+        presets=presets,
+        existing=existing,
+        on_save=lambda conn, name, is_default: (
+            saved.append((conn, name, is_default)) or ("Saved", False)
+        ),
+        on_close=lambda: None,
+    )
+    col = dialog.content.content.controls  # type: ignore[attr-defined]
+    name_field = col[2].controls[1]
+    base_field = col[3].controls[1]
+    assert base_field.value == "https://eu.api.openai.com/v1"
+    assert base_field.read_only is True
+    name_field.value = "EU OpenAI (renamed)"
+    col[7].controls[1].controls[1].on_click(None)
+    assert saved[-1][0]["provider"] == "openai"
+    assert saved[-1][0]["base_url"] == "https://eu.api.openai.com/v1"
+    assert saved[-1][1] == "EU OpenAI"
+
+
 def test_build_connection_dialog_switches_provider_and_closes_once() -> None:
     from on_desktop.ui.connections import build_connection_dialog
     from on_desktop.ui.theme import build_palette
@@ -652,6 +941,23 @@ def test_build_connection_dialog_switches_provider_and_closes_once() -> None:
     assert saved[-1][2] is True
     dialog.on_dismiss(None)
     assert closed_count == 1
+
+    # Dismissing an open connection dialog must not pop the page dialog stack.
+    dismissed_calls = 0
+
+    def on_close_dismiss() -> None:
+        nonlocal dismissed_calls
+        dismissed_calls += 1
+
+    open_dialog = build_connection_dialog(
+        build_palette("light"),
+        presets=presets,
+        default_provider="opencode",
+        on_save=on_save,
+        on_close=on_close_dismiss,
+    )
+    open_dialog.on_dismiss(None)
+    assert dismissed_calls == 0
 
 
 async def test_delete_session_lands_on_blank_draft_and_ignores_draft(tmp_path: Path) -> None:

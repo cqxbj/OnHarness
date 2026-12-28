@@ -20,6 +20,10 @@ _DIALOG_WIDTH = 760
 _DIALOG_HEIGHT = 440
 _MAX_PREVIEW_BYTES = 1_000_000
 _DIFF_ROW_LIMIT = 80
+# SequenceMatcher is synchronous on the UI thread; cap its inputs so a huge
+# write/edit cannot freeze the window before the row limit can help.
+_MAX_DIFF_LINES = 2_000
+_MAX_DIFF_CHARS = 100_000
 
 
 def approval_title(name: str) -> str:
@@ -79,16 +83,29 @@ def _resolve(value: object, workspace: Path) -> Path | None:
         return None
 
 
-def _outside_paths(name: str, args: dict[str, object], workspace: Path) -> list[Path]:
+def _resolve_workspace(workspace: Path) -> Path | None:
+    try:
+        return workspace.resolve()
+    except (OSError, ValueError):
+        return None
+
+
+def _outside_paths(
+    name: str,
+    args: dict[str, object],
+    workspace: Path,
+    resolved_workspace: Path | None,
+) -> list[Path]:
     keys = ("path",) if name in ("read", "write", "edit", "glob", "grep") else ()
-    workspace = workspace.resolve()
     outside: list[Path] = []
     for key in keys:
         value = args.get(key)
         if not value:
             continue
         path = _resolve(value, workspace)
-        if path is not None and not path.is_relative_to(workspace):
+        if path is not None and (
+            resolved_workspace is None or not path.is_relative_to(resolved_workspace)
+        ):
             if path not in outside:
                 outside.append(path)
     return outside
@@ -264,6 +281,26 @@ def _side_by_side(
     left_label: str,
     right_label: str,
 ) -> ft.Control:
+    old_line_count = old_text.count("\n") + (1 if old_text else 0)
+    new_line_count = new_text.count("\n") + (1 if new_text else 0)
+    if (
+        len(old_text) + len(new_text) > _MAX_DIFF_CHARS
+        or old_line_count > _MAX_DIFF_LINES
+        or new_line_count > _MAX_DIFF_LINES
+    ):
+        return ft.Container(
+            bgcolor=palette.code_bg,
+            border_radius=8,
+            padding=ft.Padding.symmetric(horizontal=12, vertical=10),
+            content=ft.Text(
+                "Diff preview skipped: the change is too large to render "
+                f"({old_line_count:,} → {new_line_count:,} lines).",
+                size=palette.fs(11.5),
+                color=palette.yellow,
+                style=ft.TextStyle(height=1.45),
+                selectable=True,
+            ),
+        )
     old_lines = old_text.splitlines()
     new_lines = new_text.splitlines()
     rows: list[ft.Control] = []
@@ -504,10 +541,61 @@ def approval_content(
     name: str,
     args: dict[str, object],
     workspace: Path,
+    *,
+    reason: str = "",
+    stage: str = "",
+    rule_id: str = "",
 ) -> ft.Control:
     sections: list[ft.Control] = [_header(palette, name, args)]
+    if reason or rule_id or stage:
+        detail_controls: list[ft.Control] = []
+        if reason:
+            detail_controls.append(
+                ft.Text(
+                    reason,
+                    size=palette.fs(11.5),
+                    color=palette.text_secondary,
+                    style=ft.TextStyle(height=1.45),
+                    selectable=True,
+                )
+            )
+        meta_parts = [
+            part
+            for part in (
+                (f"rule {rule_id}" if rule_id else ""),
+                (f"stage {stage}" if stage else ""),
+            )
+            if part
+        ]
+        if meta_parts:
+            detail_controls.append(
+                ft.Text(
+                    " · ".join(meta_parts),
+                    size=palette.fs(10.5),
+                    font_family=MONO_FONT,
+                    style=mono_style(palette, size=10.5, color=palette.text_tertiary),
+                )
+            )
+        sections.append(
+            ft.Container(
+                content=ft.Column(detail_controls, spacing=2, tight=True),
+                bgcolor=palette.code_bg,
+                border_radius=6,
+                padding=ft.Padding.symmetric(horizontal=10, vertical=7),
+            )
+        )
 
-    for path in _outside_paths(name, args, workspace):
+    resolved_workspace = _resolve_workspace(workspace)
+    if resolved_workspace is None:
+        sections.append(
+            _warning(
+                "Could not verify the workspace path; treating targets as outside "
+                "the workspace.",
+                palette.yellow,
+                palette,
+            )
+        )
+    for path in _outside_paths(name, args, workspace, resolved_workspace):
         sections.append(
             _warning(
                 f"Targets a path outside the workspace: {format_workspace(path)}",

@@ -108,17 +108,59 @@ def McpPanel(
     working, set_working = ft.use_state(False)
     status, set_status = ft.use_state(empty_status)
 
-    fields_init: dict[str, ft.TextField] = {}
-    fields_ref = ft.use_ref(fields_init)
-    field_map = fields_ref.current or {}
-    fields_ref.current = field_map
+    # Draft values live in component state so typing or toggling anything
+    # re-renders with the latest text instead of resetting uncontrolled fields.
+    draft, set_draft = ft.use_state({})
 
     server_by_name = {str(item.name): item for item in servers}
+
+    def _timeout_text(timeout_s: float) -> str:
+        return str(int(timeout_s)) if timeout_s.is_integer() else str(timeout_s)
+
+    def _seed_draft(seed: Any | None) -> None:
+        if seed is None:
+            set_draft(
+                {
+                    "name": "",
+                    "timeout": _timeout_text(_DEFAULT_TIMEOUT_S),
+                    "command": "",
+                    "cwd": "",
+                    "args": "",
+                    "env": "",
+                    "url": "",
+                    "headers": "",
+                }
+            )
+            return
+        set_draft(
+            {
+                "name": str(seed.name),
+                "timeout": _timeout_text(float(seed.timeout_s)),
+                "command": str(seed.command) if seed.command else "",
+                "cwd": str(seed.cwd or ""),
+                "args": "\n".join(str(a) for a in seed.args),
+                "env": "\n".join(f"{k}={v}" for k, v in seed.env),
+                "url": str(seed.url) if seed.url else "",
+                "headers": "\n".join(f"{k}: {v}" for k, v in seed.headers),
+            }
+        )
+
+    def _field_change(key: str):
+        def _on_change(event: object) -> None:
+            control = getattr(event, "control", None)
+            value = str(getattr(control, "value", "") or "")
+            set_draft(lambda current: {**current, key: value})
+
+        return _on_change
+
+    def _draft_value(key: str) -> str:
+        return str(draft.get(key, "") or "")
 
     def open_new(_e: object = None) -> None:
         set_editing_target("")
         set_transport("stdio")
         set_enabled_val(False)
+        _seed_draft(None)
         set_form_nonce(lambda n: n + 1)
         set_status(empty_status())
 
@@ -126,6 +168,7 @@ def McpPanel(
         set_editing_target(str(srv.name))
         set_transport(str(srv.transport))
         set_enabled_val(bool(srv.enabled))
+        _seed_draft(srv)
         set_form_nonce(lambda n: n + 1)
         set_status(empty_status())
 
@@ -167,7 +210,7 @@ def McpPanel(
     async def handle_save(_e: object = None) -> None:
         if on_save_server is None or working:
             return
-        name = (field_map["name"].value or "").strip()
+        name = _draft_value("name").strip()
         if not name:
             set_status(("Server name is required", True))
             return
@@ -176,7 +219,7 @@ def McpPanel(
             set_status((f"Server '{name}' already exists", True))
             return
 
-        raw_timeout = (field_map["timeout"].value or "").strip()
+        raw_timeout = _draft_value("timeout").strip()
         try:
             timeout_s = float(raw_timeout) if raw_timeout else _DEFAULT_TIMEOUT_S
         except ValueError:
@@ -186,16 +229,16 @@ def McpPanel(
         selected_transport = transport if transport in transport_choices else "stdio"
         try:
             if selected_transport == "stdio":
-                command = (field_map["command"].value or "").strip()
+                command = _draft_value("command").strip()
                 if not command:
                     raise ValueError(f"stdio MCP server '{name}' requires command")
                 args = tuple(
                     line.strip()
-                    for line in (field_map["args"].value or "").splitlines()
+                    for line in _draft_value("args").splitlines()
                     if line.strip()
                 )
-                cwd_text = (field_map["cwd"].value or "").strip()
-                env = _parse_pairs(field_map["env"].value or "", "=", "Environment")
+                cwd_text = _draft_value("cwd").strip()
+                env = _parse_pairs(_draft_value("env"), "=", "Environment")
                 updated: dict[str, object] = {
                     "name": name,
                     "transport": "stdio",
@@ -207,10 +250,10 @@ def McpPanel(
                     "timeout_s": timeout_s,
                 }
             else:
-                url = (field_map["url"].value or "").strip()
+                url = _draft_value("url").strip()
                 if not url:
                     raise ValueError(f"{selected_transport} MCP server '{name}' requires url")
-                headers = _parse_pairs(field_map["headers"].value or "", ":", "Header")
+                headers = _parse_pairs(_draft_value("headers"), ":", "Header")
                 updated = {
                     "name": name,
                     "transport": selected_transport,
@@ -325,68 +368,68 @@ def McpPanel(
 
     # Compact 2-column inline Add / Edit form.
     if editing_target is not None:
-        seed = server_by_name.get(editing_target) if editing_target else None
-        seed_timeout = float(seed.timeout_s) if seed else _DEFAULT_TIMEOUT_S
-        timeout_default = str(int(seed_timeout)) if seed_timeout.is_integer() else str(seed_timeout)
-        seed_args = seed.args if seed else ()
-        seed_env = seed.env if seed else ()
-        seed_headers = seed.headers if seed else ()
-
         name_field = compact_input(
-            palette, "name", str(seed.name) if seed else "", hint="filesystem"
+            palette,
+            "name",
+            _draft_value("name"),
+            hint="filesystem",
+            on_change=_field_change("name"),
         )
-        timeout_field = compact_input(palette, "timeout", timeout_default, hint="60", mono=True)
+        timeout_field = compact_input(
+            palette,
+            "timeout",
+            _draft_value("timeout"),
+            hint="60",
+            mono=True,
+            on_change=_field_change("timeout"),
+        )
         command_field = compact_input(
             palette,
             "command",
-            str(seed.command) if seed else "",
+            _draft_value("command"),
             hint="npx / uvx",
             mono=True,
+            on_change=_field_change("command"),
         )
         cwd_field = compact_input(
             palette,
             "cwd",
-            str(seed.cwd or "") if seed else "",
+            _draft_value("cwd"),
             hint="/optional/working/dir",
             mono=True,
+            on_change=_field_change("cwd"),
         )
         args_field = compact_input(
             palette,
             "args",
-            "\n".join(str(a) for a in seed_args),
+            _draft_value("args"),
             hint="-y\n@modelcontextprotocol/server-filesystem",
             multiline=True,
+            on_change=_field_change("args"),
         )
         env_field = compact_input(
             palette,
             "env",
-            "\n".join(f"{k}={v}" for k, v in seed_env),
+            _draft_value("env"),
             hint="API_KEY=...",
             multiline=True,
+            on_change=_field_change("env"),
         )
         url_field = compact_input(
             palette,
             "url",
-            str(seed.url) if seed else "",
+            _draft_value("url"),
             hint="https://example.com/mcp",
             mono=True,
+            on_change=_field_change("url"),
         )
         headers_field = compact_input(
             palette,
             "headers",
-            "\n".join(f"{k}: {v}" for k, v in seed_headers),
+            _draft_value("headers"),
             hint="Authorization: Bearer ...",
             multiline=True,
-        )
-        field_map.update(
-            name=name_field,
-            timeout=timeout_field,
-            command=command_field,
-            cwd=cwd_field,
-            args=args_field,
-            env=env_field,
-            url=url_field,
-            headers=headers_field,
+            on_change=_field_change("headers"),
         )
 
         form_rows: list[ft.Control] = [
@@ -488,6 +531,7 @@ def McpPanel(
                                     "Enabled",
                                     enabled_val,
                                     set_enabled_val,
+                                    disabled=working,
                                 ),
                                 ft.Text(
                                     "Auto-runs in Build (not sandboxed)",

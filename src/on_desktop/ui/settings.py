@@ -117,6 +117,7 @@ def _field(
     password: bool = False,
     mono: bool = False,
     hint: str | None = None,
+    on_change: Callable[[object], None] | None = None,
 ) -> ft.TextField:
     return ft.TextField(
         label=label,
@@ -145,9 +146,9 @@ def _field(
         focused_border_color=palette.accent,
         focused_border_width=1.4,
         content_padding=ft.Padding.symmetric(horizontal=12, vertical=11),
-        # No state update on change: the handler exists so Flet keeps the
-        # instance's .value synced for the save handlers to read.
-        on_change=lambda _e: None,
+        # By default no state update on change: Flet keeps the live instance's
+        # .value synced for save handlers to read without re-rendering.
+        on_change=on_change or (lambda _e: None),
     )
 
 
@@ -293,24 +294,26 @@ def SettingsView(
     )
     compact_percent, set_compact_percent = ft.use_state(initial_compact)
 
-    # Live instances of the uncontrolled text fields, for save handlers.
-    # MutableRef.current is typed Optional; normalize it once per render.
-    field_map_init: dict[str, ft.TextField] = {}
-    fields = ft.use_ref(field_map_init)
-    field_map = fields.current or {}
-    fields.current = field_map
+    # Keep the preview-length draft in state so toggling other options (or a
+    # validation error) re-renders without resetting typed text.
+    preview_text, set_preview_text = ft.use_state(str(desktop.tool_result_preview_chars))
+
+    def _sync_preview() -> None:
+        set_preview_text(str(desktop.tool_result_preview_chars))
+
+    ft.use_effect(_sync_preview, [desktop.tool_result_preview_chars])
 
     preview_field = _field(
         palette,
         "Tool result preview (characters)",
-        str(desktop.tool_result_preview_chars),
+        preview_text,
         mono=True,
+        on_change=lambda e: set_preview_text(str(e.control.value or "")),
     )
-    field_map.update(preview=preview_field)
 
     def save_chat() -> None:
         try:
-            preview = int((field_map["preview"].value or "").strip())
+            preview = int(preview_text.strip())
         except ValueError:
             set_chat_status(("Preview must be an integer", True))
             return

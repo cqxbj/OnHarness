@@ -71,6 +71,7 @@ def build_connection_dialog(
     existing_name = str(existing.name) if is_edit else None
     existing_has_key = bool(existing.has_api_key) if is_edit else False
     is_current_default = bool(existing.is_default) if is_edit else False
+    existing_base = str(existing.base_url) if is_edit else ""
 
     start_provider = (
         str(existing.provider or "custom")
@@ -80,10 +81,17 @@ def build_connection_dialog(
     if start_provider not in preset_by_provider:
         start_provider = "custom" if "custom" in preset_by_provider else first_provider
 
+    def _base_for(provider_id: str) -> str:
+        # Preserve a stored non-default URL (regional/proxy subdomain) while
+        # editing unless the user switches to a different provider preset.
+        if is_edit and provider_id == start_provider and existing_base:
+            return existing_base
+        return _preset_base(provider_id)
+
     start_base = (
-        _preset_base(start_provider)
-        if start_provider != "custom"
-        else (str(existing.base_url) if is_edit else "")
+        existing_base
+        if is_edit and existing_base
+        else _base_for(start_provider)
     )
 
     state: dict[str, Any] = {
@@ -164,10 +172,13 @@ def build_connection_dialog(
         except Exception:  # noqa: BLE001 - dialog may already be detached
             pass
 
+    def _finish_close() -> None:
+        state["closed"] = True
+
     def _close() -> None:
         if state["closed"]:
             return
-        state["closed"] = True
+        _finish_close()
         on_close()
 
     def _sync_default_toggle() -> None:
@@ -226,7 +237,7 @@ def build_connection_dialog(
         state["provider"] = pid
         state["error"] = ""
         error_text.visible = False
-        base_field.value = _preset_base(pid)
+        base_field.value = _base_for(pid)
         _sync_provider()
         _safe_update()
 
@@ -242,7 +253,7 @@ def build_connection_dialog(
         pid = str(state["provider"])
         name = (name_field.value or "").strip()
         base_url = (
-            _preset_base(pid) if pid != "custom" else (base_field.value or "").strip()
+            (base_field.value or "").strip() if pid == "custom" else _base_for(pid)
         )
         api_key = (key_field.value or "").strip()
 
@@ -377,7 +388,9 @@ def build_connection_dialog(
                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
         ),
-        on_dismiss=lambda _e: _close(),
+        # Flet removes a dismissed dialog before invoking this handler; calling
+        # pop_dialog() here would close whatever dialog sits underneath.
+        on_dismiss=lambda _e: _finish_close(),
     )
     dialog_ref["dialog"] = dialog
     return dialog

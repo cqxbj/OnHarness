@@ -332,7 +332,11 @@ def build_model_picker_dialog(
         "usage_error_detail": "",
         "query": "",
         "form_error": "",
-        "ctx_value": str(min(max(1, initial_ctx), max_win)),
+        # Core supports windows above WINDOW_MAX; only manual entries without
+        # reported model metadata are capped at max_win.
+        "ctx_value": str(max(1, initial_ctx)),
+        "selected_ctx": str(max(1, initial_ctx)),
+        "ctx_manual": False,
         "ctx_editing": False,
         "req_id": 0,
         "usage_req_id": 0,
@@ -402,10 +406,13 @@ def build_model_picker_dialog(
         _sync_ctx_host()
         _safe_update()
 
-    ctx_field.on_change = lambda e: state.__setitem__(
-        "ctx_value",
-        str(getattr(getattr(e, "control", None), "value", "") or "").strip(),
-    )
+    def _on_ctx_edit(e: object) -> None:
+        state["ctx_value"] = str(
+            getattr(getattr(e, "control", None), "value", "") or ""
+        ).strip()
+        state["ctx_manual"] = True
+
+    ctx_field.on_change = _on_ctx_edit
     ctx_field.on_submit = _commit_ctx_edit
     ctx_field.on_blur = _commit_ctx_edit
 
@@ -432,6 +439,7 @@ def build_model_picker_dialog(
         eff_max = _effective_max_ctx()
         next_val = str(max(1, min(value, eff_max)))
         state["ctx_value"] = next_val
+        state["ctx_manual"] = True
         state["ctx_editing"] = False
         state["form_error"] = ""
         ctx_field.value = next_val
@@ -667,11 +675,14 @@ def build_model_picker_dialog(
             except Exception:  # noqa: BLE001
                 pass
 
+    def _finish_close() -> None:
+        state["closed"] = True
+        state["req_id"] += 1
+
     def _close() -> None:
         if state["closed"]:
             return
-        state["closed"] = True
-        state["req_id"] += 1
+        _finish_close()
         on_close()
 
     def _default_ctx_for(opt_id: str, reported_ctx: int | None) -> int:
@@ -698,6 +709,8 @@ def build_model_picker_dialog(
         )
         next_ctx = str(_default_ctx_for(opt_id, reported_ctx))
         state["ctx_value"] = next_ctx
+        state["selected_ctx"] = next_ctx
+        state["ctx_manual"] = False
         state["ctx_editing"] = False
         ctx_field.value = next_ctx
         _render_dynamic()
@@ -710,6 +723,8 @@ def build_model_picker_dialog(
         state["form_error"] = ""
         next_ctx = str(_default_ctx_for(model_id, _reported_ctx(model_id)))
         state["ctx_value"] = next_ctx
+        state["selected_ctx"] = next_ctx
+        state["ctx_manual"] = False
         state["ctx_editing"] = False
         ctx_field.value = next_ctx
         _render_dynamic()
@@ -777,24 +792,31 @@ def build_model_picker_dialog(
 
     def _apply(_e: object = None) -> None:
         raw_q = (search_field.value or "").strip()
-        model_id = str(state["selected_model"] or "").strip()
+        selected = str(state["selected_model"] or "").strip()
+        model_id = selected
+        typed_custom = False
         if raw_q and not state["picked_from_list"]:
-            has_match = any(
-                raw_q.casefold() in str(m.id).casefold()
-                or raw_q.casefold() in str(m.name).casefold()
-                for m in state["models"]
-            )
-            if not has_match:
-                model_id = raw_q
+            # Mirror the visible custom row: an unpicked query submits the
+            # typed ID verbatim instead of substring-matching a listed model.
+            model_id = raw_q
+            typed_custom = model_id.casefold() != selected.casefold()
         raw_ctx = str(
             (ctx_field.value if state["ctx_editing"] else state["ctx_value"]) or ""
         ).strip()
+        if typed_custom and not state["ctx_manual"]:
+            raw_ctx = str(_default_ctx_for(model_id, _reported_ctx(model_id)))
         if not model_id:
             state["form_error"] = "Select a model or type a model ID above"
             _render_form_error()
             _safe_update()
             return
-        eff_max = _effective_max_ctx(model_id)
+        reported = _reported_ctx(model_id)
+        if reported is not None:
+            limit: int | None = reported
+        elif state["ctx_manual"]:
+            limit = max_win
+        else:
+            limit = None
         window: int | None = None
         if raw_ctx:
             try:
@@ -804,8 +826,13 @@ def build_model_picker_dialog(
                 _render_form_error()
                 _safe_update()
                 return
-            if not (1 <= window <= eff_max):
-                state["form_error"] = f"Context window cannot exceed {eff_max:,}"
+            if window < 1:
+                state["form_error"] = "Context window must be at least 1"
+                _render_form_error()
+                _safe_update()
+                return
+            if limit is not None and window > limit:
+                state["form_error"] = f"Context window cannot exceed {limit:,}"
                 _render_form_error()
                 _safe_update()
                 return
@@ -1163,7 +1190,11 @@ def build_model_picker_dialog(
                 state["models"] = loaded_models
                 state["loading"] = False
                 reported = _reported_ctx()
-                if reported is not None:
+                if (
+                    reported is not None
+                    and not state["ctx_manual"]
+                    and (state["picked_from_list"] or not state["query"].strip())
+                ):
                     try:
                         cur_ctx = int(str(state["ctx_value"] or "").strip())
                     except ValueError:
@@ -1177,6 +1208,8 @@ def build_model_picker_dialog(
                     if not is_active_choice or cur_ctx <= 0 or cur_ctx > reported:
                         exact = str(reported)
                         state["ctx_value"] = exact
+                        state["selected_ctx"] = exact
+                        state["ctx_manual"] = False
                         state["ctx_editing"] = False
                         ctx_field.value = exact
                 _render_dynamic()
@@ -1208,8 +1241,10 @@ def build_model_picker_dialog(
         state["usage_req_id"] += 1
         state["query"] = ""
         state["form_error"] = ""
-        next_ctx = str(min(max(1, target_ctx), max_win))
+        next_ctx = str(max(1, target_ctx))
         state["ctx_value"] = next_ctx
+        state["selected_ctx"] = next_ctx
+        state["ctx_manual"] = False
         state["ctx_editing"] = False
         ctx_field.value = next_ctx
         search_field.value = ""
@@ -1223,6 +1258,16 @@ def build_model_picker_dialog(
         state["query"] = str(getattr(getattr(e, "control", None), "value", "") or "")
         state["picked_from_list"] = False
         state["form_error"] = ""
+        raw_q = state["query"].strip()
+        selected = str(state["selected_model"] or "").strip()
+        if not state["ctx_manual"]:
+            if raw_q and raw_q.casefold() != selected.casefold():
+                next_ctx = str(_default_ctx_for(raw_q, _reported_ctx(raw_q)))
+            else:
+                next_ctx = str(state["selected_ctx"])
+            state["ctx_value"] = next_ctx
+            state["ctx_editing"] = False
+            ctx_field.value = next_ctx
         _render_dynamic()
         _safe_update()
 
@@ -1354,7 +1399,9 @@ def build_model_picker_dialog(
                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
         ),
-        on_dismiss=lambda _e: _close(),
+        # Flet removes a dismissed dialog before invoking this handler; calling
+        # pop_dialog() here would close whatever dialog sits underneath.
+        on_dismiss=lambda _e: _finish_close(),
     )
     dialog_ref["dialog"] = dialog
     if default_conn:

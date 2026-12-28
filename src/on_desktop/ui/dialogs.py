@@ -139,6 +139,10 @@ def build_approval_dialog(
     args: dict[str, object],
     workspace: Path,
     on_decision: Callable[[str], None],
+    reason: str = "",
+    stage: str = "",
+    rule_id: str = "",
+    on_dismiss: Callable[[], None] | None = None,
 ) -> ft.AlertDialog:
     """Build the tool confirmation modal (Deny / Allow once)."""
     actions: list[ft.Control] = [
@@ -149,13 +153,22 @@ def build_approval_dialog(
             lambda _e: on_decision("allow_once"),
         ),
     ]
+    dismiss_action = on_dismiss or (lambda: on_decision("deny"))
     return _modal_dialog(
         palette,
         title=approval_title(name),
         title_bottom=8,
-        content=approval_content(palette, name, args, workspace),
+        content=approval_content(
+            palette,
+            name,
+            args,
+            workspace,
+            reason=reason,
+            stage=stage,
+            rule_id=rule_id,
+        ),
         actions=actions,
-        on_dismiss=lambda _e: on_decision("deny"),
+        on_dismiss=lambda _e: dismiss_action(),
     )
 
 
@@ -167,6 +180,7 @@ def build_ask_user_dialog(
     allow_free_text: bool,
     default_if_no_answer: str,
     on_answer: Callable[[dict[str, object]], None],
+    on_dismiss: Callable[[], None] | None = None,
 ) -> ft.AlertDialog:
     """Build the ask_user modal: option cards, optional free text, and default."""
 
@@ -271,12 +285,13 @@ def build_ask_user_dialog(
         width=520,
         content=ft.Column(children, spacing=12, tight=True, scroll=ft.ScrollMode.AUTO),
     )
+    dismiss_action = on_dismiss or answer_default
     return _modal_dialog(
         palette,
         title="Question",
         content=body,
         actions=actions,
-        on_dismiss=lambda _e: answer_default(),
+        on_dismiss=lambda _e: dismiss_action(),
     )
 
 
@@ -288,6 +303,7 @@ def build_remove_project_dialog(
     session_count: int,
     on_cancel: Callable[[], None],
     on_confirm: Callable[[], None],
+    on_dismiss: Callable[[], None] | None = None,
 ) -> ft.AlertDialog:
     """Confirm removing a project and its saved conversation records only."""
     plural = "s" if session_count != 1 else ""
@@ -343,7 +359,7 @@ def build_remove_project_dialog(
                 danger=True,
             ),
         ],
-        on_dismiss=lambda _e: on_cancel(),
+        on_dismiss=lambda _e: (on_dismiss or on_cancel)(),
     )
 
 
@@ -357,6 +373,7 @@ def build_new_project_dialog(
     on_submit: Callable[[str], None],
     on_cancel: Callable[[], None],
     on_update: Callable[[], None],
+    on_dismiss: Callable[[], None] | None = None,
 ) -> tuple[ft.AlertDialog, Callable[[str, str], None], Callable[[str], None]]:
     """Build the New project modal; returns (dialog, set_location, set_error)."""
     error_text = ft.Text(
@@ -490,6 +507,6 @@ def build_new_project_dialog(
             _outlined_button(palette, "Cancel", lambda _e: on_cancel(), subtle=True),
             _filled_button(palette, "Create project", handle_submit),
         ],
-        on_dismiss=lambda _e: on_cancel(),
+        on_dismiss=lambda _e: (on_dismiss or on_cancel)(),
     )
     return dialog, set_location, set_error
