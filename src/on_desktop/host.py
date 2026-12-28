@@ -517,7 +517,7 @@ class DesktopHost:
                     default_conn.default_context_window if default_conn is not None else 300_000
                 ),
                 title="OnHarness" if not projects else "New conversation",
-                skills=(),
+                skills=self.engine.skills(),
             )
         return UiState(
             **shared,
@@ -550,6 +550,27 @@ class DesktopHost:
     def _on_engine_change(self, domain: str) -> None:
         if domain == "memories":
             self._invalidate_memory_cache()
+        if domain in ("memories", "skills") and self._page == "settings":
+            self._schedule_settings_refresh()
+
+    def _schedule_settings_refresh(self) -> None:
+        """Refresh the open Settings view after an engine mutation.
+
+        Engine change notices can be emitted while another handler is still
+        running; coalesce the snapshot refresh onto the event loop instead of
+        re-rendering re-entrantly.
+        """
+        if self._closing or self._set_ui is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        loop.call_soon(self._deferred_settings_refresh)
+
+    def _deferred_settings_refresh(self) -> None:
+        if not self._closing:
+            self._refresh()
 
     def _invalidate_memory_cache(self) -> None:
         self._memory_cache_dirty = True
@@ -1736,6 +1757,10 @@ class DesktopHost:
             return
         self._page = "settings"
         self._settings_panel = panel
+        # The autocomplete overlay lives outside the render tree; dismiss it
+        # explicitly so it cannot float over Settings.
+        self._suggestions = None
+        self._render_dropdown()
         self._invalidate_memory_cache()
         self._refresh()
 
@@ -1856,7 +1881,11 @@ class DesktopHost:
             if 0 <= index < len(ids):
                 self.switch_session(ids[index])
             return
-        if self._suggestions is None or not self._suggestions.items:
+        if (
+            self._page != "chat"
+            or self._suggestions is None
+            or not self._suggestions.items
+        ):
             return
         key = e.key.lower().replace(" ", "")
         count = len(self._suggestions.items)

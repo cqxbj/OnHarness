@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -133,6 +134,122 @@ async def test_concurrent_tool_progress_and_saved_results(
             assert isinstance(group, ToolGroup)
             assert [call.id for call in group.calls] == [call_id or ""] * 2
             assert [call.output for call in group.calls] == ["alpha", "beta"]
+        finally:
+            await host._shutdown()
+
+
+async def test_desktop_host_snapshot_lists_user_skills_without_active_session(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "desktop"
+    async with Engine(root) as engine:
+        engine.save_skill(
+            views.SkillInput(name="demo", description="User demo", body="Body", scope="user")
+        )
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            root / "desktop.json",
+            fallback_workspace=tmp_path,
+        )
+        try:
+            await host.mount()
+            assert host._active_id == ""
+            snap = host._snapshot()
+            assert [(skill.name, skill.scope) for skill in snap.skills] == [("demo", "user")]
+        finally:
+            await host._shutdown()
+
+
+async def test_desktop_host_settings_refreshes_on_memory_and_skill_changes(
+    tmp_path: Path,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "desktop"
+    async with Engine(root) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            root / "desktop.json",
+            fallback_workspace=ws,
+        )
+        snapshots: list[Any] = []
+
+        def set_ui(update: Any) -> None:
+            snapshots.append(update(host.snapshot))
+
+        try:
+            await host.mount()
+            host.bind_ui(
+                set_ui=set_ui,
+                set_transcript=lambda _fn: None,
+                set_desktop=lambda _cfg: None,
+                set_core=lambda _cfg: None,
+                set_seed=lambda _fn: None,
+            )
+            host.open_settings(panel="memory")
+            snapshots.clear()
+
+            engine.save_memory(views.MemoryInput(content="Keep this note"))
+            await asyncio.sleep(0)
+            assert any(
+                "Keep this note" in [row.content for row in snap.memories]
+                for snap in snapshots
+            )
+
+            snapshots.clear()
+            engine.save_skill(views.SkillInput(name="demo", description="d", body="b"))
+            await asyncio.sleep(0)
+            assert any(
+                [skill.name for skill in snap.skills] == ["demo"] for snap in snapshots
+            )
+        finally:
+            await host._shutdown()
+
+
+async def test_desktop_host_open_settings_dismisses_autocomplete(tmp_path: Path) -> None:
+    from on_desktop.state.ui_state import Suggestion, Suggestions
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "desktop"
+    page = FakePage()
+    suggestions = Suggestions(
+        "command",
+        "/",
+        (Suggestion("/help  ·  help", "help", True),),
+    )
+    async with Engine(root) as engine:
+        host = DesktopHost(
+            page,  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            root / "desktop.json",
+            fallback_workspace=ws,
+        )
+        try:
+            await host.mount()
+            await host._open_session(ws)
+            host._suggestions = suggestions
+            host._composer_text = "/"
+            host._highlight = 0
+            host._render_dropdown()
+            assert host._dropdown is not None
+            assert host._dropdown in page.overlay
+
+            host.open_settings()
+            assert host._suggestions is None
+            assert host._dropdown is None
+            assert host._suggestions_open is False
+            assert page.overlay == []
+
+            # Arrow navigation only drives the chat autocomplete, never Settings.
+            host._suggestions = suggestions
+            host._on_keyboard(SimpleNamespace(key="ArrowDown", meta=False, ctrl=False))
+            assert host._highlight == 0
         finally:
             await host._shutdown()
 
