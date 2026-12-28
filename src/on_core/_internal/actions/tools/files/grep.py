@@ -17,6 +17,7 @@ from .._base import Tool, ToolMode, absolute_path
 from ._lines import BinaryFile, ScanCancelled, iter_file_lines
 
 GREP_DEFAULT_LIMIT = 100  # default max matching lines returned by grep
+GREP_MAX_LIMIT = 10_000  # hard cap on matching lines returned by grep
 GREP_MAX_LINE_CHARS = 300  # truncate long grep previews
 # Search budget per line. Lines longer than this are matched only up to the
 # cap and the file is reported as "partially searched": silently missing the
@@ -132,6 +133,7 @@ def grep_files(
         raise ValueError("limit must be an integer")
     if limit < 1:
         raise ValueError("limit must be >= 1")
+    limit = min(limit, GREP_MAX_LIMIT)
 
     flags = 0 if caseSensitive else re.IGNORECASE
     try:
@@ -321,7 +323,8 @@ GREP_TOOL = Tool(
             "limit": {
                 "type": "integer",
                 "minimum": 1,
-                "description": f"Max matches (default {GREP_DEFAULT_LIMIT}).",
+                "maximum": GREP_MAX_LIMIT,
+                "description": f"Max matches (default {GREP_DEFAULT_LIMIT}, max {GREP_MAX_LIMIT}).",
             },
         },
         "required": ["pattern", "path"],

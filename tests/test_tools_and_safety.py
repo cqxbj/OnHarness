@@ -13,7 +13,11 @@ import pytest
 from on_core import Engine
 from on_core._internal.actions.tools.files._line_endings import detect_uniform_file_newline
 from on_core._internal.actions.tools.files.edit import edit_file, write_file
-from on_core._internal.actions.tools.files.grep import grep_files
+from on_core._internal.actions.tools.files.grep import (
+    GREP_MAX_LIMIT,
+    GREP_TOOL,
+    grep_files,
+)
 from on_core._internal.actions.tools.shell._executor import run_local_shell
 from on_core._internal.actions.tools.web._fetch import (
     MAX_REDIRECTS,
@@ -446,6 +450,19 @@ def test_grep_and_write_do_not_block_on_fifo_or_non_regular_files(tmp_path: Path
     # write through a symlink to a regular file still works.
     write_file(str(regular_link), "updated\n")
     assert regular.read_text(encoding="utf-8") == "updated\n"
+
+
+def test_grep_clamps_limit_to_max_limit(tmp_path: Path) -> None:
+    limit_schema = GREP_TOOL.parameters["properties"]["limit"]
+    assert limit_schema["maximum"] == GREP_MAX_LIMIT
+    assert f"max {GREP_MAX_LIMIT}" in limit_schema["description"]
+
+    target = tmp_path / "many.txt"
+    target.write_text("needle\n" * (GREP_MAX_LIMIT + 5), encoding="utf-8")
+
+    out = grep_files("needle", str(target), limit=1_000_000_000)
+    assert out.startswith(f"Found {GREP_MAX_LIMIT} matches\n")
+    assert f"showing first {GREP_MAX_LIMIT} results" in out
 
 
 async def test_large_tool_output_spills_to_outputs_dir(tmp_path: Path) -> None:
