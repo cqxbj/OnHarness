@@ -847,16 +847,16 @@ class Engine:
 
         Returns:
             :class:`views.RestoreSessionsOutput` containing:
-            - ``sessions``: ``tuple[views.RestoredSessionOutput, ...]`` in creation
-              order, each pairing a live ``Session`` handle with the host
-              ``metadata`` passed to :meth:`save_session`.
+            - ``sessions``: ``tuple[views.RestoredSessionOutput, ...]`` ordered
+              most recently created first, each pairing a live ``Session``
+              handle with the host ``metadata`` passed to :meth:`save_session`.
             - ``warnings``: ``tuple[str, ...]`` of non-fatal restore notices.
         """
         self._require_running()
         fallback = Path(fallback_workspace).expanduser() if fallback_workspace is not None else None
         warnings: list[str] = []
         sessions_dir = self._paths.sessions_dir
-        order = _session_store.read_index(sessions_dir, warnings)
+        order = _session_store.discover_session_ids(sessions_dir)
         sessions: list[views.RestoredSessionOutput] = []
 
         for session_id in order:
@@ -896,12 +896,11 @@ class Engine:
         session: Session | str,
         metadata: Mapping[str, object] | None = None,
     ) -> None:
-        """Atomically persist one tracked idle primary session and keep creation order in sync.
+        """Atomically persist one tracked idle primary session.
 
-        Writes the session record **first** and updates ``index.json``
-        **second** so a crash between writes never leaves the index pointing at
-        a missing record. New sessions are automatically appended to the end of
-        the saved creation order; already-indexed sessions keep their position.
+        Sessions are discovered directly from disk in most-recently-created
+        order (using each record's preserved ``created_at`` timestamp), so
+        there is no shared ``index.json`` file to drift or corrupt.
 
         Args:
             session: A live primary :class:`Session` owned by this ``Engine``,
@@ -929,14 +928,12 @@ class Engine:
         )
 
     def delete_session(self, session_id: str) -> None:
-        """Delete one persisted session and remove it from the saved index.
+        """Delete one persisted session from disk.
 
         Refuses deletion while a tracked live session is actively running a
-        turn. Updates ``index.json`` **first** and deletes the record file
-        **second** so a crash between writes never leaves the index pointing at
-        a deleted record. Missing record files are ignored. Deleting does not
-        close or detach a live :class:`Session`; callers that own one should
-        close it separately.
+        turn. Missing record files are ignored. Deleting does not close or
+        detach a live :class:`Session`; callers that own one should close it
+        separately.
 
         Args:
             session_id: Persisted session id string.

@@ -155,6 +155,7 @@ class _SessionEntry:
     busy: bool = False
     unseen: bool = False
     last_active_at: float = 0.0
+    created_seq: int = 0
     activity_started: float | None = None
     activity_last_seconds: int | None = None
     work_finished_seconds: int | None = None
@@ -208,13 +209,17 @@ class DesktopHost:
         self.engine = engine
         self._entries: dict[str, _SessionEntry] = {}
         self._active_id = ""
-        for item in restored:
+        self._next_created_seq = 1
+        for seq, item in enumerate(reversed(restored), start=1):
+            # Restored items arrive newest-created first; assign higher seq to newer ones.
+            self._next_created_seq = seq + 1
             self._register_entry(
                 item.session,
                 transcript=item.transcript,
                 title=item.title,
                 last_active_at=item.last_active_at,
                 persisted=True,
+                created_seq=seq,
             )
         self.desktop_config = desktop_config
         self.desktop_path = desktop_path
@@ -290,7 +295,11 @@ class DesktopHost:
         last_active_at: float | None = None,
         draft: bool = False,
         persisted: bool = False,
+        created_seq: int | None = None,
     ) -> _SessionEntry:
+        if created_seq is None:
+            created_seq = self._next_created_seq
+            self._next_created_seq += 1
         entry = _SessionEntry(
             session=session,
             transcript=transcript if transcript is not None else Transcript([]),
@@ -298,6 +307,7 @@ class DesktopHost:
             last_active_at=(last_active_at if last_active_at is not None else time.time()),
             draft=draft,
             persisted=persisted,
+            created_seq=created_seq,
         )
         entry.stream = TranscriptStream(lambda mutator: self._apply_transcript(entry, mutator))
         self._entries[session.session_id] = entry
@@ -475,7 +485,12 @@ class DesktopHost:
         projects: list[ProjectItem] = []
         for key in ordered_keys:
             ws_path = Path(key)
-            proj_tabs = tuple(sessions_by_key.get(key, ()))
+            proj_tabs = tuple(
+                sorted(
+                    sessions_by_key.get(key, ()),
+                    key=lambda tab: (-self._entries[tab.id].created_seq, tab.id),
+                )
+            )
             projects.append(
                 ProjectItem(
                     name=ws_path.name or key,

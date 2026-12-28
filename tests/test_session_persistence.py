@@ -68,36 +68,52 @@ async def test_session_persistence_order_restore_dedup_and_fallback(tmp_path: Pa
         engine.save_session(s2, metadata={"title": "Second"})
         id1, id2 = s1.session_id, s2.session_id
 
+        # Set deterministic created_at values so s2 sorts before s1
+        # (most recently created first), even after s1 is updated later.
+        sessions_root = _persistence.sessions_dir()
+        for sid, ts in ((id1, 1_000.0), (id2, 2_000.0)):
+            rec_path = _store.record_path(sessions_root, sid)
+            rec = json.loads(rec_path.read_text(encoding="utf-8"))
+            rec["created_at"] = ts
+            rec_path.write_text(json.dumps(rec), encoding="utf-8")
+        engine.save_session(s1, metadata={"title": "First (updated)"})
+        s1_saved = json.loads(_store.record_path(sessions_root, id1).read_text(encoding="utf-8"))
+        assert s1_saved["created_at"] == 1_000.0
+
         # Restoring while live reuses the existing handles instead of duplicating.
         result = engine.restore_sessions()
         assert isinstance(result, views.RestoreSessionsOutput)
         assert result.warnings == ()
-        assert [item.session for item in result.sessions] == [s1, s2]
+        assert [item.session for item in result.sessions] == [s2, s1]
 
-    # Inject a corrupt record into the index; restore must skip it with a warning.
-    sessions_root = _persistence.sessions_dir()
+    # Inject a corrupt record and a legacy/newer-version index.json; restore
+    # skips the bad record with a warning and leaves index.json untouched.
     bad_id = "f" * 32
     bad_path = _store.record_path(sessions_root, bad_id)
     bad_path.parent.mkdir(parents=True, exist_ok=True)
     bad_path.write_text("{not valid json", encoding="utf-8")
-    idx_path = _store.index_path(sessions_root)
-    idx_data = json.loads(idx_path.read_text(encoding="utf-8"))
-    idx_data["order"].append(bad_id)
-    idx_path.write_text(json.dumps(idx_data), encoding="utf-8")
+    idx_path = sessions_root / "index.json"
+    legacy_index = json.dumps({"version": 999, "order": ["future"]})
+    idx_path.write_text(legacy_index, encoding="utf-8")
 
     # Remove ws_b so fallback_workspace is exercised.
     ws_b.rmdir()
 
     async with Engine() as reopened:
         result = reopened.restore_sessions(fallback_workspace=fallback)
-        assert [item.session.session_id for item in result.sessions] == [id1, id2]
-        assert [item.metadata["title"] for item in result.sessions] == ["First", "Second"]
-        assert Path(result.sessions[1].session.snapshot().workspace) == fallback.resolve()
+        assert [item.session.session_id for item in result.sessions] == [id2, id1]
+        assert [item.metadata["title"] for item in result.sessions] == ["Second", "First (updated)"]
+        assert Path(result.sessions[0].session.snapshot().workspace) == fallback.resolve()
         assert any(bad_id in w for w in result.warnings)
 
+        # Saving and deleting never create, overwrite, or depend on index.json.
+        s3 = reopened.create_session(ws_a)
+        reopened.save_session(s3, metadata={"title": "Third"})
+        assert idx_path.read_text(encoding="utf-8") == legacy_index
+
         reopened.delete_session(id1)
-        remaining_order = json.loads(idx_path.read_text(encoding="utf-8"))["order"]
-        assert id1 not in remaining_order
+        assert not _store.record_path(sessions_root, id1).exists()
+        assert idx_path.read_text(encoding="utf-8") == legacy_index
 
 
 async def test_turn_queue_cancelling_local_command_resolves_future() -> None:
@@ -231,3 +247,29 @@ async def test_close_during_session_start_hook_keeps_session_closed(
         assert SessionStopHookEvent not in emitted_types
         with pytest.raises(RuntimeError, match="closed"):
             session.submit("hello")
+
+
+def test_write_json_handles_unpaired_surrogates_and_preserves_error_types(
+    tmp_path: Path,
+) -> None:
+    # Normal Unicode stays readable UTF-8.
+    normal = tmp_path / "normal.json"
+    _persistence.write_json(normal, {"msg": "你好"})
+    assert '"你好"' in normal.read_text(encoding="utf-8")
+
+    # Unpaired surrogates fall back to JSON \uXXXX escapes and round-trip losslessly.
+    surrogate = tmp_path / "surrogate.json"
+    payload = {"msg": "bad \ud800 and \udcff name", "key_\ud801": "ok"}
+    _persistence.write_json(surrogate, payload)
+    assert _persistence.read_json_object(surrogate) == payload
+
+    # Serialization failures keep their original TypeError/ValueError classes.
+    bad_type = tmp_path / "bad_type.json"
+    with pytest.raises(TypeError, match="could not serialize bad_type.json"):
+        _persistence.write_json(bad_type, {"bad": {1, 2}})
+
+    cycle: dict[str, object] = {}
+    cycle["self"] = cycle
+    bad_value = tmp_path / "bad_value.json"
+    with pytest.raises(ValueError, match="could not serialize bad_value.json"):
+        _persistence.write_json(bad_value, cycle)

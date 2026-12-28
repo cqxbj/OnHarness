@@ -6,20 +6,19 @@ unchanged turns keep their object identity and ``ft.memo`` skips them. This
 module has no Flet dependency -- it is testable as plain state logic.
 
 Turn-loop rules:
-  * one assistant block owns a turn's tool loop; intermediate replies fold
+  * one assistant block owns each uninterrupted tool loop; intermediate replies fold
     into it as committed segments, tool runs nest inside it in time order;
   * write/edit calls never join a run -- each owns a card so the
     change itself stays readable in the transcript;
   * the final answer keeps its own card;
-  * user messages are turn boundaries; notes may appear inside a turn
-    without splitting active tool calls or streaming replies.
+  * notes split visible blocks but keep pending calls in the current turn.
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 STREAM_INTERVAL_SECONDS = 0.05
 
@@ -83,6 +82,8 @@ Item = UserItem | NoteItem | AssistantItem
 class Transcript:
     items: list[Item]
     next_id: int = 1
+    # Transient turn boundary. Restored transcripts are idle and compare by saved content.
+    active_start: int | None = field(default=None, compare=False, repr=False)
 
 
 # ---------------------------------------------------------------------------
@@ -91,39 +92,32 @@ class Transcript:
 # ---------------------------------------------------------------------------
 
 
-def _turn_start(items: list[Item]) -> int:
-    """Index just past the last user message (the current turn)."""
-    for i in range(len(items) - 1, -1, -1):
-        if isinstance(items[i], UserItem):
-            return i + 1
-    return 0
-
-
-def _finalize_live(item: AssistantItem) -> AssistantItem | None:
-    """Commit an open streaming segment, returning None for an empty card."""
-    live = item.live
-    assert live is not None
-    if live.thinking.strip() or live.answer.strip():
-        return replace(item, body=[*item.body, replace(live, done=True)], live=None)
-    if item.body:
-        return replace(item, live=None)
-    return None
+def _turn_start(t: Transcript) -> int:
+    return len(t.items) if t.active_start is None else t.active_start
 
 
 def add_user(t: Transcript, text: str) -> Transcript:
-    # No loop state to reset: the boundary IS the user item.
-    return replace(t, items=[*t.items, UserItem(t.next_id, text)], next_id=t.next_id + 1)
+    return replace(
+        t, items=[*t.items, UserItem(t.next_id, text)], next_id=t.next_id + 1, active_start=None
+    )
+
+
+def _finish_reply(items: list[Item]) -> None:
+    """Commit the trailing stream before appending a notice or completing the turn."""
+    last = items[-1] if items else None
+    if isinstance(last, AssistantItem) and last.live is not None:
+        live = last.live
+        if live.thinking.strip() or live.answer.strip():
+            items[-1] = replace(last, body=[*last.body, replace(live, done=True)], live=None)
+        elif not last.body:
+            items.pop()
+        else:
+            items[-1] = replace(last, live=None)
 
 
 def add_note(t: Transcript, text: str) -> Transcript:
     items = list(t.items)
-    last = items[-1] if items else None
-    if isinstance(last, AssistantItem) and last.live is not None:
-        finalized = _finalize_live(last)
-        if finalized is None:
-            items.pop()
-        else:
-            items[-1] = finalized
+    _finish_reply(items)
     items.append(NoteItem(t.next_id, text))
     return replace(t, items=items, next_id=t.next_id + 1)
 
@@ -145,7 +139,7 @@ def _stream(t: Transcript, kind: str, delta: str) -> Transcript:
             answer=delta if kind == "answer" else "",
         ),
     )
-    return replace(t, items=[*t.items, item], next_id=t.next_id + 2)
+    return replace(t, items=[*t.items, item], next_id=t.next_id + 2, active_start=_turn_start(t))
 
 
 def add_thinking(t: Transcript, delta: str) -> Transcript:
@@ -163,12 +157,14 @@ def _fold(items: list[Item], start: int) -> tuple[list[Item], int | None]:
     folded card is items.pop() -- no control reparenting.
     """
     loop_i: int | None = None
-    for i in range(start, len(items)):
+    for i in range(len(items) - 1, start - 1, -1):
         item = items[i]
+        if isinstance(item, NoteItem):
+            break  # Keep later tools on the far side of the notice.
         if isinstance(item, AssistantItem) and item.loop:
             loop_i = i
             break
-    last = items[-1] if items else None
+    last = items[-1] if len(items) > start else None
     if isinstance(last, AssistantItem) and not last.loop:
         segs: list[Segment | ToolGroup] = []
         if last.live and (last.live.thinking.strip() or last.live.answer.strip()):
@@ -194,7 +190,8 @@ def add_tool(
 ) -> Transcript:
     items = list(t.items)
     next_id = t.next_id
-    items, loop_i = _fold(items, _turn_start(items))
+    start = _turn_start(t)
+    items, loop_i = _fold(items, start)
     if loop_i is None:
         items.append(AssistantItem(next_id, body=[], live=None, loop=True))
         next_id += 1
@@ -215,7 +212,7 @@ def add_tool(
     else:
         body.append(ToolGroup([call]))
     items[loop_i] = replace(loop, body=body, live=None)
-    return replace(t, items=items, next_id=next_id)
+    return replace(t, items=items, next_id=next_id, active_start=start)
 
 
 def set_tool_result(
@@ -226,7 +223,7 @@ def set_tool_result(
     correlation_id: str | None = None,
 ) -> Transcript:
     items = list(t.items)
-    for i in range(len(items) - 1, _turn_start(items) - 1, -1):
+    for i in range(_turn_start(t), len(items)):
         item = items[i]
         if not isinstance(item, AssistantItem):
             continue
@@ -250,27 +247,19 @@ def set_tool_result(
 
 
 def end_turn(t: Transcript, duration_seconds: int | None = None) -> Transcript:
-    """Finalize any open reply; an empty card is dropped, not hidden."""
+    """Finalize the open reply; an empty card is dropped, not hidden."""
     items = list(t.items)
-    start = _turn_start(items)
-    for i in range(len(items) - 1, start - 1, -1):
-        item = items[i]
-        if isinstance(item, AssistantItem) and item.live is not None:
-            finalized = _finalize_live(item)
-            if finalized is None:
-                items.pop(i)
-            else:
-                items[i] = finalized
+    _finish_reply(items)
     if duration_seconds is not None:
         # Stamp the turn's elapsed work time onto its first assistant item so
         # the collapsed process header keeps its duration after turn end/reload.
-        start = _turn_start(items)
+        start = _turn_start(t)
         for i in range(start, len(items)):
             item = items[i]
             if isinstance(item, AssistantItem):
                 items[i] = replace(item, duration_seconds=max(0, int(duration_seconds)))
                 break
-    return replace(t, items=items)
+    return replace(t, items=items, active_start=None)
 
 
 # ---------------------------------------------------------------------------

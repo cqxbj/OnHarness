@@ -208,9 +208,18 @@ def write_json(
         document.pop(key, None)
 
     try:
-        data = (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    except (TypeError, ValueError) as exc:
-        raise type(exc)(f"could not serialize {path.name}: {exc}") from exc
+        text = json.dumps(document, ensure_ascii=False, indent=2) + "\n"
+    except TypeError as exc:
+        raise TypeError(f"could not serialize {path.name}: {exc}") from exc
+    except ValueError as exc:
+        raise ValueError(f"could not serialize {path.name}: {exc}") from exc
+
+    try:
+        data = text.encode("utf-8")
+    except UnicodeEncodeError:
+        # Unpaired surrogates (e.g. \ud800 or surrogate-escaped filenames)
+        # cannot be UTF-8 encoded verbatim; fall back to JSON \uXXXX escapes.
+        data = (json.dumps(document, ensure_ascii=True, indent=2) + "\n").encode("utf-8")
 
     if max_bytes is not None and len(data) > max_bytes:
         raise ValueError(f"{path.name} exceeds the {max_bytes}-byte limit")

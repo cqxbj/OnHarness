@@ -234,20 +234,21 @@ async def process_one_tool_call(
         emit_result(result)
         return tool_call_id, result
 
-    bridge.emit(
-        ToolCallSessionEvent(
-            name=name,
-            args=copy.deepcopy(tool_args),
-            tool_call_id=tool_call_id,
-            correlation_id=correlation_id,
-        )
-    )
-    # Once tool_call fired, a matching tool_result must always follow. Default
-    # to cancellation text so Stop mid-execute still reports a result to the UI;
-    # the caller's cancellation salvage pairs the same text into history.
+    # Once entered, a matching tool_result must always follow. Default to
+    # cancellation text so Stop mid-execute reports cancellation to the UI;
+    # ordinary exceptions become Error text so serial and parallel calls both
+    # preserve assistant tool_calls / tool_result pairing.
     result = CANCELLED_TOOL_RESULT
     executed = False
     try:
+        bridge.emit(
+            ToolCallSessionEvent(
+                name=name,
+                args=copy.deepcopy(tool_args),
+                tool_call_id=tool_call_id,
+                correlation_id=correlation_id,
+            )
+        )
         tool = tools.get(name)
         error = validate_tool_args(
             tool,
@@ -309,6 +310,8 @@ async def process_one_tool_call(
                 parent_session_id=session.parent_id,
             )
         )
+    except Exception as exc:  # noqa: BLE001 - never drop a tool_result
+        result = f"Error: {type(exc).__name__}: {exc}"
     finally:
         emit_result(result)
     return tool_call_id, result
@@ -505,6 +508,8 @@ def validate_tool_args(
             return f"Error: {name}.{arg_name} is required"
         if not isinstance(raw, str):
             return f"Error: {name}.{arg_name} must be a string"
+        if "\x00" in raw:
+            return f"Error: {name}.{arg_name} must not contain null characters"
         if not raw or not Path(raw).is_absolute():
             cwd = f"cwd: {workspace}" if workspace is not None else "no workspace"
             return f"Error: {name}.{arg_name} must be an absolute path ({cwd})"
@@ -554,7 +559,7 @@ async def call_tool_function(
     spill_path = spill_file_path(outputs_dir, call_id)
     try:
         store.write_spill_text(spill_path, text)
-    except OSError:
+    except (OSError, UnicodeError):
         return f"{head}\n... (output too long, {removals} chars omitted) ...\n{tail}"
     total_lines = len(text.splitlines())
     return (

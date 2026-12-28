@@ -147,6 +147,48 @@ async def test_shell_executor_stdin_does_not_inherit_harness_fd0(tmp_path: Path)
     assert result.output == ""
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX background pipe semantics")
+async def test_shell_executor_drains_surviving_background_writer_without_deadlock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #22: post-exit drain detaches in discard mode so writers never block or leak fds."""
+    from on_core._internal.actions.tools.shell import _executor
+
+    monkeypatch.setattr(_executor, "_EXIT_DRAIN_GRACE_S", 0.2)
+    # Bypass Linux bwrap (--unshare-pid / --die-with-parent), which kills the
+    # entire namespace when bash exits before a surviving writer can run.
+    monkeypatch.setattr(_executor, "wrap_command", lambda argv, _roots: tuple(argv))
+    marker = tmp_path / "done.txt"
+    writer = tmp_path / "writer.py"
+    writer.write_text(
+        "import sys, time\n"
+        "time.sleep(0.5)\n"
+        "sys.stdout.write('x' * 400_000)\n"
+        "sys.stdout.flush()\n"
+        f"open({str(marker)!r}, 'w', encoding='utf-8').write('ok')\n",
+        encoding="utf-8",
+    )
+    before_fds = len(os.listdir("/dev/fd")) if Path("/dev/fd").is_dir() else None
+    result = await run_local_shell(
+        f"{sys.executable} {writer} & echo started",
+        tmp_path,
+        timeout_s=5,
+    )
+    assert result.timed_out is False
+    assert result.exit_code == 0
+    assert result.output == "started\n"
+
+    # Wait for the surviving writer to finish writing past pipe capacity and exit.
+    for _ in range(50):
+        if marker.exists() and not _executor._BACKGROUND_DRAIN_TASKS:
+            break
+        await asyncio.sleep(0.05)
+    assert marker.read_text(encoding="utf-8") == "ok"
+    assert not _executor._BACKGROUND_DRAIN_TASKS
+    if before_fds is not None:
+        assert len(os.listdir("/dev/fd")) == before_fds
+
+
 @pytest.mark.parametrize(
     "bad_url",
     [

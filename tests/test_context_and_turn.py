@@ -1635,6 +1635,123 @@ async def test_batched_at_prompts_and_input_interpreter_commands(tmp_path: Path)
             await session.close()
 
 
+async def test_serial_tool_errors_preserve_history_pairing_and_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issues #18 & #128: serial failures always emit and record an Error tool result."""
+    from on_core._internal.loop import tool_dispatch
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data_dir = tmp_path / "data"
+    seen: list[events.SessionEvent] = []
+
+    fake = FakeLLM(
+        [
+            (
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call-nul",
+                            "type": "function",
+                            "function": {
+                                "name": "write",
+                                "arguments": json.dumps(
+                                    {"path": str(ws / "a\x00b"), "content": "x"}
+                                ),
+                            },
+                        },
+                        {
+                            "id": "call-boom",
+                            "type": "function",
+                            "function": {
+                                "name": "write",
+                                "arguments": json.dumps(
+                                    {"path": str(ws / "ok.txt"), "content": "x"}
+                                ),
+                            },
+                        },
+                    ],
+                },
+                {"prompt_tokens": 30, "completion_tokens": 10},
+                "tool_calls",
+            ),
+            (
+                {"role": "assistant", "content": "recovered"},
+                {"prompt_tokens": 50, "completion_tokens": 5},
+                "stop",
+            ),
+        ]
+    )
+
+    real_authorize = tool_dispatch.authorize_tool_call
+
+    async def boom_authorize(*args, **kwargs):
+        if kwargs.get("name") or (len(args) > 1 and args[1] == "write"):
+            if (len(args) > 2 and args[2].get("path") == str(ws / "ok.txt")):
+                raise RuntimeError("boom in authorization")
+        return await real_authorize(*args, **kwargs)
+
+    monkeypatch.setattr(tool_dispatch, "authorize_tool_call", boom_authorize)
+
+    async with Engine(data_dir=data_dir) as engine:
+        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        session = engine.create_session(ws)
+        session._session_orchestrator.llm_client = fake
+        await session.start(on_event=seen.append)
+        try:
+            assert await session.submit("go") == "recovered"
+            engine.save_session(session, metadata={"title": "paired"})
+        finally:
+            await session.close()
+
+    tool_msgs = [m for m in fake.requests[1] if m.get("role") == "tool"]
+    assert [m["tool_call_id"] for m in tool_msgs] == ["call-nul", "call-boom"]
+    assert "null characters" in tool_msgs[0]["content"]
+    assert "Error: RuntimeError: boom in authorization" in tool_msgs[1]["content"]
+
+    result_events = [e for e in seen if isinstance(e, events.ToolResultSessionEvent)]
+    assert [e.result for e in result_events] == [m["content"] for m in tool_msgs]
+
+    async with Engine(data_dir=data_dir) as engine:
+        restored = engine.restore_sessions()
+        assert len(restored.sessions) == 1
+        assert restored.warnings == ()
+        await restored.sessions[0].session.close()
+
+
+async def test_oversized_surrogate_tool_output_falls_back_without_empty_spill(
+    tmp_path: Path,
+) -> None:
+    """Issues #18 & #69: unpaired surrogates in oversized output leave no 0-byte spill file."""
+    from on_core._internal.actions.tools import Tool
+    from on_core._internal.loop.tool_dispatch import call_tool_function
+
+    outputs_dir = tmp_path / "outputs"
+    payload = "a" * 500 + "\udcff" + "b" * 500
+
+    async def noisy() -> str:
+        return payload
+
+    tools = {
+        "noisy": Tool(
+            name="noisy",
+            description="",
+            parameters={},
+            func=noisy,
+            max_output_chars=100,
+        )
+    }
+    result = await call_tool_function(
+        tools, "noisy", {}, call_id="call-surrogate", outputs_dir=outputs_dir
+    )
+    assert "output too long" in result
+    assert not outputs_dir.exists() or list(outputs_dir.iterdir()) == []
+
+
+
 async def test_turn_started_observer_exception_does_not_drop_turn(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()

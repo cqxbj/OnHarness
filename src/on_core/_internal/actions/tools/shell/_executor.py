@@ -168,36 +168,76 @@ class _StreamCapture:
         return head + tail[overlap:]
 
 
+_BACKGROUND_DRAIN_TASKS: set[asyncio.Task[None]] = set()
+
+
 async def _drain_stream(
     stream: asyncio.StreamReader,
     capture: _StreamCapture,
     on_chunk: Callable[[_StreamCapture, bytes], None] | None = None,
+    *,
+    capturing: asyncio.Event | None = None,
 ) -> None:
     """Read one pipe to EOF, keeping only the bounded windows.
 
     Every byte must be read: a full pipe blocks the child on write. Reading
     and retaining are separate concerns here - the middle bytes are consumed
     and dropped immediately (or streamed to a spill file when configured).
+    Once ``capturing`` is cleared after exit grace expires, reading continues
+    in discard mode until EOF so surviving background children never block
+    or receive SIGPIPE.
     """
     while chunk := await stream.read(_READ_CHUNK):
+        if capturing is not None and not capturing.is_set():
+            continue
         if on_chunk is not None:
             on_chunk(capture, chunk)
         capture.feed(chunk)
 
 
-async def _drain_after_exit(readers: list[asyncio.Task[None]]) -> None:
-    """Reap the pipe readers once the command has exited.
+def _detach_reader(task: asyncio.Task[None]) -> None:
+    """Keep a strong reference to a post-exit discard reader until EOF."""
+    _BACKGROUND_DRAIN_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_DRAIN_TASKS.discard)
 
-    Pipes close when the process group is gone, so this is normally instant.
-    A background process the command left behind may still hold a pipe; the
-    bounded grace turns that into "report what the command itself produced"
-    instead of waiting forever for EOF.
+
+async def _drain_after_exit(
+    readers: list[asyncio.Task[None]],
+    capturing: asyncio.Event,
+) -> None:
+    """Reap pipe readers after exit; detach still-open ones in discard mode.
+
+    Pipes close immediately when the process group exits. If a surviving
+    background process still holds a pipe past the grace window, stop
+    capturing into the returned output/spill file and keep draining in the
+    background until EOF so the process neither deadlocks nor dies on SIGPIPE.
     """
+    _done, pending = await asyncio.wait(readers, timeout=_EXIT_DRAIN_GRACE_S)
+    if not pending:
+        return
+    capturing.clear()
+    for task in pending:
+        _detach_reader(task)
+
+
+async def _wait_for_exit(proc: asyncio.subprocess.Process) -> None:
+    """Wait until the shell process itself exits, without blocking on pipes.
+
+    CPython's ``Process.wait()`` waits for stdio pipe EOF as well as process
+    exit. Polling ``proc.returncode`` alongside ``proc.wait()`` returns
+    promptly when the shell exits while a background child still holds a pipe.
+    """
+    wait_task = asyncio.create_task(proc.wait())
     try:
-        await asyncio.wait_for(asyncio.gather(*readers), _EXIT_DRAIN_GRACE_S)
-    except TimeoutError:
-        # wait_for cancelled the gather, which cancelled the readers.
-        await asyncio.gather(*readers, return_exceptions=True)
+        while proc.returncode is None and not wait_task.done():
+            await asyncio.wait({wait_task}, timeout=0.05)
+    finally:
+        if not wait_task.done():
+            wait_task.cancel()
+            try:
+                await wait_task
+            except asyncio.CancelledError:
+                pass
 
 
 def _compose_result(
@@ -349,24 +389,26 @@ async def _wait_for_process(
         total_lines = spill_newlines + (1 if spill_bytes > 0 and spill_last_byte != b"\n" else 0)
         return active_spill_path, total_lines, spill_capped
 
+    capturing = asyncio.Event()
+    capturing.set()
     readers = [
-        asyncio.create_task(_drain_stream(proc.stdout, out, _on_chunk)),
-        asyncio.create_task(_drain_stream(proc.stderr, err, _on_chunk)),
+        asyncio.create_task(_drain_stream(proc.stdout, out, _on_chunk, capturing=capturing)),
+        asyncio.create_task(_drain_stream(proc.stderr, err, _on_chunk, capturing=capturing)),
     ]
     try:
-        await asyncio.wait_for(proc.wait(), timeout_s)
+        await asyncio.wait_for(_wait_for_exit(proc), timeout_s)
         # Inside the try on purpose: a Stop arriving during this post-exit
         # drain must still kill the leftover process group, exactly as it did
         # when communicate() (which also waits for EOF) sat inside the try.
-        # _drain_after_exit swallows its own grace timeout, so only the
-        # proc.wait() timeout reaches the TimeoutError branch below.
-        await _drain_after_exit(readers)
+        # _drain_after_exit detaches still-open pipes after grace expires, so
+        # only the process-exit timeout reaches the TimeoutError branch below.
+        await _drain_after_exit(readers, capturing)
     except TimeoutError:
         # The child is still alive. Kill the whole group before reaping so
         # grandchildren are not orphaned.
         await _kill_process_group(proc)
         await proc.wait()
-        await _drain_after_exit(readers)
+        await _drain_after_exit(readers, capturing)
         spilled, lines, capped = _close_spill()
         return _compose_result(
             out,

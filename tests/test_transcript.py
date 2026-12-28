@@ -6,11 +6,13 @@ import pytest
 
 from on_desktop.state.transcript import (
     AssistantItem,
+    NoteItem,
     Segment,
     ToolGroup,
     Transcript,
     add_answer,
     add_note,
+    add_thinking,
     add_tool,
     add_user,
     end_turn,
@@ -58,6 +60,63 @@ def test_reused_id_does_not_overwrite_a_completed_call() -> None:
     transcript = set_tool_result(transcript, "call-1", "read", "beta")
 
     assert _saved_outputs(transcript) == ["alpha", "beta"]
+
+
+def test_note_does_not_hide_running_tools_or_reorder_later_calls() -> None:
+    t = add_tool(Transcript([]), "read", {"path": "a"}, "a")
+    t = add_note(t, "Project is busy")
+    t = add_tool(t, "read", {"path": "b"}, "b")
+    t = set_tool_result(t, "b", "read", "beta")
+    t = set_tool_result(t, "a", "read", "alpha")
+    assert decode_transcript(encode_transcript(t)) == t
+    saved = decode_transcript(encode_transcript(end_turn(t, 11)))
+
+    before, note, after = saved.items
+    assert isinstance(before, AssistantItem) and before.duration_seconds == 11
+    assert isinstance(note, NoteItem) and note.text == "Project is busy"
+    assert isinstance(after, AssistantItem) and after.duration_seconds is None
+    for item, expected in ((before, "alpha"), (after, "beta")):
+        group = item.body[0]
+        assert isinstance(group, ToolGroup)
+        assert [call.output for call in group.calls] == [expected]
+
+
+def test_notices_finalize_streamed_text_and_keep_the_first_duration() -> None:
+    live = add_answer(add_thinking(Transcript([]), "reason"), "partial")
+    t = add_note(live, "Retrying")
+    t = add_note(add_answer(t, "  "), "Retrying again")
+    t = add_note(add_answer(t, "done"), "Compacted")
+    saved = decode_transcript(encode_transcript(end_turn(t, 9)))
+
+    first, retry, again, last, compacted = saved.items
+    assert isinstance(first, AssistantItem) and first.duration_seconds == 9
+    segment = first.body[0]
+    assert isinstance(segment, Segment) and segment.done
+    assert (segment.thinking, segment.answer) == ("reason", "partial")
+    assert isinstance(last, AssistantItem) and last.duration_seconds is None
+    assert isinstance(last.body[0], Segment) and last.body[0].answer == "done"
+    assert [n.text for n in (retry, again, compacted) if isinstance(n, NoteItem)] == [
+        "Retrying",
+        "Retrying again",
+        "Compacted",
+    ]
+    assert isinstance(live.items[0], AssistantItem) and live.items[0].live is not None
+
+
+def test_task_notice_starts_a_fresh_block_after_a_restored_turn() -> None:
+    saved = end_turn(add_answer(Transcript([]), "previous"), 5)
+    t = decode_transcript(encode_transcript(saved))
+    previous = t.items[0]
+    # Background task turns can start with a notice and no new user message.
+    t = add_note(t, "Task finished")
+    t = add_note(add_thinking(t, "next"), "Compacted")
+    finished = end_turn(t, 2)
+
+    assert finished.items[0] is previous
+    assert isinstance(previous, AssistantItem) and previous.duration_seconds == 5
+    current = finished.items[2]
+    assert isinstance(current, AssistantItem) and current.duration_seconds == 2
+    assert decode_transcript(encode_transcript(finished)) == finished
 
 
 def test_mid_turn_note_does_not_orphan_running_tool_call() -> None:

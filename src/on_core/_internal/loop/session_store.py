@@ -1,37 +1,33 @@
-"""Atomic per-session JSON file and index storage.
+"""Atomic per-session JSON file storage.
 
 Module functions take the sessions ``root`` directory explicitly; there is no
-in-memory store object.
+shared index file or in-memory store object.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 
 from ..primitives.persistence import write_json
 from .session_models import is_valid_session_id
 
 STORE_VERSION = 1
-INDEX_NAME = "index.json"
 RECORD_NAME = "session.json"
 MAX_RECORD_BYTES = 128 * 1024 * 1024
 
 
 class SessionStoreError(RuntimeError):
-    """A record or index could not be written or deleted."""
+    """A session record could not be written or deleted."""
 
 
 def _root_dir(root: Path) -> Path:
     return Path(root).expanduser()
-
-
-def index_path(root: Path) -> Path:
-    return _root_dir(root) / INDEX_NAME
 
 
 def session_dir(root: Path, session_id: str) -> Path:
@@ -46,19 +42,63 @@ def legacy_record_path(root: Path, session_id: str) -> Path:
     return _root_dir(root) / f"{session_id}.json"
 
 
-def read_index(root: Path, warnings: list[str]) -> tuple[str, ...]:
-    path = index_path(root)
-    if not path.exists():
-        return ()
-    data = _read_json_object(path, "index", warnings)
-    if data is None:
-        return ()
+def _valid_timestamp(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    result = float(value)
+    return result if math.isfinite(result) and result >= 0 else None
 
-    raw_order = data.get("order", [])
-    if not isinstance(raw_order, list) or not all(isinstance(item, str) for item in raw_order):
-        warnings.append("Skipped index: order is invalid")
+
+def _read_timestamp(path: Path, field: str) -> float | None:
+    try:
+        if path.is_symlink() or path.stat().st_size > MAX_RECORD_BYTES:
+            return None
+        data: object = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return None
+    if not isinstance(data, Mapping):
+        return None
+    return _valid_timestamp(data.get(field))
+
+
+def discover_session_ids(root: Path) -> tuple[str, ...]:
+    """Scan saved sessions on disk, ordered most recently created first."""
+    base = _root_dir(root)
+    if not base.is_dir():
         return ()
-    return tuple(dict.fromkeys(raw_order))
+    found: dict[str, tuple[float, int]] = {}
+    try:
+        entries = list(base.iterdir())
+    except OSError:
+        return ()
+    for entry in entries:
+        if entry.is_symlink():
+            continue
+        if entry.is_dir():
+            session_id = entry.name
+            candidate = entry / RECORD_NAME
+        elif entry.suffix == ".json":
+            session_id = entry.stem
+            candidate = entry
+        else:
+            continue
+        if not is_valid_session_id(session_id) or candidate.is_symlink():
+            continue
+        try:
+            st = candidate.stat()
+        except OSError:
+            continue
+        created_at = _read_timestamp(candidate, "created_at")
+        if created_at is None:
+            created_at = _read_timestamp(candidate, "updated_at")
+        if created_at is None:
+            created_at = st.st_mtime_ns / 1_000_000_000
+        key = (created_at, st.st_mtime_ns)
+        if session_id not in found or key[1] > found[session_id][1]:
+            found[session_id] = key
+    return tuple(
+        sid for sid, _key in sorted(found.items(), key=lambda item: (-item[1][0], item[0]))
+    )
 
 
 def read_record(
@@ -115,11 +155,19 @@ def write_record(
         raise SessionStoreError("workspace must be a Path")
     if not isinstance(metadata, Mapping):
         raise SessionStoreError("metadata must be a mapping")
+    now = time.time()
+    existing_path = record_path(root, session_id)
+    if not existing_path.exists():
+        existing_path = legacy_record_path(root, session_id)
+    created_at = _read_timestamp(existing_path, "created_at")
+    if created_at is None:
+        created_at = now
     payload = {
         "version": STORE_VERSION,
         "session_id": session_id,
         "workspace": str(workspace),
-        "updated_at": time.time(),
+        "created_at": created_at,
+        "updated_at": now,
         "archive": archive,
         "extra": dict(metadata),
     }
@@ -132,18 +180,6 @@ def write_record(
         pass
 
 
-def write_index(root: Path, order: Sequence[str]) -> None:
-    unique_order = list(dict.fromkeys(order))
-    for session_id in unique_order:
-        if not is_valid_session_id(session_id):
-            raise SessionStoreError(f"invalid session id in index: {session_id!r}")
-    payload = {
-        "version": STORE_VERSION,
-        "order": unique_order,
-    }
-    _write_json(index_path(root), payload)
-
-
 def save(
     root: Path,
     session_id: str,
@@ -151,7 +187,7 @@ def save(
     archive: Mapping[str, object],
     metadata: Mapping[str, object] | None = None,
 ) -> None:
-    """Write record first, then append to index if not yet tracked."""
+    """Atomically write one session record."""
     write_record(
         root,
         session_id,
@@ -159,18 +195,10 @@ def save(
         archive,
         {} if metadata is None else metadata,
     )
-    order = read_index(root, [])
-    if session_id not in order:
-        write_index(root, (*order, session_id))
 
 
 def remove(root: Path, session_id: str) -> None:
-    """Remove from index first, then delete the record file."""
-    if not is_valid_session_id(session_id):
-        raise SessionStoreError(f"invalid session id: {session_id!r}")
-    order = read_index(root, [])
-    if session_id in order:
-        write_index(root, tuple(sid for sid in order if sid != session_id))
+    """Delete one persisted session record."""
     delete(root, session_id)
 
 
@@ -226,6 +254,8 @@ def clear_outputs(outputs_dir: Path) -> None:
 
 def write_spill_text(path: Path, text: str) -> None:
     """Write oversized tool output to a private spill file (best-effort)."""
+    # Encode before creating the file so lone surrogates never leave a 0-byte file.
+    data = text.encode("utf-8")
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         path.parent.chmod(0o700)
@@ -236,5 +266,5 @@ def write_spill_text(path: Path, text: str) -> None:
         os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
         0o600,
     )
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(text)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)

@@ -529,8 +529,9 @@ def entries(
         for entry in directories:
             if entry.name.startswith(".") or entry.is_symlink() or not entry.is_dir():
                 continue
+            skill_md_path = entry / SKILL_FILENAME
             try:
-                skill_md_path = (entry / SKILL_FILENAME).resolve()
+                skill_md_path = skill_md_path.resolve()
                 if not skill_md_path.is_relative_to(root) or not skill_md_path.is_file():
                     continue
                 text = skill_md_path.read_text(encoding="utf-8")

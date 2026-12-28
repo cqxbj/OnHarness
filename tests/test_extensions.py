@@ -9,7 +9,7 @@ import pytest
 from on_core import Engine, events, views
 from on_core._internal.actions.mcp import parse_mcp_server_spec
 from on_core._internal.loop.tool_dispatch import call_tool_function
-from on_core._internal.state.skills import parse_skill_meta, split_frontmatter
+from on_core._internal.state.skills import entries, parse_skill_meta, split_frontmatter
 
 
 async def test_hooks_veto_prepend_error_isolation_and_removal(tmp_path: Path) -> None:
@@ -126,6 +126,34 @@ def test_skill_frontmatter_keeps_quoted_nulls_and_other_scalars_as_text() -> Non
     text = "---\nname: on\ndescription: 'null'\nversion: 001\n---\nbody"
     fields, _, _ = split_frontmatter(text)
     assert fields == {"name": "on", "description": "null", "version": "001"}
+
+
+@pytest.mark.parametrize("blocked_name", ["alpha", "zulu"])
+def test_skill_discovery_skips_unresolvable_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    blocked_name: str,
+) -> None:
+    # The blocked entry sorts either before or after the readable skill.
+    for name in (blocked_name, "demo"):
+        directory = tmp_path / name
+        directory.mkdir()
+        (directory / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: test\n---\nbody", encoding="utf-8"
+        )
+
+    blocked = tmp_path.resolve() / blocked_name / "SKILL.md"
+    resolve = Path.resolve
+
+    def resolve_path(path: Path, strict: bool = False) -> Path:
+        if path == blocked:
+            raise PermissionError("access denied")
+        return resolve(path, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve_path)
+    assert [skill.name for skill in entries(directory=tmp_path)] == ["demo"]
+    assert str(blocked) in caplog.text
 
 
 async def test_skills_project_override_and_custom_data_dir(tmp_path: Path) -> None:
