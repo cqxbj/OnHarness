@@ -230,6 +230,7 @@ class DesktopHost:
             for warning in startup_warnings
             if warning and not warning.startswith("Shell sandbox ")
         ]
+        self._config_save_warning_shown = False
 
         self._closing = False
         self._page: Page = "chat"
@@ -418,10 +419,24 @@ class DesktopHost:
                 workspace=workspace,  # type: ignore[arg-type]
                 projects=tuple(self._projects),
             )
+        try:
+            save_desktop_config(self.desktop_path, updated)
+        except OSError as exc:
+            if not self._config_save_warning_shown:
+                self._config_save_warning_shown = True
+                self._warn_preferences_save_failure(exc)
+            return
+        self._config_save_warning_shown = False
         self.desktop_config = updated
-        save_desktop_config(self.desktop_path, self.desktop_config)
         if self._set_desktop is not None:
-            self._set_desktop(self.desktop_config)
+            self._set_desktop(updated)
+
+    def _warn_preferences_save_failure(self, exc: Exception) -> None:
+        message = f"Could not save desktop preferences: {type(exc).__name__}: {exc}"
+        if not self._closing and self._active_id in self._entries:
+            self._event(self.active, add_note, message)
+        else:
+            self._startup_warnings.append(message)
 
     def _snapshot(self) -> UiState:
         entry = self._entries.get(self._active_id)
@@ -1010,13 +1025,13 @@ class DesktopHost:
         # Sending the first message promotes a blank draft into a real session
         # so it immediately appears in the sidebar and persists at turn end.
         entry.draft = False
-        workspace_key = self._track_project(session.snapshot().workspace)
-        if workspace_key not in self.desktop_config.projects:
-            self._save_projects_config()
         for text in user_messages:
             self._event(entry, add_user, text)
         if entry.title is None and user_messages:
             entry.title = title_from_text(user_messages[0])
+        workspace_key = self._track_project(session.snapshot().workspace)
+        if workspace_key not in self.desktop_config.projects:
+            self._save_projects_config()
         self._set_busy(entry, True)
         self._refresh()
 
@@ -1075,6 +1090,11 @@ class DesktopHost:
             entry.session.submit(text)
         except Exception as exc:  # noqa: BLE001 - surface submit rejection
             self._event(entry, add_note, f"{type(exc).__name__}: {exc}")
+        else:
+            # Once a message is queued the draft is no longer empty, even
+            # before TurnStartedSessionEvent arrives from the queue runner.
+            if not self._is_local_command_text(text):
+                entry.draft = False
         self._refresh()
 
     async def send_current(self) -> None:
@@ -1095,6 +1115,8 @@ class DesktopHost:
             return
         self._seed_composer("")
         completion = entry.session.submit(text)
+        if not self._is_local_command_text(text):
+            entry.draft = False
         self._refresh()
         try:
             await completion
@@ -1148,18 +1170,21 @@ class DesktopHost:
         except asyncio.CancelledError:
             # History is replaced only after a successful summary, so a
             # cancelled compaction leaves the conversation untouched.
-            self._event(entry, add_note, "Compaction cancelled")
+            if not self._closing:
+                self._event(entry, add_note, "Compaction cancelled")
             raise
         except Exception as exc:  # noqa: BLE001 - report in the transcript
-            self._event(
-                entry,
-                add_note,
-                f"Context compaction failed: {type(exc).__name__}: {exc}",
-            )
+            if not self._closing:
+                self._event(
+                    entry,
+                    add_note,
+                    f"Context compaction failed: {type(exc).__name__}: {exc}",
+                )
         finally:
-            self._set_busy(entry, False)
-            self._save_entry(entry)
-            self._refresh()
+            if not self._closing:
+                self._set_busy(entry, False)
+                self._save_entry(entry)
+                self._refresh()
 
     async def new_chat(self, workspace: str | Path | None = None) -> None:
         if self._closing:
@@ -1171,6 +1196,8 @@ class DesktopHost:
             if self._page != "chat":
                 self.close_page()
             await self._discard_drafts()
+            if self._closing:
+                return
             self._active_id = ""
             self._suggestions = None
             self._render_dropdown()
@@ -1182,7 +1209,9 @@ class DesktopHost:
         if self._page != "chat":
             self.close_page()
         target = Path(workspace).expanduser()
-        await self._open_session(target)
+        opened = await self._open_session(target)
+        if self._closing or not opened:
+            return
         key = self._track_project(target)
         if self.desktop_config.workspace != key or key not in self.desktop_config.projects:
             self._save_projects_config(workspace=key)
@@ -1194,7 +1223,9 @@ class DesktopHost:
             return
         if self._page != "chat":
             self.close_page()
-        await self._open_session(workspace)
+        opened = await self._open_session(workspace)
+        if self._closing or not opened:
+            return
         key = self._track_project(workspace)
         self._save_projects_config(workspace=key)
         self._refresh()
@@ -1212,6 +1243,15 @@ class DesktopHost:
             if _normalize_project_path(item.session.snapshot().workspace) == normalized_path
         ]
 
+    def _project_has_running_work(
+        self,
+        matching: list[tuple[str, _SessionEntry]],
+    ) -> bool:
+        return any(
+            item.busy or bool(item.session.snapshot().tasks)
+            for _, item in matching
+        )
+
     def request_remove_project(self, path: str | Path) -> None:
         """Remove a project from OnHarness (never deletes files on disk).
 
@@ -1222,7 +1262,7 @@ class DesktopHost:
             return
         target = _normalize_project_path(path)
         matching = self._entries_for_project(target)
-        if any(item.busy for _, item in matching):
+        if self._project_has_running_work(matching):
             if self._active_id in self._entries:
                 self._event(
                     self.active,
@@ -1273,45 +1313,54 @@ class DesktopHost:
             return
         target = _normalize_project_path(path)
         matching = self._entries_for_project(target)
-        if any(item.busy for _, item in matching):
+        if self._project_has_running_work(matching):
             return
 
-        self._projects = [p for p in self._projects if p != target]
         matching_ids = {sid for sid, _ in matching}
         need_replacement = self._active_id in matching_ids or len(matching_ids) >= len(
             self._entries
         )
-        next_workspace = Path(self._projects[0]) if self._projects else None
+        remaining_projects = [p for p in self._projects if p != target]
+        next_workspace = Path(remaining_projects[0]) if remaining_projects else None
         if need_replacement:
             if next_workspace is not None:
-                await self._open_session(next_workspace)
+                opened = await self._open_session(next_workspace)
+                if self._closing:
+                    return
+                if not opened and self._active_id in matching_ids:
+                    # Keep the active session alive rather than leaving
+                    # _active_id dangling to a session removed below.
+                    return
+                matching = self._entries_for_project(target)
+                if self._project_has_running_work(matching):
+                    return
             else:
                 self._active_id = ""
                 if self._set_transcript is not None:
                     self._set_transcript(lambda _t: Transcript([]))
                 self._seed_composer("")
 
-        for sid, item in matching:
-            if sid not in self._entries:
+        self._projects = remaining_projects
+        for sid, item in list(matching):
+            if sid not in self._entries or item.closing:
                 continue
             item.closing = True
             await self._close_quietly(item.session)
             self._entries.pop(sid, None)
+            if self._closing:
+                return
             if self._persist and item.persisted:
                 try:
                     self.engine.delete_session(sid)
                 except Exception as exc:  # noqa: BLE001 - record is orphaned
-                    self._note_active_failure("Could not delete session", exc)
-            await self._close_quietly(item.session)
+                    if not self._closing:
+                        self._note_active_failure("Could not delete session", exc)
 
         saved_ws = self.desktop_config.workspace
-        next_saved_ws = (
-            self._projects[0]
-            if self._projects
-            else None
-            if saved_ws is None or _normalize_project_path(saved_ws) == target
-            else saved_ws
-        )
+        if saved_ws is None or _normalize_project_path(saved_ws) == target:
+            next_saved_ws = remaining_projects[0] if remaining_projects else None
+        else:
+            next_saved_ws = saved_ws
         self._save_projects_config(workspace=next_saved_ws)
         if need_replacement and self._active_id in self._entries:
             if self._set_transcript is not None:
@@ -1427,21 +1476,28 @@ class DesktopHost:
         )
         self.page.show_dialog(dialog)
 
+    def _flush_startup_warnings(self, entry: _SessionEntry) -> None:
+        if not self._startup_warnings or entry.closing:
+            return
+        text = "\n".join(self._startup_warnings)
+        self._startup_warnings.clear()
+        self._event(entry, add_note, text)
+
     async def _discard_drafts(self, *, keep: str = "") -> None:
         """Close and drop any unused blank drafts other than ``keep``."""
         stale = [
             (sid, item)
             for sid, item in list(self._entries.items())
-            if sid != keep and item.draft and not item.busy
+            if sid != keep and item.draft and not item.busy and not item.closing
         ]
         for sid, item in stale:
             self._entries.pop(sid, None)
             await self._close_quietly(item.session)
 
-    async def _open_session(self, workspace: Path) -> None:
+    async def _open_session(self, workspace: Path) -> bool:
         """Create, bind, start, and activate an in-memory draft in ``workspace``."""
         if self._closing:
-            return
+            return False
         previous_active = self._active_id
         session: Session | None = None
         entry: _SessionEntry | None = None
@@ -1450,18 +1506,35 @@ class DesktopHost:
             entry = self._register_entry(session, draft=True)
             self._active_id = session.session_id
             await self._start_session(entry)
-            if self._startup_warnings:
-                self._event(entry, add_note, "\n".join(self._startup_warnings))
-                self._startup_warnings.clear()
+            if self._closing:
+                return False
+            if self._entries.get(session.session_id) is not entry:
+                return False
+            if self._active_id != session.session_id:
+                self._entries.pop(session.session_id, None)
+                await self._close_quietly(session)
+                return False
+            self._flush_startup_warnings(entry)
             await self._discard_drafts(keep=session.session_id)
-            if self._set_transcript is not None:
-                self._set_transcript(lambda _t: entry.transcript)
-            self._page = "chat"
-            self._seed_composer("")
+            if self._closing:
+                return False
+            if (
+                self._entries.get(session.session_id) is not entry
+                or self._active_id != session.session_id
+            ):
+                return False
+            if self._page != "settings":
+                if self._set_transcript is not None:
+                    self._set_transcript(lambda _t: entry.transcript)
+                self._page = "chat"
+                self._seed_composer("")
+            return True
         except Exception as exc:  # noqa: BLE001 - keep existing sessions usable
             if session is not None:
                 self._entries.pop(session.session_id, None)
                 await self._close_quietly(session)
+            if self._closing:
+                return False
             if previous_active in self._entries:
                 self._active_id = previous_active
             elif self._entries:
@@ -1473,8 +1546,9 @@ class DesktopHost:
                 self._event(self.active, add_note, message)
             else:
                 self._startup_warnings.append(message)
+            return False
         finally:
-            if self._active_id in self._entries:
+            if not self._closing and self._active_id in self._entries:
                 self._refresh()
                 await self._focus_composer()
 
@@ -1501,6 +1575,7 @@ class DesktopHost:
         self._page = "chat"
         self._suggestions = None
         self._render_dropdown()
+        self._flush_startup_warnings(entry)
         self._seed_composer("")
         if self._set_transcript is not None:
             self._set_transcript(lambda _t: entry.transcript)
@@ -1524,28 +1599,39 @@ class DesktopHost:
         entry: _SessionEntry,
     ) -> None:
         """Remove one session entry, its record, and keep a clean active draft."""
+        if self._closing:
+            return
+        if entry.closing or self._entries.get(session_id) is not entry:
+            return
+        entry.closing = True
         workspace = Path(entry.session.snapshot().workspace)
         was_active = session_id == self._active_id
+        replacement_opened = False
         # Always land on a fresh blank draft when deleting the active session
         # instead of jumping unexpectedly into another saved conversation.
         if was_active:
-            await self._open_session(workspace)
+            replacement_opened = await self._open_session(workspace)
+            if self._closing:
+                return
             if self._active_id == session_id:
                 # Opening the replacement draft failed; keep this session alive.
+                entry.closing = False
                 return
-        entry.closing = True
-        if session_id in self._entries:
-            try:
-                await entry.session.close()
-            except Exception as exc:  # noqa: BLE001 - continue removing entry
+        try:
+            await entry.session.close()
+        except Exception as exc:  # noqa: BLE001 - continue removing entry
+            if not self._closing:
                 self._note_active_failure("Session close failed", exc)
-            del self._entries[session_id]
+        self._entries.pop(session_id, None)
+        if self._closing:
+            return
         if self._persist and entry.persisted:
             try:
                 self.engine.delete_session(session_id)
             except Exception as exc:  # noqa: BLE001 - record is orphaned
-                self._note_active_failure("Could not delete session", exc)
-        if was_active and self._entries:
+                if not self._closing:
+                    self._note_active_failure("Could not delete session", exc)
+        if replacement_opened and self._page == "chat" and self._active_id in self._entries:
             target = self.active
             if self._set_transcript is not None:
                 self._set_transcript(lambda _t: target.transcript)
@@ -1637,6 +1723,8 @@ class DesktopHost:
 
         try:
             status = await self.engine.install_shell_sandbox(on_progress=_report)
+            if self._closing:
+                return ("Window is closing", True)
             if status.enabled:
                 self._sandbox_install_message = ""
                 return ("MXC installed and ready", False)
@@ -1644,6 +1732,8 @@ class DesktopHost:
             self._sandbox_install_message = msg
             return (msg, True)
         except Exception as exc:  # noqa: BLE001 - surface network/disk error inline
+            if self._closing:
+                return ("Window is closing", True)
             msg = f"MXC download failed: {exc}"
             self._sandbox_install_message = msg
             return (msg, True)
@@ -1783,9 +1873,11 @@ class DesktopHost:
         self._page = "chat"
         self._settings_panel = ""
         self._refresh()
-        if self._active_id in self._entries and self._set_transcript is not None:
+        if self._active_id in self._entries:
             target = self.active
-            self._set_transcript(lambda _t: target.transcript)
+            self._flush_startup_warnings(target)
+            if self._set_transcript is not None:
+                self._set_transcript(lambda _t: target.transcript)
         if not self.configured or self._active_id not in self._entries:
             return
         self.page.run_task(self._focus_composer)
@@ -2272,7 +2364,11 @@ class DesktopHost:
         try:
             warnings = await action()
         except Exception as exc:  # noqa: BLE001 - surface config/save errors
+            if self._closing:
+                return ("MCP is not available", True)
             return (f"Could not update MCP servers: {exc}", True)
+        if self._closing:
+            return ("MCP is not available", True)
         self._refresh()
         if warnings:
             return ("; ".join(warnings), True)

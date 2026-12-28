@@ -423,7 +423,7 @@ def main() -> None:
             for warning in await engine.start()
             if not warning.startswith("Shell sandbox ")
         ]
-        restored, warnings = load_restored(engine, fallback_workspace)
+        restored, warnings = await load_restored(engine, fallback_workspace)
         warnings = [*startup_warnings, *warnings]
         host = DesktopHost(
             page,

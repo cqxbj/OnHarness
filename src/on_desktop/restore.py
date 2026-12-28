@@ -25,11 +25,15 @@ class RestoredSessionOutput:
     last_active_at: float = 0.0
 
 
-def load_restored(
+async def load_restored(
     engine: Engine,
     fallback_workspace: Path,
 ) -> tuple[list[RestoredSessionOutput], list[str]]:
-    """Restore every valid session: ``(sessions, warnings)``."""
+    """Restore every valid session: ``(sessions, warnings)``.
+
+    Sessions whose desktop metadata is invalid are closed so the engine does
+    not keep a live handle the UI can never show or release.
+    """
     warnings: list[str] = []
     try:
         result = engine.restore_sessions(fallback_workspace=fallback_workspace)
@@ -67,6 +71,13 @@ def load_restored(
                 raise ValueError("last_active_at must be finite and non-negative")
         except Exception as exc:  # noqa: BLE001 - skip bad UI state
             warnings.append(f"Skipped saved session {session.session_id}: {exc}")
+            try:
+                await session.close()
+            except Exception as close_exc:  # noqa: BLE001 - keep restoring others
+                warnings.append(
+                    f"Could not close skipped session {session.session_id}: "
+                    f"{type(close_exc).__name__}: {close_exc}"
+                )
             continue
 
         restored.append(

@@ -1633,3 +1633,41 @@ async def test_batched_at_prompts_and_input_interpreter_commands(tmp_path: Path)
                 session.submit("   ")
         finally:
             await session.close()
+
+
+async def test_turn_started_observer_exception_does_not_drop_turn(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    fake = FakeLLM(
+        [
+            (
+                {"role": "assistant", "content": "hello"},
+                {"prompt_tokens": 10, "completion_tokens": 2},
+                "stop",
+            )
+        ]
+    )
+    finished: list[events.TurnFinishedSessionEvent] = []
+
+    async with Engine() as engine:
+        engine.save_connection(
+            views.ConnectionInput(name="c", api_key="k", default_model="m")
+        )
+        session = engine.create_session(ws)
+        session._session_orchestrator.llm_client = fake
+
+        def on_event(event: events.SessionEvent) -> None:
+            if isinstance(event, events.TurnStartedSessionEvent):
+                raise OSError("desktop.json is unwritable")
+            if isinstance(event, events.TurnFinishedSessionEvent):
+                finished.append(event)
+
+        await session.start(on_event=on_event)
+        try:
+            answer = await asyncio.wait_for(session.submit("hi"), timeout=5)
+        finally:
+            await session.close()
+
+    assert answer == "hello"
+    assert len(finished) == 1
+    assert finished[0].error is None

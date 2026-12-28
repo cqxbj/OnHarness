@@ -608,6 +608,13 @@ async def test_desktop_host_tasks_event_clear_and_remove_project(tmp_path: Path)
         assert len(host._snapshot().tasks) == 1
         assert entry.session.snapshot().tasks[0].kind == "subagent"
 
+        # Background work blocks project removal even though no turn is running.
+        await host.remove_project(ws)
+        assert host._active_id == entry.session.session_id
+        assert entry.session.status().state != "closed"
+        assert child_llm.closed is False
+
+        await entry.session.cancel_background_tasks()
         await host.remove_project(ws)
         assert child_llm.closed is True
         assert entry.session.status().state == "closed"

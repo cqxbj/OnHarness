@@ -14,7 +14,11 @@ pytest.importorskip("flet")
 import flet as ft  # noqa: E402
 
 from on_core import Engine, events, views  # noqa: E402
-from on_desktop.config import DesktopConfig  # noqa: E402
+from on_desktop.config import (  # noqa: E402
+    DesktopConfig,
+    load_desktop_config,
+    save_desktop_config,
+)
 from on_desktop.host import DesktopHost  # noqa: E402
 
 
@@ -1384,5 +1388,545 @@ async def test_desktop_host_install_sandbox_shutdown_and_retry_stress(
             assert err2 is False and "ready" in msg2.lower()
             assert host._sandbox_installing is False
             assert host._sandbox_install_message == ""
+        finally:
+            await host._shutdown()
+
+
+def test_save_desktop_config_writes_atomically(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "desktop.json"
+    original = DesktopConfig(accent="blue", workspace="/tmp/a", projects=("/tmp/a",))
+    save_desktop_config(path, original)
+    assert load_desktop_config(path) == original
+
+    updated = DesktopConfig(
+        accent="rose",
+        workspace="/tmp/b",
+        projects=("/tmp/a", "/tmp/b"),
+    )
+
+    def fail_replace(_src: object, _dst: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("on_desktop.config.os.replace", fail_replace)
+    with pytest.raises(OSError, match="disk full"):
+        save_desktop_config(path, updated)
+    # The previous file stays intact and no temporary file is left behind.
+    assert load_desktop_config(path) == original
+    assert sorted(item.name for item in tmp_path.iterdir()) == ["desktop.json"]
+
+
+async def test_load_restored_closes_sessions_with_invalid_desktop_metadata(
+    tmp_path: Path,
+) -> None:
+    from on_desktop.restore import load_restored
+
+    root = tmp_path / "data"
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    async with Engine(root) as engine:
+        session = engine.create_session(ws)
+        session_id = session.session_id
+        engine.save_session(session, metadata={"transcript": {"version": 999}})
+
+    async with Engine(root) as engine:
+        restored, warnings = await load_restored(engine, ws)
+        assert restored == []
+        assert any(
+            "Skipped saved session" in warning and session_id in warning
+            for warning in warnings
+        )
+        assert session_id not in engine._sessions  # noqa: SLF001
+
+
+async def test_preferences_save_failure_warns_without_breaking_turn_start(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from on_desktop.state.transcript import NoteItem
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "desktop"
+
+    async with Engine(root) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            root / "desktop.json",
+            fallback_workspace=ws,
+        )
+        try:
+            await host.mount()
+            await host._open_session(ws)
+            entry = host.active
+            previous_config = host.desktop_config
+
+            def fail_save(*_args: object, **_kwargs: object) -> None:
+                raise OSError("disk full")
+
+            monkeypatch.setattr("on_desktop.host.save_desktop_config", fail_save)
+            host._on_turn_started(entry, ("hello",))
+            assert entry.draft is False
+            assert host.desktop_config == previous_config
+            notes = [
+                item.text
+                for item in entry.transcript.items
+                if isinstance(item, NoteItem)
+            ]
+            assert any("Could not save desktop preferences" in text for text in notes)
+            assert len(notes) == 1
+            # Repeated failures do not spam the transcript.
+            host._save_projects_config()
+            notes = [
+                item.text
+                for item in entry.transcript.items
+                if isinstance(item, NoteItem)
+            ]
+            assert len(notes) == 1
+        finally:
+            await host._shutdown()
+
+
+async def test_draft_is_not_discarded_after_submit_before_turn_started(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "desktop"
+
+    async with Engine(root) as engine:
+        engine.save_connection(
+            views.ConnectionInput(name="c", api_key="k", default_model="m")
+        )
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            root / "desktop.json",
+            fallback_workspace=ws,
+        )
+        try:
+            await host.mount()
+            await host._open_session(ws)
+            existing_id = host._active_id
+            host.active.draft = False
+            await host._open_session(ws)
+            entry = host.active
+            draft_id = entry.session.session_id
+            assert entry.draft is True
+
+            submitted: list[str] = []
+            pending = asyncio.get_running_loop().create_future()
+            monkeypatch.setattr(
+                entry.session,
+                "submit",
+                lambda text: (submitted.append(text), pending)[1],
+            )
+            host.composer_input = SimpleNamespace(value="first message")  # type: ignore[assignment]
+            host.submit_current()
+            assert submitted == ["first message"]
+            assert entry.draft is False
+
+            # Neither New chat's draft cleanup nor switching away may close it.
+            await host._discard_drafts()
+            assert draft_id in host._entries
+            host.switch_session(existing_id)
+            assert draft_id in host._entries
+            pending.set_result(None)
+        finally:
+            await host._shutdown()
+
+
+async def test_concurrent_session_removal_is_idempotent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "desktop"
+
+    async with Engine(root) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            root / "desktop.json",
+            fallback_workspace=ws,
+        )
+        try:
+            await host.mount()
+            await host._open_session(ws)
+            entry = host.active
+            entry.draft = False
+            entry.persisted = True
+            session_id = entry.session.session_id
+            await host._open_session(ws)
+
+            started = asyncio.Event()
+            release = asyncio.Event()
+            close_calls = 0
+            original_close = entry.session.close
+
+            async def slow_close() -> None:
+                nonlocal close_calls
+                close_calls += 1
+                started.set()
+                await release.wait()
+                await original_close()
+
+            monkeypatch.setattr(entry.session, "close", slow_close)
+            deleted: list[str] = []
+            monkeypatch.setattr(
+                engine,
+                "delete_session",
+                lambda sid: deleted.append(sid),
+            )
+            first = asyncio.create_task(host._remove_session_entry(session_id, entry))
+            await asyncio.wait_for(started.wait(), timeout=1)
+            second = asyncio.create_task(host._remove_session_entry(session_id, entry))
+            try:
+                await asyncio.sleep(0)
+                release.set()
+                await asyncio.wait_for(asyncio.gather(first, second), timeout=1)
+            finally:
+                release.set()
+            assert close_calls == 1
+            assert deleted == [session_id]
+            assert session_id not in host._entries
+        finally:
+            await host._shutdown()
+
+
+async def test_failed_open_does_not_persist_workspace(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "desktop"
+
+    async with Engine(root) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            root / "desktop.json",
+            fallback_workspace=ws,
+        )
+        try:
+            await host.mount()
+
+            def fail_create(_workspace: Path) -> object:
+                raise OSError("workspace unavailable")
+
+            monkeypatch.setattr(engine, "create_session", fail_create)
+            await host.new_chat(ws)
+            assert host._projects == []
+            assert not (root / "desktop.json").exists()
+            await host._activate_workspace(ws)
+            assert host._projects == []
+            assert not (root / "desktop.json").exists()
+        finally:
+            await host._shutdown()
+
+
+async def test_remove_active_project_aborts_if_replacement_open_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_a = tmp_path / "a"
+    project_b = tmp_path / "b"
+    project_a.mkdir()
+    project_b.mkdir()
+    root = tmp_path / "desktop"
+
+    async with Engine(root) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(
+                workspace=str(project_a),
+                projects=(str(project_a), str(project_b)),
+            ),
+            root / "desktop.json",
+            fallback_workspace=project_a,
+        )
+        try:
+            await host.mount()
+            await host._open_session(project_a)
+            entry = host.active
+            session_id = entry.session.session_id
+            entry.draft = False
+            original_create = engine.create_session
+
+            def fail_for_b(workspace: Path) -> object:
+                if Path(workspace).resolve() == project_b.resolve():
+                    raise OSError("b unavailable")
+                return original_create(workspace)
+
+            monkeypatch.setattr(engine, "create_session", fail_for_b)
+            await host.remove_project(project_a)
+            assert host._active_id == session_id
+            assert session_id in host._entries
+            assert str(project_a.resolve()) in host._projects
+            assert entry.session.status().state != "closed"
+        finally:
+            await host._shutdown()
+
+
+async def test_open_session_does_not_hijack_settings_or_composer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "desktop"
+
+    async with Engine(root) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            root / "desktop.json",
+            fallback_workspace=ws,
+        )
+        try:
+            await host.mount()
+            original_start = host._start_session
+            started = asyncio.Event()
+            release = asyncio.Event()
+
+            async def slow_start(entry: Any) -> None:
+                started.set()
+                await release.wait()
+                await original_start(entry)
+
+            monkeypatch.setattr(host, "_start_session", slow_start)
+            task = asyncio.create_task(host._open_session(ws))
+            await asyncio.wait_for(started.wait(), timeout=1)
+            host.open_settings()
+            host._composer_text = "typed draft"
+            release.set()
+            assert await asyncio.wait_for(task, timeout=1) is True
+            assert host._page == "settings"
+            assert host._composer_text == "typed draft"
+        finally:
+            await host._shutdown()
+
+
+async def test_open_session_does_not_hijack_session_after_switching_away(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "desktop"
+
+    async with Engine(root) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            root / "desktop.json",
+            fallback_workspace=ws,
+        )
+        try:
+            await host.mount()
+            await host._open_session(ws)
+            existing = host.active
+            existing.draft = False
+            existing_id = existing.session.session_id
+
+            started = asyncio.Event()
+            release = asyncio.Event()
+
+            async def slow_start(_entry: Any) -> None:
+                started.set()
+                await release.wait()
+
+            monkeypatch.setattr(host, "_start_session", slow_start)
+            task = asyncio.create_task(host._open_session(ws))
+            await asyncio.wait_for(started.wait(), timeout=1)
+            pending_id = host._active_id
+            host.switch_session(existing_id)
+            release.set()
+            assert await asyncio.wait_for(task, timeout=1) is False
+            assert host._active_id == existing_id
+            assert host.active is existing
+            assert pending_id not in host._entries
+        finally:
+            await host._shutdown()
+
+
+async def test_remove_project_preserves_unrelated_saved_workspace(
+    tmp_path: Path,
+) -> None:
+    project_a = tmp_path / "a"
+    project_b = tmp_path / "b"
+    project_c = tmp_path / "c"
+    for path in (project_a, project_b, project_c):
+        path.mkdir()
+    root = tmp_path / "desktop"
+
+    async with Engine(root) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(
+                workspace=str(project_c),
+                projects=(str(project_a), str(project_b), str(project_c)),
+            ),
+            root / "desktop.json",
+            fallback_workspace=project_a,
+        )
+        try:
+            await host.mount()
+            await host._open_session(project_c)
+            await host.remove_project(project_a)
+            assert host.desktop_config.workspace == str(project_c)
+            assert str(project_a.resolve()) not in host._projects
+        finally:
+            await host._shutdown()
+
+
+async def test_remove_project_closes_matching_session_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "desktop"
+
+    async with Engine(root) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(workspace=str(ws), projects=(str(ws),)),
+            root / "desktop.json",
+            fallback_workspace=ws,
+        )
+        try:
+            await host.mount()
+            await host._open_session(ws)
+            entry = host.active
+            entry.draft = False
+            close_calls = 0
+            original_close = entry.session.close
+
+            async def counting_close() -> None:
+                nonlocal close_calls
+                close_calls += 1
+                await original_close()
+
+            monkeypatch.setattr(entry.session, "close", counting_close)
+            await host.remove_project(ws)
+            assert close_calls == 1
+        finally:
+            await host._shutdown()
+
+
+async def test_startup_warnings_flush_when_switching_to_restored_session(
+    tmp_path: Path,
+) -> None:
+    from on_desktop.restore import RestoredSessionOutput
+    from on_desktop.state.transcript import NoteItem, Transcript
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "desktop"
+
+    async with Engine(root) as engine:
+        session = engine.create_session(ws)
+        session_id = session.session_id
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            root / "desktop.json",
+            restored=(
+                RestoredSessionOutput(
+                    session=session,
+                    transcript=Transcript([]),
+                    title="Saved",
+                ),
+            ),
+            startup_warnings=("Corrupt permissions.json",),
+            fallback_workspace=ws,
+        )
+        try:
+            await host.mount()
+            assert host._active_id == ""
+            host.switch_session(session_id)
+            notes = [
+                item.text
+                for item in host.active.transcript.items
+                if isinstance(item, NoteItem)
+            ]
+            assert any("Corrupt permissions.json" in text for text in notes)
+            assert host._startup_warnings == []
+        finally:
+            await host._shutdown()
+
+
+async def test_shutdown_during_async_actions_returns_closed_status(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "desktop"
+
+    async with Engine(root) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            root / "desktop.json",
+            fallback_workspace=ws,
+        )
+        try:
+            await host.mount()
+            install_started = asyncio.Event()
+            install_release = asyncio.Event()
+
+            async def slow_install(*, on_progress=None):
+                install_started.set()
+                await install_release.wait()
+                return views.SandboxStatusOutput(enabled=True, backend="mxc")
+
+            monkeypatch.setattr(engine, "install_shell_sandbox", slow_install)
+            install_task = asyncio.create_task(host.install_sandbox())
+            await asyncio.wait_for(install_started.wait(), timeout=1)
+            host._closing = True
+            install_release.set()
+            assert await asyncio.wait_for(install_task, timeout=1) == (
+                "Window is closing",
+                True,
+            )
+
+            host._closing = False
+            action_started = asyncio.Event()
+            action_release = asyncio.Event()
+
+            async def slow_action() -> tuple[str, ...]:
+                action_started.set()
+                await action_release.wait()
+                return ()
+
+            action_task = asyncio.create_task(
+                host._run_mcp_action(slow_action, "Saved")
+            )
+            await asyncio.wait_for(action_started.wait(), timeout=1)
+            host._closing = True
+            action_release.set()
+            assert await asyncio.wait_for(action_task, timeout=1) == (
+                "MCP is not available",
+                True,
+            )
         finally:
             await host._shutdown()

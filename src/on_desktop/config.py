@@ -8,10 +8,12 @@ never rewrites runtime settings.
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 DESKTOP_CONFIG_NAME = "desktop.json"
 TOOL_RESULT_PREVIEW_CHARS_DEFAULT = 500
@@ -134,12 +136,24 @@ def load_desktop_config(path: Path) -> DesktopConfig:
 
 
 def save_desktop_config(path: Path, config: DesktopConfig) -> None:
-    """Write desktop preferences to their own JSON file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(config.to_mapping(), ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
+    """Atomically write desktop preferences to their own JSON file."""
+    payload = (json.dumps(config.to_mapping(), ensure_ascii=False, indent=2) + "\n").encode(
+        "utf-8"
     )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f".{path.name}.{os.getpid()}.{uuid4().hex}.tmp")
+    try:
+        with temp.open("xb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        try:
+            temp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def _read_mapping(path: Path) -> Mapping[str, Any] | None:

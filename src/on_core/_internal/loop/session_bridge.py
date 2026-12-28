@@ -31,9 +31,12 @@ class SessionBridge:
     on_local_command: Callable[[str], Awaitable[bool]] | None = None
 
     def emit(self, event: SessionEvent) -> None:
-        """Deliver one typed event to the bound sink."""
+        """Deliver one typed event to the bound sink without breaking core."""
         if self.on_event is not None:
-            self.on_event(event)
+            try:
+                self.on_event(event)
+            except Exception:  # noqa: BLE001 - isolate observer failures
+                pass
 
     def listens(self, event_type: type[SessionEvent]) -> bool:
         """Whether a sink is attached (one sink receives every event type)."""
