@@ -763,6 +763,9 @@ def SettingsView(
     panel_tabs = ft.Container(
         content=ft.Row(
             [
+                # Primary tabs scroll horizontally when the content column is
+                # narrow (960px window + large font scale) so the fixed
+                # Permissions tab stays visible.
                 ft.Row(
                     [
                         _settings_tab(
@@ -777,9 +780,10 @@ def SettingsView(
                     ],
                     spacing=2,
                     tight=True,
+                    scroll=ft.ScrollMode.AUTO,
+                    expand=True,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-                ft.Container(expand=True),
                 ft.Container(width=1, height=16, bgcolor=palette.border_strong),
                 _settings_tab(
                     palette,

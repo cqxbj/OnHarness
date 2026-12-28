@@ -527,21 +527,24 @@ def McpPanel(
         body.append(
             ft.Container(
                 key=f"mcp-form-{form_nonce}",
-                content=ft.Column(
-                    form_rows,
-                    spacing=13,
-                    tight=True,
-                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                content=ft.Container(
+                    content=ft.Column(
+                        form_rows,
+                        spacing=13,
+                        tight=True,
+                        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                    ),
+                    border=ft.Border(
+                        left=ft.BorderSide(1, palette.border),
+                        right=ft.BorderSide(1, palette.border),
+                        bottom=ft.BorderSide(1, palette.border),
+                        top=ft.BorderSide(2.5, palette.accent),
+                    ),
+                    padding=ft.Padding.all(18),
                 ),
                 bgcolor=(palette.surface if palette.is_dark else palette.surface_raised),
-                border=ft.Border(
-                    left=ft.BorderSide(1, palette.border),
-                    right=ft.BorderSide(1, palette.border),
-                    bottom=ft.BorderSide(1, palette.border),
-                    top=ft.BorderSide(2.5, palette.accent),
-                ),
                 border_radius=RADIUS_CARD,
-                padding=ft.Padding.all(18),
+                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             )
         )
 
@@ -710,25 +713,28 @@ def McpPanel(
             )
             body.append(
                 ft.Container(
-                    content=ft.Column(
-                        card_lines,
-                        spacing=8,
-                        tight=True,
-                        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                    content=ft.Container(
+                        content=ft.Column(
+                            card_lines,
+                            spacing=8,
+                            tight=True,
+                            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                        ),
+                        border=ft.Border(
+                            left=(
+                                ft.BorderSide(3, left_accent)
+                                if left_accent is not None
+                                else ft.BorderSide(1, palette.border)
+                            ),
+                            top=ft.BorderSide(1, palette.border),
+                            right=ft.BorderSide(1, palette.border),
+                            bottom=ft.BorderSide(1, palette.border),
+                        ),
+                        padding=ft.Padding.symmetric(horizontal=16, vertical=13),
                     ),
                     bgcolor=(palette.surface if palette.is_dark else palette.surface_raised),
-                    border=ft.Border(
-                        left=(
-                            ft.BorderSide(3, left_accent)
-                            if left_accent is not None
-                            else ft.BorderSide(1, palette.border)
-                        ),
-                        top=ft.BorderSide(1, palette.border),
-                        right=ft.BorderSide(1, palette.border),
-                        bottom=ft.BorderSide(1, palette.border),
-                    ),
                     border_radius=RADIUS_CARD,
-                    padding=ft.Padding.symmetric(horizontal=16, vertical=13),
+                    clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
                 )
             )
 

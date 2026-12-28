@@ -795,41 +795,44 @@ def ConnectionsPanel(
 
             body.append(
                 ft.Container(
-                    content=ft.Column(
-                        [
-                            ft.Row(
-                                [
-                                    header_left,
-                                    ft.Row(
-                                        actions,
-                                        spacing=2,
-                                        tight=True,
-                                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                    ),
-                                ],
-                                spacing=10,
-                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    content=ft.Container(
+                        content=ft.Column(
+                            [
+                                ft.Row(
+                                    [
+                                        header_left,
+                                        ft.Row(
+                                            actions,
+                                            spacing=2,
+                                            tight=True,
+                                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                        ),
+                                    ],
+                                    spacing=10,
+                                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                ),
+                                ft.Divider(height=1, thickness=1, color=palette.border),
+                                model_row,
+                            ],
+                            spacing=11,
+                            tight=True,
+                            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                        ),
+                        border=ft.Border(
+                            left=ft.BorderSide(
+                                3 if is_default else 1,
+                                palette.accent if is_default else palette.border,
                             ),
-                            ft.Divider(height=1, thickness=1, color=palette.border),
-                            model_row,
-                        ],
-                        spacing=11,
-                        tight=True,
-                        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                            top=ft.BorderSide(1, palette.border),
+                            right=ft.BorderSide(1, palette.border),
+                            bottom=ft.BorderSide(1, palette.border),
+                        ),
+                        padding=ft.Padding.symmetric(horizontal=16, vertical=13),
                     ),
                     bgcolor=(palette.surface if palette.is_dark else palette.surface_raised),
-                    border=ft.Border(
-                        left=ft.BorderSide(
-                            3 if is_default else 1,
-                            palette.accent if is_default else palette.border,
-                        ),
-                        top=ft.BorderSide(1, palette.border),
-                        right=ft.BorderSide(1, palette.border),
-                        bottom=ft.BorderSide(1, palette.border),
-                    ),
                     border_radius=RADIUS_CARD,
-                    padding=ft.Padding.symmetric(horizontal=16, vertical=13),
+                    clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
                 )
             )
 

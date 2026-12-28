@@ -112,25 +112,30 @@ def _read_text(path: Path | None) -> str | None:
 
 
 def _warning(text: str, color: str, palette: Palette) -> ft.Container:
+    # The accent strip is an inner border so the rounded outer container
+    # keeps a null border (Flutter rejects rounded non-uniform borders).
     return ft.Container(
-        content=ft.Row(
-            [
-                ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, size=16, color=color),
-                ft.Text(
-                    text,
-                    size=palette.fs(11.5),
-                    color=palette.text,
-                    style=ft.TextStyle(height=1.48),
-                    expand=True,
-                ),
-            ],
-            spacing=9,
-            vertical_alignment=ft.CrossAxisAlignment.START,
+        content=ft.Container(
+            content=ft.Row(
+                [
+                    ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, size=16, color=color),
+                    ft.Text(
+                        text,
+                        size=palette.fs(11.5),
+                        color=palette.text,
+                        style=ft.TextStyle(height=1.48),
+                        expand=True,
+                    ),
+                ],
+                spacing=9,
+                vertical_alignment=ft.CrossAxisAlignment.START,
+            ),
+            border=ft.Border.only(left=ft.BorderSide(3, color)),
+            padding=ft.Padding.symmetric(horizontal=12, vertical=9),
         ),
         bgcolor=ft.Colors.with_opacity(0.09, color),
-        border=ft.Border.only(left=ft.BorderSide(3, color)),
         border_radius=ft.BorderRadius.only(top_right=7, bottom_right=7),
-        padding=ft.Padding.symmetric(horizontal=12, vertical=9),
+        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
     )
 
 
@@ -199,23 +204,26 @@ def _side_cell(
     color: str | None = None,
 ) -> ft.Container:
     return ft.Container(
-        content=ft.Text(
-            text if text is not None else "",
-            size=palette.fs(11),
-            color=color or palette.text_secondary,
-            font_family=MONO_FONT,
-            style=mono_style(
-                palette,
-                size=11,
+        content=ft.Container(
+            content=ft.Text(
+                text if text is not None else "",
+                size=palette.fs(11),
                 color=color or palette.text_secondary,
-                height=1.42,
+                font_family=MONO_FONT,
+                style=mono_style(
+                    palette,
+                    size=11,
+                    color=color or palette.text_secondary,
+                    height=1.42,
+                ),
+                selectable=True,
             ),
-            selectable=True,
+            border=(ft.Border.only(left=ft.BorderSide(2, tint)) if tint else None),
+            padding=ft.Padding.symmetric(horizontal=7, vertical=3),
         ),
         bgcolor=ft.Colors.with_opacity(0.11, tint) if tint else None,
-        border=(ft.Border.only(left=ft.BorderSide(2, tint)) if tint else None),
         border_radius=4,
-        padding=ft.Padding.symmetric(horizontal=7, vertical=3),
+        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         expand=True,
     )
 

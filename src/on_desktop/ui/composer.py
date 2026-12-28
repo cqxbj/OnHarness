@@ -487,16 +487,19 @@ def _ModeMenu(
             width=menu_width,
             height=footer_height,
             bgcolor=footer_hover_bg if can_install else footer_bg,
-            border=ft.Border.only(top=ft.BorderSide(1, footer_border)),
             border_radius=ft.BorderRadius.only(bottom_left=11, bottom_right=11),
-            padding=ft.Padding.symmetric(horizontal=14),
-            alignment=ft.Alignment.CENTER_LEFT,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             animate=HOVER_ANIM,
-            on_hover=(on_sandbox_hover if can_install else None),
-            content=ft.Row(
-                footer_controls,
-                spacing=9,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            content=ft.Container(
+                border=ft.Border.only(top=ft.BorderSide(1, footer_border)),
+                padding=ft.Padding.symmetric(horizontal=14),
+                alignment=ft.Alignment.CENTER_LEFT,
+                on_hover=(on_sandbox_hover if can_install else None),
+                content=ft.Row(
+                    footer_controls,
+                    spacing=9,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
             ),
         ),
     )
@@ -1101,6 +1104,8 @@ def _WorkspaceStrip(
                 ),
                 max_lines=1,
                 overflow=ft.TextOverflow.ELLIPSIS,
+                expand=True,
+                expand_loose=True,
             ),
             ft.Icon(
                 ft.Icons.KEYBOARD_ARROW_DOWN_ROUNDED,
@@ -1153,6 +1158,8 @@ def _WorkspaceStrip(
                         color=palette.text,
                         max_lines=1,
                         overflow=ft.TextOverflow.ELLIPSIS,
+                        expand=True,
+                        expand_loose=True,
                     ),
                 ],
                 spacing=4.5,
@@ -1162,17 +1169,27 @@ def _WorkspaceStrip(
             tooltip=workspace_path or workspace_name,
         )
 
-    strip_controls: list[ft.Control] = [leading]
-    strip_controls.append(
-        _work_chip(
-            palette,
-            activity if activity is not None else ActivitySnapshot(),
-            usage,
+    # Let the project pill shrink and ellipsize before the fixed-size state
+    # chip and right-side triggers; otherwise a long folder name overflows
+    # the strip and clips the trailing controls at minimum window width.
+    leading.expand = True
+    leading.expand_loose = True
+    strip_controls: list[ft.Control] = [
+        ft.Row(
+            [
+                leading,
+                _work_chip(
+                    palette,
+                    activity if activity is not None else ActivitySnapshot(),
+                    usage,
+                ),
+            ],
+            spacing=8,
+            expand=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
-    )
-    if trailing:
-        strip_controls.append(ft.Container(expand=True))
-        strip_controls.extend(trailing)
+    ]
+    strip_controls.extend(trailing or ())
 
     return ft.Container(
         data="composer-workspace-bar",
