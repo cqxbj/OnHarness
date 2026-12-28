@@ -179,6 +179,9 @@ class _SessionEntry:
     # Set while the entry is being removed so turn-finished callbacks skip
     # UI updates and persistence for the closing session.
     closing: bool = False
+    # Slash-command tree including discovered skills; invalidated on skill
+    # refreshes and turn boundaries instead of rescanning SKILL.md per keystroke.
+    commands_cache: tuple[views.CommandOutput, ...] | None = None
 
 
 class DesktopHost:
@@ -565,6 +568,9 @@ class DesktopHost:
     def _on_engine_change(self, domain: str) -> None:
         if domain == "memories":
             self._invalidate_memory_cache()
+        if domain == "skills":
+            for item in self._entries.values():
+                item.commands_cache = None
         if domain in ("memories", "skills") and self._page == "settings":
             self._schedule_settings_refresh()
 
@@ -1050,6 +1056,7 @@ class DesktopHost:
         elif entry.activity_started is not None:
             elapsed = max(0, int(time.monotonic() - entry.activity_started))
         self._event(entry, end_turn, elapsed)
+        entry.commands_cache = None
         note = "Task cancelled" if cancelled else error
         if note is not None:
             self._event(entry, add_note, note)
@@ -1900,6 +1907,14 @@ class DesktopHost:
         self._highlight = 0
         self._render_dropdown()
 
+    def _active_commands(self) -> tuple[views.CommandOutput, ...]:
+        entry = self._entries.get(self._active_id)
+        if entry is None:
+            return ()
+        if entry.commands_cache is None:
+            entry.commands_cache = entry.session.commands()
+        return entry.commands_cache
+
     def _compute_suggestions(self, text: str) -> Suggestions | None:
         if not text or text[-1].isspace() or self._active_id not in self._entries:
             return None
@@ -1908,7 +1923,7 @@ class DesktopHost:
             # Commands complete one path segment at a time. Selecting a group
             # inserts its trailing slash and reopens this menu for its children.
             host_commands = () if self.active.draft else _HOST_COMMANDS
-            infos = (*self.session.commands(), *host_commands)
+            infos = (*self._active_commands(), *host_commands)
             *parents, query = token[1:].split("/")
             for parent in parents:
                 group = next(
@@ -2235,7 +2250,9 @@ class DesktopHost:
             return (msg, True)
         self._refresh()
         if returns_warnings and isinstance(result, tuple) and result:
-            return ("; ".join(str(item) for item in result), True)
+            # The action completed; warnings are non-fatal and the refreshed
+            # snapshot is authoritative for the UI to resync its draft.
+            return ("; ".join(str(item) for item in result), False)
         return (success, False)
 
     def save_memory(
@@ -2371,7 +2388,9 @@ class DesktopHost:
             return ("MCP is not available", True)
         self._refresh()
         if warnings:
-            return ("; ".join(warnings), True)
+            # The mutation succeeded on disk; connection/reload warnings are
+            # non-fatal so forms should still close and show the notice.
+            return ("; ".join(warnings), False)
         return (success_text, False)
 
     async def save_mcp_server(

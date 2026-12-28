@@ -744,3 +744,55 @@ def test_exec_tool_is_fail_closed_in_plan_and_build(tmp_path: Path) -> None:
         ).result
         is ToolPermission.ALLOW
     )
+
+
+def test_preview_ignores_invalid_draft_rules_and_honors_sandbox(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from on_core._internal.guards import permissions_store
+    from on_core._internal.primitives.sandbox import SandboxStatus
+
+    path = tmp_path / "permissions.json"
+    preview = preview_shell_permissions(
+        path,
+        "git push --force",
+        shell_rules={"deny": ["*"], "confirm": ["git push --force*"]},
+    )
+    assert preview["build"].result is ToolPermission.CONFIRM
+    assert preview["build"].stage == "rule"
+
+    monkeypatch.setattr(
+        permissions_store,
+        "sandbox_status",
+        lambda: SandboxStatus(enabled=False, reason="no sandbox"),
+    )
+    preview = preview_shell_permissions(
+        path,
+        "pytest -q",
+        shell_rules={"deny": [], "confirm": []},
+    )
+    assert preview["build"].result is ToolPermission.DENY
+    assert preview["build"].stage == "sandbox_gate"
+    assert "no sandbox" in preview["build"].reason
+
+
+async def test_engine_preview_uses_sandbox_and_ignores_invalid_draft(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from on_core._internal.guards import permissions_store
+    from on_core._internal.primitives.sandbox import SandboxStatus
+
+    monkeypatch.setattr(
+        permissions_store,
+        "sandbox_status",
+        lambda: SandboxStatus(enabled=False, reason="no sandbox"),
+    )
+    async with Engine(data_dir=tmp_path / "data") as engine:
+        preview = engine.preview_shell_permission(
+            "pytest -q",
+            shell_rules={"deny": ["*"]},
+        )
+        assert preview.build.action == "deny"
+        assert preview.build.stage == "sandbox_gate"

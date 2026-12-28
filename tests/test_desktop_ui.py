@@ -164,3 +164,29 @@ def test_project_dialogs_route_dismiss_to_dismiss_callback() -> None:
     )
     new_dialog.on_dismiss(None)
     assert new_calls == ["dismiss"]
+
+
+def test_mcp_form_round_trips_multiline_values() -> None:
+    from on_desktop.ui.mcp import (
+        _format_args,
+        _format_mapping,
+        _parse_args,
+        _parse_mapping,
+    )
+
+    assert _parse_args(_format_args(())) == ()
+    assert _parse_mapping(_format_mapping(()), "Environment") == ()
+
+    args = ("python", "-c", "import sys\nprint(1)")
+    assert _parse_args(_format_args(args)) == args
+
+    env = (("MULTILINE", "line1\nline2"), ("QUOTED", 'a"b\\c'))
+    assert _parse_mapping(_format_mapping(env), "Environment") == env
+
+    headers = (("Authorization", "Bearer x"), ("X-Data", "a\nb: c"))
+    assert _parse_mapping(_format_mapping(headers), "Header") == headers
+
+    with pytest.raises(ValueError, match="JSON array of strings"):
+        _parse_args("-y\n@modelcontextprotocol/server-filesystem")
+    with pytest.raises(ValueError, match="Environment"):
+        _parse_mapping("API_KEY=value", "Environment")

@@ -14,6 +14,7 @@ from pathlib import Path
 from ..actions.tools import Tool
 from ..primitives import persistence as _persistence
 from ..primitives.persistence import write_json
+from ..primitives.sandbox import sandbox_status
 from ..state.types import ApprovalMode, ToolCapability
 from .permissions import (
     CONFIG_ACTIONS,
@@ -216,12 +217,19 @@ def preview_shell_permissions(
     *,
     shell_rules: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, PermissionDecision]:
-    """Preview one shell command across ``plan`` and ``build``."""
+    """Preview one shell command across ``plan`` and ``build``.
+
+    Invalid draft rules are ignored instead of raising, and the preview uses
+    the same active sandbox gate as real tool authorization.
+    """
     if shell_rules is not None:
-        normalized = _normalize_shell_rules_mapping(shell_rules)
-        rules = compile_shell_rules(normalized)
+        draft = shell_rules if isinstance(shell_rules, Mapping) else {}
+        rules = compile_shell_rules(draft)
     else:
         rules = active_shell_rules(path)
+    sandbox = sandbox_status()
+    sandbox_active = bool(sandbox.enabled)
+    sandbox_reason = "" if sandbox_active else (sandbox.reason or "unavailable on this host")
     args = {"command": shell_command}
     workspace = Path.cwd()
     return {
@@ -232,6 +240,8 @@ def preview_shell_permissions(
             mode=mode,
             shell_rules=rules,
             workspace_is_resolved=True,
+            sandbox_active=sandbox_active,
+            sandbox_reason=sandbox_reason,
         )
         for mode in (ApprovalMode.PLAN, ApprovalMode.BUILD)
     }

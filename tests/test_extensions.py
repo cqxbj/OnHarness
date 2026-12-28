@@ -181,19 +181,55 @@ def test_mcp_server_spec_validation() -> None:
             "args": ["server.js"],
             "env": {"DEBUG": "1"},
             "enabled": True,
+            "connect_timeout_s": 90,
         }
     )
     assert cfg.name == "fs"
     assert cfg.args == ("server.js",)
     assert cfg.env == (("DEBUG", "1"),)
+    assert cfg.connect_timeout_s == 90.0
 
     default_off = parse_mcp_server_spec({"name": "off", "transport": "stdio", "command": "echo"})
     assert default_off.enabled is False
+    assert default_off.connect_timeout_s == 15.0
 
     with pytest.raises(ValueError, match="unknown MCP server field"):
         parse_mcp_server_spec({"name": "bad", "transport": "stdio", "bogus": 1})
+    with pytest.raises(ValueError, match="connect_timeout_s"):
+        parse_mcp_server_spec(
+            {"name": "bad", "transport": "stdio", "command": "echo", "connect_timeout_s": 0}
+        )
     with pytest.raises(ValueError, match="unknown MCP transport"):
         parse_mcp_server_spec({"name": "bad", "transport": "grpc"})
+
+
+async def test_mcp_connect_timeout_round_trips_through_engine(tmp_path: Path) -> None:
+    async with Engine(data_dir=tmp_path / "data") as engine:
+        await engine.save_mcp_server(
+            views.McpServerInput(
+                name="srv",
+                transport="stdio",
+                command="echo",
+                enabled=False,
+                connect_timeout_s=90.0,
+            )
+        )
+        assert engine.mcp_servers()[0].connect_timeout_s == 90.0
+
+        await engine.save_mcp_server(
+            {
+                "name": "srv",
+                "transport": "stdio",
+                "command": "echo",
+                "enabled": False,
+                "timeout_s": 45.0,
+                "connect_timeout_s": 30.0,
+            },
+            existing_name="srv",
+        )
+        server = engine.mcp_servers()[0]
+        assert server.connect_timeout_s == 30.0
+        assert server.timeout_s == 45.0
 
 
 async def test_mcp_meta_tools_dispatch_and_permission_matrix(tmp_path: Path) -> None:

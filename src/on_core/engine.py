@@ -219,6 +219,7 @@ def _mcp_server_view(
         state=state,
         tools=tools,
         error=error,
+        connect_timeout_s=config.connect_timeout_s,
     )
 
 
@@ -1413,8 +1414,8 @@ class Engine:
             ``tuple[views.McpServerOutput, ...]`` in config order, with fields
             ``name``, ``transport``, ``command``, ``args``, ``env``, ``cwd``,
             ``url``, ``headers``, ``enabled``, ``timeout_s``,
-            ``state`` (connected|connecting|disabled|error), ``tools``, and
-            ``error``.
+            ``connect_timeout_s``, ``state`` (connected|connecting|disabled|error),
+            ``tools``, and ``error``.
         """
         self._require_running()
         status_by_name = {st.name: st for st in self._mcp.statuses()}
@@ -1447,6 +1448,7 @@ class Engine:
                     "headers": Mapping | Sequence[pair],  # Optional (HTTP/SSE)
                     "enabled": bool,                      # Default True
                     "timeout_s": float,                   # Default 60.0
+                    "connect_timeout_s": float,           # Default 15.0
                 }
                 Unknown fields raise ``ValueError``.
 

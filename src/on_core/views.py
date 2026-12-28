@@ -221,6 +221,7 @@ class McpServerOutput:
     state: McpServerState
     tools: tuple[str, ...]
     error: str
+    connect_timeout_s: float = 15.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -403,6 +404,7 @@ class McpServerInput:
     headers: tuple[tuple[str, str], ...] = ()
     enabled: bool = True
     timeout_s: float = 60.0
+    connect_timeout_s: float = 15.0
 
 
 @dataclass(frozen=True, slots=True)

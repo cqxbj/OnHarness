@@ -210,6 +210,7 @@ _MCP_SERVER_FIELDS = (
     "headers",
     "enabled",
     "timeout_s",
+    "connect_timeout_s",
 )
 
 
@@ -239,6 +240,15 @@ def parse_mcp_server_spec(spec: Mapping[str, object]) -> McpServerInternal:
     raw_timeout = spec.get("timeout_s", MCP_TIMEOUT_DEFAULT)
     if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)):
         raise ValueError("'timeout_s' must be a number")
+    raw_connect_timeout = spec.get(
+        "connect_timeout_s",
+        MCP_CONNECT_TIMEOUT_DEFAULT,
+    )
+    if isinstance(raw_connect_timeout, bool) or not isinstance(
+        raw_connect_timeout,
+        (int, float),
+    ):
+        raise ValueError("'connect_timeout_s' must be a number")
 
     return McpServerInternal(
         name=str(spec.get("name", "")).strip(),
@@ -251,6 +261,7 @@ def parse_mcp_server_spec(spec: Mapping[str, object]) -> McpServerInternal:
         headers=(_parse_pairs(spec.get("headers"), "headers") if transport != "stdio" else ()),
         enabled=bool(spec.get("enabled", False)),
         timeout_s=float(raw_timeout),
+        connect_timeout_s=float(raw_connect_timeout),
     )
 
 

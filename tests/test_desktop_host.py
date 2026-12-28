@@ -1930,3 +1930,100 @@ async def test_shutdown_during_async_actions_returns_closed_status(
             )
         finally:
             await host._shutdown()
+
+
+async def test_non_fatal_warnings_keep_settings_actions_successful(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "desktop"
+
+    async with Engine(root) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            root / "desktop.json",
+            fallback_workspace=ws,
+        )
+        try:
+            await host.mount()
+            warning = "permissions.json: ignored invalid rule at shell.deny[0]"
+            monkeypatch.setattr(engine, "reload_permissions", lambda: (warning,))
+            assert host.reload_permissions() == (warning, False)
+
+            async def fake_reload_mcp() -> tuple[str, ...]:
+                return ("Server B failed to connect",)
+
+            monkeypatch.setattr(engine, "reload_mcp", fake_reload_mcp)
+            assert await host.reload_mcp() == ("Server B failed to connect", False)
+
+            async def fake_save_mcp(
+                _server: object,
+                existing_name: str | None = None,
+            ) -> tuple[str, ...]:
+                return ("Server C failed to connect",)
+
+            monkeypatch.setattr(engine, "save_mcp_server", fake_save_mcp)
+            assert await host.save_mcp_server({"name": "C"}) == (
+                "Server C failed to connect",
+                False,
+            )
+
+            async def fake_delete_mcp(_name: str) -> tuple[str, ...]:
+                return ("Server B failed to connect",)
+
+            monkeypatch.setattr(engine, "delete_mcp_server", fake_delete_mcp)
+            assert await host.delete_mcp_server("A") == (
+                "Server B failed to connect",
+                False,
+            )
+        finally:
+            await host._shutdown()
+
+
+async def test_autocomplete_caches_skill_catalog_until_refresh(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from on_core._internal.state import skills as skills_module
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "desktop"
+
+    async with Engine(root) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            root / "desktop.json",
+            fallback_workspace=ws,
+        )
+        try:
+            await host.mount()
+            await host._open_session(ws)
+            calls = 0
+            original_entries = skills_module.entries
+
+            def counting_entries(*args: object, **kwargs: object):
+                nonlocal calls
+                calls += 1
+                return original_entries(*args, **kwargs)
+
+            monkeypatch.setattr(skills_module, "entries", counting_entries)
+            host.on_composer_change("/")
+            assert calls == 1
+            host.on_composer_change("/s")
+            assert calls == 1
+
+            host.refresh_skills()
+            calls = 0
+            host.on_composer_change("/sk")
+            assert calls == 1
+            host.on_composer_change("/ski")
+            assert calls == 1
+        finally:
+            await host._shutdown()

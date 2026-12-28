@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import json
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 import flet as ft
@@ -29,6 +30,7 @@ from .widgets import (
 )
 
 _DEFAULT_TIMEOUT_S = 60.0
+_DEFAULT_CONNECT_TIMEOUT_S = 15.0
 _DEFAULT_TRANSPORTS: tuple[str, ...] = ("stdio", "streamable_http", "sse")
 
 _TRANSPORT_LABELS: dict[str, str] = {
@@ -38,20 +40,49 @@ _TRANSPORT_LABELS: dict[str, str] = {
 }
 
 
-def _parse_pairs(text: str, sep: str, label: str) -> tuple[tuple[str, str], ...]:
-    """Parse ``KEY=VALUE`` or ``Name: value`` lines into immutable pairs."""
+def _format_args(values: Sequence[object]) -> str:
+    items = [str(value) for value in values]
+    return json.dumps(items, ensure_ascii=False) if items else ""
+
+
+def _format_mapping(values: Sequence[tuple[object, object]]) -> str:
+    mapping = {str(key): str(value) for key, value in values}
+    return json.dumps(mapping, ensure_ascii=False) if mapping else ""
+
+
+def _parse_args(text: str) -> tuple[str, ...]:
+    """Parse a JSON string array, preserving multiline arguments verbatim."""
+    raw = text.strip()
+    if not raw:
+        return ()
+    try:
+        value = json.loads(raw)
+    except ValueError as exc:
+        raise ValueError(f"Arguments must be a JSON array of strings: {exc}") from exc
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ValueError("Arguments must be a JSON array of strings")
+    return tuple(value)
+
+
+def _parse_mapping(text: str, label: str) -> tuple[tuple[str, str], ...]:
+    """Parse a JSON object of string values into immutable key/value pairs."""
+    raw = text.strip()
+    if not raw:
+        return ()
+    try:
+        value = json.loads(raw)
+    except ValueError as exc:
+        raise ValueError(f"{label} must be a JSON object of string values: {exc}") from exc
+    if not isinstance(value, dict) or not all(
+        isinstance(key, str) and isinstance(item, str) for key, item in value.items()
+    ):
+        raise ValueError(f"{label} must be a JSON object of string values")
     pairs: list[tuple[str, str]] = []
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        if sep not in line:
-            raise ValueError(f"{label} line must use '{sep}': {line}")
-        key, value = line.split(sep, 1)
-        key = key.strip()
+    for raw_key, item in value.items():
+        key = raw_key.strip()
         if not key:
             raise ValueError(f"{label} key cannot be empty")
-        pairs.append((key, value.strip() if sep == ":" else value))
+        pairs.append((key, item))
     return tuple(pairs)
 
 
@@ -123,6 +154,7 @@ def McpPanel(
                 {
                     "name": "",
                     "timeout": _timeout_text(_DEFAULT_TIMEOUT_S),
+                    "connect_timeout": _timeout_text(_DEFAULT_CONNECT_TIMEOUT_S),
                     "command": "",
                     "cwd": "",
                     "args": "",
@@ -136,12 +168,15 @@ def McpPanel(
             {
                 "name": str(seed.name),
                 "timeout": _timeout_text(float(seed.timeout_s)),
+                "connect_timeout": _timeout_text(
+                    float(getattr(seed, "connect_timeout_s", _DEFAULT_CONNECT_TIMEOUT_S))
+                ),
                 "command": str(seed.command) if seed.command else "",
                 "cwd": str(seed.cwd or ""),
-                "args": "\n".join(str(a) for a in seed.args),
-                "env": "\n".join(f"{k}={v}" for k, v in seed.env),
+                "args": _format_args(seed.args),
+                "env": _format_mapping(seed.env),
                 "url": str(seed.url) if seed.url else "",
-                "headers": "\n".join(f"{k}: {v}" for k, v in seed.headers),
+                "headers": _format_mapping(seed.headers),
             }
         )
 
@@ -225,6 +260,16 @@ def McpPanel(
         except ValueError:
             set_status(("Timeout must be a number", True))
             return
+        raw_connect_timeout = _draft_value("connect_timeout").strip()
+        try:
+            connect_timeout_s = (
+                float(raw_connect_timeout)
+                if raw_connect_timeout
+                else _DEFAULT_CONNECT_TIMEOUT_S
+            )
+        except ValueError:
+            set_status(("Connect timeout must be a number", True))
+            return
 
         selected_transport = transport if transport in transport_choices else "stdio"
         try:
@@ -232,13 +277,9 @@ def McpPanel(
                 command = _draft_value("command").strip()
                 if not command:
                     raise ValueError(f"stdio MCP server '{name}' requires command")
-                args = tuple(
-                    line.strip()
-                    for line in _draft_value("args").splitlines()
-                    if line.strip()
-                )
+                args = _parse_args(_draft_value("args"))
                 cwd_text = _draft_value("cwd").strip()
-                env = _parse_pairs(_draft_value("env"), "=", "Environment")
+                env = _parse_mapping(_draft_value("env"), "Environment")
                 updated: dict[str, object] = {
                     "name": name,
                     "transport": "stdio",
@@ -248,12 +289,13 @@ def McpPanel(
                     "env": env,
                     "enabled": enabled_val,
                     "timeout_s": timeout_s,
+                    "connect_timeout_s": connect_timeout_s,
                 }
             else:
                 url = _draft_value("url").strip()
                 if not url:
                     raise ValueError(f"{selected_transport} MCP server '{name}' requires url")
-                headers = _parse_pairs(_draft_value("headers"), ":", "Header")
+                headers = _parse_mapping(_draft_value("headers"), "Header")
                 updated = {
                     "name": name,
                     "transport": selected_transport,
@@ -261,6 +303,7 @@ def McpPanel(
                     "headers": headers,
                     "enabled": enabled_val,
                     "timeout_s": timeout_s,
+                    "connect_timeout_s": connect_timeout_s,
                 }
         except ValueError as exc:
             set_status((str(exc), True))
@@ -383,6 +426,14 @@ def McpPanel(
             mono=True,
             on_change=_field_change("timeout"),
         )
+        connect_timeout_field = compact_input(
+            palette,
+            "connect_timeout",
+            _draft_value("connect_timeout"),
+            hint="15",
+            mono=True,
+            on_change=_field_change("connect_timeout"),
+        )
         command_field = compact_input(
             palette,
             "command",
@@ -403,7 +454,7 @@ def McpPanel(
             palette,
             "args",
             _draft_value("args"),
-            hint="-y\n@modelcontextprotocol/server-filesystem",
+            hint='["-y", "@modelcontextprotocol/server-filesystem"]',
             multiline=True,
             on_change=_field_change("args"),
         )
@@ -411,7 +462,7 @@ def McpPanel(
             palette,
             "env",
             _draft_value("env"),
-            hint="API_KEY=...",
+            hint='{"API_KEY": "..."}',
             multiline=True,
             on_change=_field_change("env"),
         )
@@ -427,7 +478,7 @@ def McpPanel(
             palette,
             "headers",
             _draft_value("headers"),
-            hint="Authorization: Bearer ...",
+            hint='{"Authorization": "Bearer ..."}',
             multiline=True,
             on_change=_field_change("headers"),
         )
@@ -458,8 +509,15 @@ def McpPanel(
             ft.Divider(height=1, thickness=1, color=palette.border),
             ft.Row(
                 [
-                    labeled_field(palette, "Name", name_field, expand=3),
+                    labeled_field(palette, "Name", name_field, expand=2),
                     labeled_field(palette, "Timeout", timeout_field, hint="sec", expand=1),
+                    labeled_field(
+                        palette,
+                        "Connect timeout",
+                        connect_timeout_field,
+                        hint="sec",
+                        expand=1,
+                    ),
                 ],
                 spacing=12,
                 vertical_alignment=ft.CrossAxisAlignment.START,
@@ -489,14 +547,14 @@ def McpPanel(
                                 palette,
                                 "Arguments",
                                 args_field,
-                                hint="one per line",
+                                hint="JSON string array",
                                 expand=1,
                             ),
                             labeled_field(
                                 palette,
                                 "Environment",
                                 env_field,
-                                hint="KEY=VALUE",
+                                hint="JSON string object",
                                 expand=1,
                             ),
                         ],
@@ -513,7 +571,7 @@ def McpPanel(
                         palette,
                         "Headers",
                         headers_field,
-                        hint="Name: value, one per line",
+                        hint="JSON string object",
                         expand=False,
                     ),
                 ]
