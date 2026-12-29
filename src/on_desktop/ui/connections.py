@@ -80,11 +80,16 @@ def build_connection_dialog(
     if start_provider not in preset_by_provider:
         start_provider = "custom" if "custom" in preset_by_provider else first_provider
 
-    start_base = (
-        _preset_base(start_provider)
-        if start_provider != "custom"
-        else (str(existing.base_url) if is_edit else "")
-    )
+    existing_base = str(existing.base_url).strip() if is_edit else ""
+
+    def _base_for_provider(provider_id: str) -> str:
+        # Keep a saved connection's endpoint when editing its original provider;
+        # preset connections may point at regional/proxy URLs under the same host.
+        if is_edit and provider_id == start_provider and existing_base:
+            return existing_base
+        return _preset_base(provider_id)
+
+    start_base = _base_for_provider(start_provider)
 
     state: dict[str, Any] = {
         "provider": start_provider,
@@ -226,7 +231,7 @@ def build_connection_dialog(
         state["provider"] = pid
         state["error"] = ""
         error_text.visible = False
-        base_field.value = _preset_base(pid)
+        base_field.value = _base_for_provider(pid)
         _sync_provider()
         _safe_update()
 
@@ -241,9 +246,9 @@ def build_connection_dialog(
             return
         pid = str(state["provider"])
         name = (name_field.value or "").strip()
-        base_url = (
-            _preset_base(pid) if pid != "custom" else (base_field.value or "").strip()
-        )
+        base_url = (base_field.value or "").strip()
+        if pid != "custom" and not base_url:
+            base_url = _preset_base(pid)
         api_key = (key_field.value or "").strip()
 
         connection: dict[str, object] = {

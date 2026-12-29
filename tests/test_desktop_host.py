@@ -537,6 +537,118 @@ def test_build_connection_dialog_switches_provider_and_closes_once() -> None:
     assert closed_count == 1
 
 
+def test_build_connection_dialog_preserves_custom_base_url_on_edit() -> None:
+    from on_desktop.ui.connections import build_connection_dialog
+    from on_desktop.ui.theme import build_palette
+
+    saved: list[tuple[dict[str, object], str | None, bool]] = []
+    closed_count = 0
+    presets = (
+        views.ProviderPresetOutput(
+            provider="openai",
+            provider_label="OpenAI",
+            base_url="https://api.openai.com/v1",
+            model_hint="",
+        ),
+        views.ProviderPresetOutput(
+            provider="deepseek",
+            provider_label="DeepSeek",
+            base_url="https://api.deepseek.com",
+            model_hint="",
+        ),
+        views.ProviderPresetOutput(
+            provider="custom",
+            provider_label="Custom",
+            base_url="",
+            model_hint="",
+        ),
+    )
+    existing = views.ConnectionOutput(
+        name="EU OpenAI",
+        provider="openai",
+        provider_label="OpenAI",
+        base_url="https://eu.api.openai.com/v1",
+        has_api_key=True,
+        is_default=True,
+        default_model="gpt-4o",
+    )
+
+    def on_save(conn: dict[str, object], existing_name: str | None, is_default: bool):
+        saved.append((conn, existing_name, is_default))
+        return "Saved", False
+
+    def on_close() -> None:
+        nonlocal closed_count
+        closed_count += 1
+
+    dialog = build_connection_dialog(
+        build_palette("light"),
+        presets=presets,
+        existing=existing,
+        on_save=on_save,
+        on_close=on_close,
+    )
+    col = dialog.content.content.controls  # type: ignore[attr-defined]
+    name_field = col[2].controls[1]
+    base_field = col[3].controls[1]
+    save_btn = col[7].controls[1].controls[1]
+    tabs = col[1].content.content.controls
+
+    # The saved custom endpoint is shown (read-only) instead of the preset default.
+    assert base_field.value == "https://eu.api.openai.com/v1"
+    assert base_field.read_only is True
+
+    # Explicitly switching providers picks their preset URL; returning restores the saved one.
+    tabs[1].on_click(None)
+    assert base_field.value == "https://api.deepseek.com"
+    tabs = col[1].content.content.controls
+    tabs[0].on_click(None)
+    assert base_field.value == "https://eu.api.openai.com/v1"
+
+    # Editing another field keeps the original endpoint.
+    name_field.value = "EU OpenAI renamed"
+    save_btn.on_click(None)
+    assert closed_count == 1
+    assert saved == [
+        (
+            {
+                "name": "EU OpenAI renamed",
+                "provider": "openai",
+                "base_url": "https://eu.api.openai.com/v1",
+                "api_key": "",
+            },
+            "EU OpenAI",
+            True,
+        )
+    ]
+
+    # New preset connections still submit the preset base URL.
+    new_saved: list[dict[str, object]] = []
+    new_dialog = build_connection_dialog(
+        build_palette("light"),
+        presets=presets,
+        default_provider="openai",
+        on_save=lambda conn, _existing, _default: (
+            new_saved.append(conn),
+            ("Saved", False),
+        )[1],
+        on_close=lambda: None,
+    )
+    new_col = new_dialog.content.content.controls  # type: ignore[attr-defined]
+    new_name_field = new_col[2].controls[1]
+    new_save_btn = new_col[7].controls[1].controls[1]
+    new_name_field.value = "Fresh"
+    new_save_btn.on_click(None)
+    assert new_saved == [
+        {
+            "name": "Fresh",
+            "provider": "openai",
+            "base_url": "https://api.openai.com/v1",
+            "api_key": "",
+        }
+    ]
+
+
 async def test_delete_session_lands_on_blank_draft_and_ignores_draft(tmp_path: Path) -> None:
     """Deleting a real active session opens a blank draft instead of jumping."""
     ws = tmp_path / "ws"
