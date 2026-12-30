@@ -668,6 +668,30 @@ def test_permissions_store_round_trip_and_preview(tmp_path: Path) -> None:
         validate_shell_pattern("deny", "   ")
 
 
+def test_save_permissions_rejects_unknown_shell_rule_keys(tmp_path: Path) -> None:
+    """Issue #135: unknown shell rule keys must fail instead of being dropped."""
+    path = tmp_path / "permissions.json"
+    save_permissions_shell(path, {"deny": ["rm -rf /"], "confirm": []})
+    before = path.read_text(encoding="utf-8")
+
+    with pytest.raises(ValueError, match="unknown shell rule.*allow, deni"):
+        save_permissions_shell(
+            path,
+            {
+                "deny": ["rm -rf /"],
+                "confirm": [],
+                "allow": ["ls"],
+                "deni": ["sudo"],
+            },
+        )
+    assert path.read_text(encoding="utf-8") == before
+
+    missing = tmp_path / "missing.json"
+    with pytest.raises(ValueError, match="unknown shell rule"):
+        save_permissions_shell(missing, {"deny": ["rm -rf /"], "allow": ["ls"]})
+    assert not missing.exists()
+
+
 def test_permissions_file_with_bom_loads_and_keeps_unknown_keys_on_save(tmp_path: Path) -> None:
     path = tmp_path / "permissions.json"
     document = {"custom_key": "keep_me", "shell": {"deny": ["terraform destroy"], "confirm": []}}

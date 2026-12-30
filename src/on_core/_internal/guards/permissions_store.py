@@ -108,6 +108,10 @@ def _normalize_shell_rules_mapping(
 ) -> dict[str, list[str]]:
     if not isinstance(shell_rules, Mapping):
         raise ValueError("shell_rules must be a mapping")
+    allowed_keys = {action.value for action in CONFIG_ACTIONS}
+    unknown_keys = sorted(str(key) for key in shell_rules if key not in allowed_keys)
+    if unknown_keys:
+        raise ValueError(f"unknown shell rule key(s): {', '.join(unknown_keys)}")
     normalized: dict[str, list[str]] = {}
     for action in CONFIG_ACTIONS:
         entries = shell_rules.get(action.value, ())
