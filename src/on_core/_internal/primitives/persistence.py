@@ -32,6 +32,7 @@ SESSIONS_DIR_NAME = "sessions"
 SKILLS_DIR_NAME = "skills"
 MEMORIES_DIR_NAME = "memories"
 OUTPUTS_DIR_NAME = "outputs"
+ROOT_NOT_OBJECT_ERROR = "root must be a JSON object"
 
 WriteMode = Literal["replace", "merge", "create"]
 
@@ -275,7 +276,7 @@ def load_json_mapping(
     except (OSError, UnicodeError, ValueError) as exc:
         return None, str(exc)
     if not isinstance(data, Mapping):
-        return None, "root must be a JSON object"
+        return None, ROOT_NOT_OBJECT_ERROR
     return data, None
 
 

@@ -45,6 +45,14 @@ _O_BINARY = getattr(os, "O_BINARY", 0)
 _FILE_ATTRIBUTE_REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
 
 
+class FileTooLargeError(ValueError):
+    """Raised when a confined read exceeds its configured byte limit."""
+
+
+class SymlinkPathError(ValueError):
+    """Raised when a disallowed symlink or reparse point is encountered."""
+
+
 def is_symlink_or_reparse(path: Path) -> bool:
     """Return True if ``path`` is a symlink or Windows NTFS reparse point."""
     try:
@@ -325,7 +333,7 @@ def read_confined_bytes(
             if not stat.S_ISREG(st.st_mode):
                 raise ValueError(f"{target.name} must be a regular file")
             if max_bytes is not None and st.st_size > max_bytes:
-                raise ValueError(f"{target.name} exceeds {max_bytes} bytes")
+                raise FileTooLargeError(f"{target.name} exceeds {max_bytes} bytes")
             with os.fdopen(fd, "rb") as handle:
                 fd = -1
                 if max_bytes is None:
@@ -335,7 +343,7 @@ def read_confined_bytes(
             if fd >= 0:
                 os.close(fd)
     if max_bytes is not None and len(data) > max_bytes:
-        raise ValueError(f"{target.name} exceeds {max_bytes} bytes")
+        raise FileTooLargeError(f"{target.name} exceeds {max_bytes} bytes")
     return data
 
 

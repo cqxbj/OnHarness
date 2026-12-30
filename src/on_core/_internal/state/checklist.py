@@ -30,8 +30,6 @@ CHECKLIST_CHECKPOINT_MAX_CALL_THRESHOLD = 24
 
 CHECKLIST_CHECKPOINT_MAX_REPLY_THRESHOLD = 8
 
-_CHECKLIST_SUCCESS_PREFIXES = ("Updated checklist", "Cleared checklist.")
-
 
 @dataclass(frozen=True, slots=True)
 class ChecklistItemInternal:
@@ -104,11 +102,6 @@ def parse_checklist_items(raw: object) -> tuple[ChecklistItemInternal, ...]:
 
 def _completed_count(items: Sequence[ChecklistItemInternal]) -> int:
     return sum(1 for item in items if item.status == "completed")
-
-
-def is_checklist_success_result(text: object) -> bool:
-    """Whether a tool result reports a successful checklist update."""
-    return isinstance(text, str) and text.startswith(_CHECKLIST_SUCCESS_PREFIXES)
 
 
 def format_checklist_checkpoint(
@@ -192,24 +185,13 @@ class ChecklistCheckpointTracker:
     def observe(
         self,
         tool_calls: Sequence[Mapping[str, object]],
-        new_messages: Sequence[Mapping[str, object]],
         checklist: Sequence[ChecklistItemInternal],
         *,
+        checklist_updated: bool,
         enabled: bool = True,
     ) -> str | None:
         """Record one tool round and return an optional checkpoint notice."""
-        checklist_call_ids = {
-            call.get("id")
-            for call in tool_calls
-            if _tool_call_name(call) == CHECKLIST_TOOL_NAME
-        }
-        updated = any(
-            message.get("role") == "tool"
-            and message.get("tool_call_id") in checklist_call_ids
-            and is_checklist_success_result(message.get("content"))
-            for message in new_messages
-        )
-        if updated:
+        if checklist_updated:
             self._calls_since_update = 0
             self._replies_since_update = 0
             self._call_threshold = CHECKLIST_CHECKPOINT_CALL_THRESHOLD

@@ -13,6 +13,8 @@ import yaml
 
 from ..primitives import persistence as _persistence
 from ..primitives.confined_fs import (
+    FileTooLargeError,
+    SymlinkPathError,
     is_symlink_or_reparse,
     read_confined_bytes,
     resolve_confined_dir,
@@ -449,10 +451,10 @@ def read_bundled_file(
         raise IsADirectoryError(f"File is a directory: {file}") from exc
     except FileNotFoundError as exc:
         raise FileNotFoundError(f"File not found in skill '{file}'") from exc
-    except ValueError as exc:
-        if "exceeds" in str(exc):
-            raise ValueError(f"File is too large to read (max {max_bytes} bytes): {file}") from exc
-        raise
+    except FileTooLargeError as exc:
+        raise FileTooLargeError(
+            f"File is too large to read (max {max_bytes} bytes): {file}"
+        ) from exc
     return base, data
 
 
@@ -667,12 +669,12 @@ def save_skill(
     root = _skill_root_for(scope, workspace_path, directory=directory)
     skill_dir = root / name
     if is_symlink_or_reparse(skill_dir):
-        raise ValueError("skill directory must not be a symlink")
+        raise SymlinkPathError("skill directory must not be a symlink")
     if skill_dir.exists() and not skill_dir.is_dir():
         raise ValueError(f"skill path is not a directory: {name}")
     skill_file = skill_dir / SKILL_FILENAME
     if is_symlink_or_reparse(skill_file):
-        raise ValueError("SKILL.md must not be a symlink")
+        raise SymlinkPathError("SKILL.md must not be a symlink")
     frontmatter = yaml.safe_dump(
         {"name": name, "description": description}, allow_unicode=True, sort_keys=False
     ).strip()
@@ -706,7 +708,7 @@ def _read_skill_md(root: Path, skill_file: Path) -> str | None:
     except FileNotFoundError:
         return None
     except PermissionError as exc:
-        raise ValueError(str(exc)) from exc
+        raise SymlinkPathError(str(exc)) from exc
     return data.decode("utf-8")
 
 
@@ -727,7 +729,7 @@ def delete_skill(
         raise ValueError(f"unknown skill '{normalized_name}'")
     skill_file = target / SKILL_FILENAME
     if is_symlink_or_reparse(skill_file):
-        raise ValueError("SKILL.md must not be a symlink")
+        raise SymlinkPathError("SKILL.md must not be a symlink")
     if not skill_file.is_file():
         raise ValueError(f"unknown skill '{normalized_name}'")
     description = ""
@@ -736,10 +738,9 @@ def delete_skill(
         if text is not None:
             fields, _body, _line = split_frontmatter(text)
             description = " ".join(fields.get("description", "").split())
-    except ValueError as exc:
-        if "symlink" in str(exc):
-            raise
-    except (OSError, UnicodeError):
+    except SymlinkPathError:
+        raise
+    except (OSError, UnicodeError, ValueError):
         pass
     try:
         shutil.rmtree(target)

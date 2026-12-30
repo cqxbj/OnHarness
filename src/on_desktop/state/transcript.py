@@ -39,6 +39,7 @@ class ToolCall:
     args: dict[str, object]
     output: str | None = None  # None = still running
     correlation_id: str | None = None  # Only needed while running; id stays the provider ID.
+    is_error: bool = False
 
 
 @dataclass
@@ -221,6 +222,8 @@ def set_tool_result(
     name: str,
     output: str,
     correlation_id: str | None = None,
+    *,
+    is_error: bool = False,
 ) -> Transcript:
     items = list(t.items)
     for i in range(_turn_start(t), len(items)):
@@ -238,7 +241,12 @@ def set_tool_result(
                     if call.id != call_id or (not call_id and call.name != name):
                         continue
                 calls = list(group.calls)
-                calls[ci] = replace(call, output=output.rstrip(), correlation_id=None)
+                calls[ci] = replace(
+                    call,
+                    output=output.rstrip(),
+                    correlation_id=None,
+                    is_error=is_error,
+                )
                 body = list(item.body)
                 body[gi] = replace(group, calls=calls)
                 items[i] = replace(item, body=body)

@@ -496,7 +496,7 @@ class Engine:
 
     # -- lifecycle -------------------------------------------------------
 
-    async def start(self) -> tuple[str, ...]:
+    async def start(self, *, include_sandbox_warning: bool = True) -> tuple[str, ...]:
         """Start shared services (seed default permissions, connect enabled MCP servers).
 
         Lifecycle: ``created -> running``. Calling ``start()`` while already
@@ -504,7 +504,9 @@ class Engine:
         ``shutdown()`` raises ``RuntimeError`` because ``terminated`` is
         terminal; construct a new :class:`Engine` for a new application run.
         On startup failure, MCP resources are rolled back and the engine
-        remains created so ``start()`` can be retried.
+        remains created so ``start()`` can be retried. Pass
+        ``include_sandbox_warning=False`` when the caller renders
+        :attr:`EngineStatusOutput.sandbox` directly.
 
         Returns:
             ``tuple[str, ...]`` of non-fatal startup warnings (empty when clean).
@@ -519,7 +521,7 @@ class Engine:
             )
             memory_warnings = _memory.load_warnings(self._paths.memories_dir)
             sb = await asyncio.to_thread(_sandbox.sandbox_status)
-            sb_warn = _sandbox.sandbox_warning(sb)
+            sb_warn = _sandbox.sandbox_warning(sb) if include_sandbox_warning else ""
             sandbox_warnings = (sb_warn,) if sb_warn else ()
             if self._state == "terminated":
                 raise RuntimeError("Engine is terminated")

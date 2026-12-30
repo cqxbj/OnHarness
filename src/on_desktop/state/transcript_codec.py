@@ -105,6 +105,7 @@ def _encode_item(item: Item) -> dict[str, object]:
                             "name": call.name,
                             "args": _json_object(call.args, "call.args"),
                             "output": call.output,
+                            "is_error": bool(call.is_error),
                         }
                     )
                 body.append({"kind": "tool_group", "calls": calls})
@@ -211,12 +212,21 @@ def _decode_body(value: object, where: str) -> tuple[Segment | ToolGroup, set[in
                 raise TranscriptCodecError(
                     f"{where}.calls[{i}] requires string id, name, and output"
                 )
+            if "is_error" in raw:
+                raw_is_error = raw.get("is_error")
+                if not isinstance(raw_is_error, bool):
+                    raise TranscriptCodecError(f"{where}.calls[{i}].is_error must be a bool")
+                is_error = raw_is_error
+            else:
+                # Backward compatibility for transcripts saved before is_error existed.
+                is_error = output.lstrip().startswith("Error:")
             calls.append(
                 ToolCall(
                     id=call_id,
                     name=name,
                     args=_json_object(raw.get("args"), f"{where}.calls[{i}].args"),
                     output=output,
+                    is_error=is_error,
                 )
             )
         return ToolGroup(calls), set()

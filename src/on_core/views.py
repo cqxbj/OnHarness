@@ -8,37 +8,145 @@ reuse internal classes. Events are defined separately in ``on_core.events``.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from enum import StrEnum
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .session import Session
 
 # ---------------------------------------------------------------------------
-# Engine views
+# Public contract enums (single source of truth shared by core and frontends)
 # ---------------------------------------------------------------------------
 
 
-EngineState = Literal["created", "running", "terminated"]
-SessionState = Literal["created", "started", "closed"]
-ApprovalMode = Literal["plan", "build"]
-ReasoningEffort = Literal["none", "low", "medium", "high", "xhigh", "max"]
-PermissionAction = Literal["allow", "confirm", "deny"]
-SkillScope = Literal["user", "project"]
-MemoryScope = Literal["user", "project"]
-MemoryKind = Literal["preference", "fact", "decision"]
-MemorySource = Literal["manual", "agent"]
-McpTransport = Literal["stdio", "streamable_http", "sse"]
-McpServerState = Literal["connected", "connecting", "disabled", "error"]
-ChecklistStatus = Literal["pending", "in_progress", "completed"]
+class EngineState(StrEnum):
+    CREATED = "created"
+    RUNNING = "running"
+    TERMINATED = "terminated"
 
-SettingsDomain = Literal[
-    "config",
-    "connections",
-    "permissions",
-    "skills",
-    "memories",
-    "mcp",
-]
+
+class SessionState(StrEnum):
+    CREATED = "created"
+    STARTED = "started"
+    CLOSED = "closed"
+
+
+class ApprovalMode(StrEnum):
+    PLAN = "plan"
+    BUILD = "build"
+
+
+class ReasoningEffort(StrEnum):
+    NONE = "none"
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    XHIGH = "xhigh"
+    MAX = "max"
+
+
+class PermissionAction(StrEnum):
+    ALLOW = "allow"
+    CONFIRM = "confirm"
+    DENY = "deny"
+
+
+class ConfirmDecision(StrEnum):
+    DENY = "deny"
+    ALLOW_ONCE = "allow_once"
+
+
+class SkillScope(StrEnum):
+    USER = "user"
+    PROJECT = "project"
+
+
+class MemoryScope(StrEnum):
+    USER = "user"
+    PROJECT = "project"
+
+
+class MemoryKind(StrEnum):
+    PREFERENCE = "preference"
+    FACT = "fact"
+    DECISION = "decision"
+
+
+class MemorySource(StrEnum):
+    MANUAL = "manual"
+    AGENT = "agent"
+
+
+class MemoryWriteAction(StrEnum):
+    CREATE = "create"
+    UPDATE = "update"
+    DELETE = "delete"
+
+
+class McpTransport(StrEnum):
+    STDIO = "stdio"
+    STREAMABLE_HTTP = "streamable_http"
+    SSE = "sse"
+
+
+class McpServerState(StrEnum):
+    CONNECTED = "connected"
+    CONNECTING = "connecting"
+    DISABLED = "disabled"
+    ERROR = "error"
+
+
+class ChecklistStatus(StrEnum):
+    PENDING = "pending"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+
+
+class SettingsDomain(StrEnum):
+    CONFIG = "config"
+    CONNECTIONS = "connections"
+    PERMISSIONS = "permissions"
+    SKILLS = "skills"
+    MEMORIES = "memories"
+    MCP = "mcp"
+
+
+class ToolName(StrEnum):
+    READ = "read"
+    GLOB = "glob"
+    GREP = "grep"
+    EDIT = "edit"
+    WRITE = "write"
+    WEB_SEARCH = "web_search"
+    WEB_FETCH = "web_fetch"
+    SHELL = "shell"
+    MCP_LIST = "mcp_list"
+    MCP_CALL = "mcp_call"
+    SKILL = "skill"
+    MEMORY_SEARCH = "memory_search"
+    MEMORY_WRITE = "memory_write"
+    ASK_USER = "ask_user"
+    CHECKLIST = "checklist"
+    SUBAGENT = "subagent"
+    MANAGE_TASKS = "manage_tasks"
+
+
+class ProviderId(StrEnum):
+    OPENCODE = "opencode"
+    DEEPSEEK = "deepseek"
+    OPENAI = "openai"
+    CUSTOM = "custom"
+
+
+class SandboxBackend(StrEnum):
+    SEATBELT = "seatbelt"
+    BWRAP = "bwrap"
+    MXC = "mxc"
+
+
+# ---------------------------------------------------------------------------
+# Engine views
+# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
@@ -372,9 +480,9 @@ class MemoryInput:
     """Input specification for creating one manual long-term memory."""
 
     content: str
-    scope: MemoryScope = "user"
+    scope: MemoryScope | str = MemoryScope.USER
     project: str = ""
-    kind: MemoryKind = "fact"
+    kind: MemoryKind | str = MemoryKind.FACT
     tags: tuple[str, ...] = ()
     pinned: bool = False
 
@@ -384,7 +492,7 @@ class MemoryUpdateInput:
     """Partial update specification for an existing manual memory."""
 
     content: str | None = None
-    kind: MemoryKind | None = None
+    kind: MemoryKind | str | None = None
     tags: tuple[str, ...] | None = None
     pinned: bool | None = None
 
@@ -396,7 +504,7 @@ class SkillInput:
     name: str
     description: str
     body: str
-    scope: SkillScope = "user"
+    scope: SkillScope | str = SkillScope.USER
 
 
 @dataclass(frozen=True, slots=True)
@@ -404,7 +512,7 @@ class McpServerInput:
     """Input specification for creating or updating one MCP server."""
 
     name: str
-    transport: McpTransport
+    transport: McpTransport | str
     command: str = ""
     args: tuple[str, ...] = ()
     env: tuple[tuple[str, str], ...] = ()
@@ -440,9 +548,6 @@ class AskUserResponse:
     answer: str
     selected_option: str | None = None
     timed_out: bool = False
-
-
-ConfirmDecision = Literal["deny", "allow_once"]
 
 
 @dataclass(frozen=True, slots=True)

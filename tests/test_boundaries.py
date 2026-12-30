@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,15 +82,65 @@ def test_desktop_imports_only_on_core_root() -> None:
     assert offenders == []
 
 
-def test_desktop_ui_and_state_do_not_import_on_core() -> None:
+def test_desktop_ui_and_state_import_only_views() -> None:
+    """UI and state modules may import ``from on_core import views`` and nothing else."""
     offenders: list[str] = []
     for subdir in ("on_desktop/ui", "on_desktop/state"):
         for path in sorted((SRC / subdir).rglob("*.py")):
             if "__pycache__" in path.parts:
                 continue
-            for mod in _imported_modules(path):
-                if mod == "on_core" or mod.startswith("on_core."):
-                    offenders.append(f"{path.relative_to(ROOT)}: {mod}")
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name == "on_core" or alias.name.startswith("on_core."):
+                            offenders.append(f"{path.relative_to(ROOT)}: import {alias.name}")
+                elif isinstance(node, ast.ImportFrom):
+                    mod = node.module or ""
+                    if mod == "on_core":
+                        bad = [a.name for a in node.names if a.name != "views"]
+                        if bad:
+                            offenders.append(
+                                f"{path.relative_to(ROOT)}: from on_core import {', '.join(bad)}"
+                            )
+                    elif mod.startswith("on_core."):
+                        offenders.append(f"{path.relative_to(ROOT)}: from {mod}")
+    assert offenders == []
+
+
+def test_views_is_pure_stdlib_contract() -> None:
+    """``on_core.views`` must only import stdlib at runtime (no internal or third-party deps)."""
+    views_path = SRC / "on_core" / "views.py"
+    tree = ast.parse(views_path.read_text(encoding="utf-8"), filename=str(views_path))
+
+    def _is_type_checking_guard(node: ast.If) -> bool:
+        return isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING"
+
+    offenders: list[str] = []
+
+    def _visit(stmts: list[ast.stmt]) -> None:
+        for stmt in stmts:
+            if isinstance(stmt, ast.If) and _is_type_checking_guard(stmt):
+                _visit(stmt.orelse)
+                continue
+            if isinstance(stmt, ast.Import):
+                for alias in stmt.names:
+                    top = alias.name.split(".")[0]
+                    if top not in sys.stdlib_module_names:
+                        offenders.append(f"import {alias.name}")
+            elif isinstance(stmt, ast.ImportFrom):
+                if stmt.level > 0:
+                    offenders.append(f"relative import level={stmt.level} module={stmt.module}")
+                else:
+                    top = (stmt.module or "").split(".")[0]
+                    if top not in sys.stdlib_module_names:
+                        offenders.append(f"from {stmt.module}")
+            else:
+                for child in ast.iter_child_nodes(stmt):
+                    if isinstance(child, ast.stmt):
+                        _visit([child])
+
+    _visit(tree.body)
     assert offenders == []
 
 

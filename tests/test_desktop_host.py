@@ -1134,25 +1134,29 @@ async def test_desktop_host_auto_installs_windows_sandbox_on_bind(
             await host._shutdown()
 
 
-async def test_desktop_host_dedups_sandbox_startup_warning(tmp_path: Path) -> None:
-    ws = tmp_path / "ws"
-    ws.mkdir()
+async def test_desktop_host_dedups_sandbox_startup_warning(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from on_core._internal.primitives import sandbox as _sandbox
+
+    down = _sandbox.SandboxStatus(enabled=False, reason="missing", installable=False)
+    monkeypatch.setattr(_sandbox, "sandbox_status", lambda: down)
+
     root = tmp_path / "desktop"
-    async with Engine(root) as engine:
-        host = DesktopHost(
-            FakePage(),  # type: ignore[arg-type]
-            engine,
-            DesktopConfig(),
-            root / "desktop.json",
-            startup_warnings=[
-                "Shell sandbox unavailable (missing). Only plan mode is available.",
-                "Skipped corrupt session abc",
-            ],
-        )
-        try:
-            assert host._startup_warnings == ["Skipped corrupt session abc"]
-        finally:
-            await host._shutdown()
+    engine_with_sandbox = Engine(root / "with_sb")
+    try:
+        warnings_default = await engine_with_sandbox.start()
+        assert any("Shell sandbox" in w for w in warnings_default)
+    finally:
+        await engine_with_sandbox.shutdown()
+
+    engine_no_sandbox = Engine(root / "without_sb")
+    try:
+        warnings_suppressed = await engine_no_sandbox.start(include_sandbox_warning=False)
+        assert warnings_suppressed == ()
+    finally:
+        await engine_no_sandbox.shutdown()
 
 
 async def test_desktop_host_install_sandbox_shutdown_and_retry_stress(

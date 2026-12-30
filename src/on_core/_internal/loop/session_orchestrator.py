@@ -348,6 +348,7 @@ class SessionOrchestrator:
         restored_messages = state.messages
         restored_usage = state.usage
         self._checklist: tuple[ChecklistItemInternal, ...] = tuple(state.checklist)
+        self._checklist_revision: int = 0
 
         if parent is None:
             self._agent_profiles = dict(DEFAULT_AGENT_PROFILES)
@@ -1232,8 +1233,14 @@ class SessionOrchestrator:
     # Session help for tool effects
     # ------------------------------------------------------------------
 
+    @property
+    def checklist_revision(self) -> int:
+        """Monotonic counter bumped on every successful ``checklist`` tool apply."""
+        return self._checklist_revision
+
     def apply_checklist(self, checklist: tuple[ChecklistItemInternal, ...]) -> None:
         """Replace the session step checklist and notify the bound host."""
+        self._checklist_revision += 1
         self._set_checklist(checklist)
 
     def _clear_completed_checklist_before_turn(self) -> None:

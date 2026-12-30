@@ -21,8 +21,9 @@ from mcp.client.stdio import DEFAULT_INHERITED_ENV_VARS, stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared import exceptions as mcp_exceptions
 
-from ..primitives.persistence import load_json_mapping, write_json
+from ..primitives.persistence import ROOT_NOT_OBJECT_ERROR, load_json_mapping, write_json
 from ..primitives.shell_env import shell_environment
+from ..state.constants import format_tool_error
 
 McpTransport = Literal["stdio", "streamable_http", "sse"]
 McpServerState = Literal["disabled", "connecting", "connected", "error"]
@@ -325,9 +326,9 @@ def _load_raw_mcp_document(path: Path) -> tuple[dict[str, object], dict[str, obj
     """Read ``mcp.json`` strictly before mutating, refusing to overwrite broken files."""
     data, error = load_json_mapping(path)
     if error is not None:
-        if error == "root must be a JSON object":
+        if error == ROOT_NOT_OBJECT_ERROR:
             raise ValueError(
-                f"Could not save over {path.name}: root must be a JSON object. "
+                f"Could not save over {path.name}: {ROOT_NOT_OBJECT_ERROR}. "
                 "Fix or remove it before saving."
             )
         raise ValueError(
@@ -378,8 +379,8 @@ def load_mcp_config(
     """
     data, error = load_json_mapping(path)
     if error is not None:
-        if error == "root must be a JSON object":
-            return (), (f"Invalid MCP config ({path.name}): root must be a JSON object",)
+        if error == ROOT_NOT_OBJECT_ERROR:
+            return (), (f"Invalid MCP config ({path.name}): {ROOT_NOT_OBJECT_ERROR}",)
         return (), (f"Could not read MCP config ({path.name}): {error}",)
     if data is None:
         return (), ()
@@ -493,8 +494,8 @@ def _format_call_result(result: mcp_types.Result) -> str:
             parts.append(f"Structured output:\n{structured}")
 
     text = "\n".join(parts).strip() or "(empty MCP tool result)"
-    if result.is_error and not text.startswith("Error:"):
-        return f"Error: {text}"
+    if result.is_error:
+        return format_tool_error(text)
     return text
 
 

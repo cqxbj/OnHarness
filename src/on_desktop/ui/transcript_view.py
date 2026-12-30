@@ -14,6 +14,7 @@ import flet as ft
 
 from ..formatting import (
     activity_headline,
+    activity_phase_label,
     format_elapsed,
     format_tool_args,
     preview,
@@ -307,10 +308,6 @@ def SegmentView(seg: Segment, palette: Palette, markdown: bool):
     return ft.Column(controls, spacing=10, tight=True)
 
 
-def _tool_failed(output: str | None) -> bool:
-    return output is not None and output.lstrip().startswith("Error:")
-
-
 _DIFF_LINE_COUNT_CACHE: dict[int, tuple[str, int]] = {}
 
 
@@ -504,7 +501,7 @@ def _tool_status(call: ToolCall, palette: Palette) -> ft.Row:
                 color=palette.accent,
             ),
         ]
-    elif _tool_failed(call.output):
+    elif call.is_error:
         controls = [
             ft.Icon(ft.Icons.ERROR_OUTLINE, size=14.5, color=palette.red),
             ft.Text(
@@ -663,7 +660,7 @@ def ToolCallView(call: ToolCall, palette: Palette, preview_chars: int, divided: 
         body.append(change)
     # A failure is the one result that matters while the card is closed: show
     # a short, char-truncated preview; the modal contains the complete result.
-    if call.output is not None and _tool_failed(call.output):
+    if call.output is not None and call.is_error:
         body.append(
             ft.Container(
                 content=ft.Text(
@@ -791,7 +788,7 @@ def _tool_detail_body(call: ToolCall, palette: Palette) -> ft.Column:
             _detail_block(
                 call.output,
                 palette,
-                color=palette.red if _tool_failed(call.output) else None,
+                color=palette.red if call.is_error else None,
             )
         )
     return ft.Column(
@@ -939,7 +936,7 @@ def _process_summary(
     ]
     has_tools = bool(all_calls)
     running = [call for call in all_calls if call.output is None]
-    failed_count = sum(1 for call in all_calls if _tool_failed(call.output))
+    failed_count = sum(1 for call in all_calls if call.output is not None and call.is_error)
     has_thinking = any(
         isinstance(part, Segment) and bool(part.thinking.strip())
         for part in parts
@@ -1398,7 +1395,7 @@ def _inline_busy_strip(activity: ActivitySnapshot, palette: Palette) -> ft.Conta
                     color=palette.accent,
                 ),
                 ft.Text(
-                    activity.phase or "Working",
+                    activity_phase_label(activity),
                     size=palette.fs(12),
                     weight=ft.FontWeight.W_500,
                     color=palette.text_secondary,
@@ -1470,7 +1467,7 @@ def AssistantTurnView(
                 preview_chars=preview_chars,
                 active=fold_active and not fold_waiting,
                 waiting=fold_waiting,
-                phase=live_activity.phase if live_activity is not None else "",
+                phase=activity_phase_label(live_activity) if live_activity is not None else "",
                 live_detail=live_detail,
                 duration_seconds=duration_seconds,
                 expanded=expanded,

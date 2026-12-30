@@ -16,7 +16,7 @@ from typing import Any, cast
 import flet as ft
 
 from ..formatting import format_context_window, truncate
-from ..state.ui_state import ActivitySnapshot
+from ..state.ui_state import ActivityPhase, ActivitySnapshot
 from .checklist_panel import ChecklistTrigger
 from .sidebar import _hover_on, _use_hover
 from .status_bar import status_details, usage_readout
@@ -753,13 +753,13 @@ def _work_status_glyph(palette: Palette, activity: ActivitySnapshot) -> ft.Contr
         glyph = ft.Icons.HOURGLASS_TOP_ROUNDED
     elif activity.running_tools:
         glyph = ft.Icons.SYNC_ROUNDED
-    elif "agent" in activity.phase:
+    elif activity.phase is ActivityPhase.RUNNING_AGENTS:
         glyph = ft.Icons.GROUPS_ROUNDED
-    elif activity.phase == "Responding":
+    elif activity.phase is ActivityPhase.RESPONDING:
         glyph = ft.Icons.CHAT_BUBBLE_OUTLINE_ROUNDED
-    elif activity.phase in ("", "Thinking"):
+    elif activity.phase is ActivityPhase.THINKING:
         glyph = ft.Icons.PSYCHOLOGY_OUTLINED
-    elif "Compacting" in activity.phase:
+    elif activity.phase is ActivityPhase.COMPACTING:
         glyph = ft.Icons.COMPRESS_ROUNDED
     else:
         glyph = ft.Icons.BOLT_ROUNDED

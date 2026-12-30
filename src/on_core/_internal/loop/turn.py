@@ -226,7 +226,7 @@ async def run_turn(
                 return answer
 
             # 2.4 Run this reply's tools, then start the next model request.
-            tool_message_start = len(messages.messages)
+            checklist_rev_before = session.checklist_revision
             await process_tool_calls(
                 tool_calls,
                 messages=messages,
@@ -241,8 +241,8 @@ async def run_turn(
             # checklist reminder or a step-budget warning.
             checklist_notice = checklist_tracker.observe(
                 tool_calls,
-                messages.messages[tool_message_start:],
                 session.checklist,
+                checklist_updated=(session.checklist_revision != checklist_rev_before),
                 enabled=agent.approval is not ApprovalMode.PLAN,
             )
             budget_notice = step_budget_notice(

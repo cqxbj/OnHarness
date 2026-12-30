@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .state.ui_state import ActivitySnapshot
+from .state.ui_state import ActivityPhase, ActivitySnapshot
 
 
 def preview(text: str, limit: int) -> str:
@@ -266,16 +266,40 @@ def format_bytes(count: int) -> str:
     return f"{size} B"
 
 
+def activity_phase_label(activity: ActivitySnapshot) -> str:
+    """Human-readable status text derived from ``activity.phase``."""
+    match activity.phase:
+        case ActivityPhase.THINKING:
+            return "Thinking"
+        case ActivityPhase.RESPONDING:
+            return "Responding"
+        case ActivityPhase.RUNNING_TOOLS:
+            return "Running tools"
+        case ActivityPhase.RUNNING_AGENTS:
+            count = activity.agents_running
+            if count:
+                return f"{count} agent{'s' if count != 1 else ''} running"
+            return "Running agents"
+        case ActivityPhase.COMPACTING:
+            return "Compacting context"
+        case ActivityPhase.AWAITING_CONFIRM:
+            return (
+                f"{activity.phase_detail} requires confirmation"
+                if activity.phase_detail
+                else "Waiting for approval"
+            )
+        case ActivityPhase.AWAITING_ANSWER:
+            return "Waiting for your answer"
+    return "Working"
+
+
 def activity_headline(activity: ActivitySnapshot) -> tuple[str, str]:
     """Short ``(label, detail)`` pair for the live work indicator."""
     if activity.waiting:
-        if activity.phase == "Waiting for your answer":
+        if activity.phase is ActivityPhase.AWAITING_ANSWER:
             return "Waiting for your answer", ""
-        if activity.phase.endswith("requires confirmation"):
-            return (
-                "Waiting for approval",
-                activity.phase.removesuffix(" requires confirmation"),
-            )
+        if activity.phase is ActivityPhase.AWAITING_CONFIRM:
+            return "Waiting for approval", activity.phase_detail
         return "Waiting for approval", ""
     if activity.stream_tool:
         tool = activity.stream_tool
@@ -296,7 +320,7 @@ def activity_headline(activity: ActivitySnapshot) -> tuple[str, str]:
         return f"Running {len(activity.running_tools)} tools", ""
     if activity.running_tools:
         return f"Running {activity.running_tools[0]}", activity.running_detail
-    return activity.phase or "Working", ""
+    return activity_phase_label(activity), ""
 
 
 TITLE_MAX_CHARS = 52

@@ -54,6 +54,7 @@ from .state.transcript import (
 )
 from .state.transcript_codec import encode_transcript
 from .state.ui_state import (
+    ActivityPhase,
     ActivitySnapshot,
     MemoryRow,
     Page,
@@ -154,7 +155,8 @@ class _SessionEntry:
     activity_started: float | None = None
     activity_last_seconds: int | None = None
     work_finished_seconds: int | None = None
-    activity_phase: str = "Thinking"
+    activity_phase: ActivityPhase = ActivityPhase.THINKING
+    activity_phase_detail: str = ""
     activity_waiting: bool = False
     activity_agents: set[str] = field(default_factory=set)
     activity_tool_calls: int = 0
@@ -223,11 +225,7 @@ class DesktopHost:
                 pass
         self.composer_input: ft.TextField | None = None
         self._persist = bool(persist)
-        self._startup_warnings: list[str] = [
-            warning
-            for warning in startup_warnings
-            if warning and not warning.startswith("Shell sandbox ")
-        ]
+        self._startup_warnings: list[str] = [warning for warning in startup_warnings if warning]
 
         self._closing = False
         self._page: Page = "chat"
@@ -687,6 +685,7 @@ class DesktopHost:
             active=True,
             elapsed_seconds=elapsed,
             phase=entry.activity_phase,
+            phase_detail=entry.activity_phase_detail,
             waiting=entry.activity_waiting,
             agents_running=len(entry.activity_agents),
             tool_calls=entry.activity_tool_calls,
@@ -704,13 +703,18 @@ class DesktopHost:
         self,
         entry: _SessionEntry,
         *,
-        phase: str | None = None,
+        phase: ActivityPhase | None = None,
+        phase_detail: str | None = None,
         waiting: bool | None = None,
     ) -> None:
         if entry.activity_started is None:
             return
         if phase is not None:
             entry.activity_phase = phase
+            if phase_detail is None:
+                entry.activity_phase_detail = ""
+        if phase_detail is not None:
+            entry.activity_phase_detail = phase_detail
         if waiting is not None:
             entry.activity_waiting = waiting
         self._push_activity_for(entry)
@@ -731,15 +735,23 @@ class DesktopHost:
                         0, int(time.monotonic() - entry.activity_started)
                     )
                     phase_changed = True
-                if not entry.activity_waiting and entry.activity_phase != "Responding":
-                    entry.activity_phase = "Responding"
+                if (
+                    not entry.activity_waiting
+                    and entry.activity_phase is not ActivityPhase.RESPONDING
+                ):
+                    entry.activity_phase = ActivityPhase.RESPONDING
+                    entry.activity_phase_detail = ""
                     phase_changed = True
             elif kind == "thinking" and delta:
                 if entry.work_finished_seconds is not None:
                     entry.work_finished_seconds = None
                     phase_changed = True
-                if not entry.activity_waiting and entry.activity_phase != "Thinking":
-                    entry.activity_phase = "Thinking"
+                if (
+                    not entry.activity_waiting
+                    and entry.activity_phase is not ActivityPhase.THINKING
+                ):
+                    entry.activity_phase = ActivityPhase.THINKING
+                    entry.activity_phase_detail = ""
                     phase_changed = True
             if phase_changed:
                 self._push_activity_for(entry)
@@ -776,8 +788,20 @@ class DesktopHost:
                 self._on_tool(entry, name, args, call_id, event.correlation_id)
             case events.ToolStreamSessionEvent(name=name, arguments=arguments):
                 self._on_tool_stream(entry, name, arguments)
-            case events.ToolResultSessionEvent(name=name, result=result, tool_call_id=call_id):
-                self._on_tool_result(entry, name, result, call_id, event.correlation_id)
+            case events.ToolResultSessionEvent(
+                name=name,
+                result=result,
+                tool_call_id=call_id,
+                is_error=is_error,
+            ):
+                self._on_tool_result(
+                    entry,
+                    name,
+                    result,
+                    call_id,
+                    event.correlation_id,
+                    is_error=is_error,
+                )
             case events.NoticeSessionEvent(text=text):
                 self._event(entry, add_note, text)
             case events.UsageUpdatedSessionEvent(usage=usage):
@@ -865,7 +889,11 @@ class DesktopHost:
                 )
         self._update_activity(
             entry,
-            phase="Running agents" if name == "subagent" else "Running tools",
+            phase=(
+                ActivityPhase.RUNNING_AGENTS
+                if name == "subagent"
+                else ActivityPhase.RUNNING_TOOLS
+            ),
             waiting=False,
         )
 
@@ -876,14 +904,19 @@ class DesktopHost:
         output: str,
         tool_call_id: str | None,
         correlation_id: str | None,
+        *,
+        is_error: bool = False,
     ) -> None:
         self._event(
             entry,
-            set_tool_result,
-            tool_call_id or "",
-            name,
-            output,
-            correlation_id,
+            lambda t: set_tool_result(
+                t,
+                tool_call_id or "",
+                name,
+                output,
+                correlation_id,
+                is_error=is_error,
+            ),
         )
         # A call that failed argument parsing never reached _on_tool, so clear
         # any streaming state here too.
@@ -899,9 +932,9 @@ class DesktopHost:
         self._update_activity(
             entry,
             phase=(
-                f"{remaining} agent{'s' if remaining != 1 else ''} running"
+                ActivityPhase.RUNNING_AGENTS
                 if remaining
-                else "Thinking"
+                else ActivityPhase.THINKING
             ),
             waiting=False,
         )
@@ -920,9 +953,7 @@ class DesktopHost:
         await self._center_window()
 
         self._startup_warnings.extend(
-            warning
-            for warning in await self.engine.start()
-            if not warning.startswith("Shell sandbox ")
+            await self.engine.start(include_sandbox_warning=False)
         )
 
         for session_id, entry in list(self._entries.items()):
@@ -1120,7 +1151,8 @@ class DesktopHost:
         entry.activity_tool_calls = 0
         entry.activity_agent_calls = 0
         entry.activity_model_calls = 0
-        entry.activity_phase = "Thinking"
+        entry.activity_phase = ActivityPhase.THINKING
+        entry.activity_phase_detail = ""
         entry.activity_waiting = False
         entry.activity_stream_tool = ""
         entry.activity_stream_path = ""
@@ -1138,7 +1170,7 @@ class DesktopHost:
         if entry.busy:
             return
         session = entry.session
-        self._set_busy(entry, True, phase="Compacting context")
+        self._set_busy(entry, True, phase=ActivityPhase.COMPACTING)
         self._event(entry, add_note, "Compacting context…")
         try:
             # compact emits the result note itself (success / failure /
@@ -2017,9 +2049,11 @@ class DesktopHost:
         """Ask the user to approve a tool call (deny or allow_once)."""
         async with self._modal_lock:
             previous_phase = entry.activity_phase
+            previous_detail = entry.activity_phase_detail
             self._update_activity(
                 entry,
-                phase=f"{name} requires confirmation",
+                phase=ActivityPhase.AWAITING_CONFIRM,
+                phase_detail=name,
                 waiting=True,
             )
             palette = self._palette()
@@ -2060,6 +2094,7 @@ class DesktopHost:
                 self._update_activity(
                     entry,
                     phase=previous_phase,
+                    phase_detail=previous_detail,
                     waiting=False,
                 )
 
@@ -2071,9 +2106,10 @@ class DesktopHost:
         """Show the ask_user modal and wait for the user's answer."""
         async with self._modal_lock:
             previous_phase = entry.activity_phase
+            previous_detail = entry.activity_phase_detail
             self._update_activity(
                 entry,
-                phase="Waiting for your answer",
+                phase=ActivityPhase.AWAITING_ANSWER,
                 waiting=True,
             )
             palette = self._palette()
@@ -2123,6 +2159,7 @@ class DesktopHost:
                 self._update_activity(
                     entry,
                     phase=previous_phase,
+                    phase_detail=previous_detail,
                     waiting=False,
                 )
 
@@ -2383,7 +2420,7 @@ class DesktopHost:
         entry: _SessionEntry,
         busy: bool,
         *,
-        phase: str = "Thinking",
+        phase: ActivityPhase = ActivityPhase.THINKING,
     ) -> None:
         entry.busy = busy
         entry.last_active_at = time.time()
@@ -2392,6 +2429,7 @@ class DesktopHost:
             entry.activity_started = time.monotonic()
             entry.work_finished_seconds = None
             entry.activity_phase = phase
+            entry.activity_phase_detail = ""
             entry.activity_waiting = False
             entry.activity_agents.clear()
             entry.activity_tool_calls = 0

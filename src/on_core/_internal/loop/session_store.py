@@ -15,7 +15,12 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..primitives.confined_fs import is_symlink_or_reparse, read_confined_bytes
-from ..primitives.persistence import load_json_mapping, normalize_project_path, write_json
+from ..primitives.persistence import (
+    ROOT_NOT_OBJECT_ERROR,
+    load_json_mapping,
+    normalize_project_path,
+    write_json,
+)
 from .session_models import is_valid_session_id
 
 STORE_VERSION = 1
@@ -259,7 +264,7 @@ def _read_json_object(
         warnings.append(f"Skipped {label}: unreadable ({exc})")
         return None
     if error is not None:
-        if error == "root must be a JSON object":
+        if error == ROOT_NOT_OBJECT_ERROR:
             warnings.append(f"Skipped {label}: not a JSON object")
         else:
             warnings.append(f"Skipped {label}: unreadable ({error})")

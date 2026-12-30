@@ -76,7 +76,7 @@ def test_required_layers_and_single_file_modules_exist() -> None:
 
 def test_layer_dependencies_point_downward_only() -> None:
     violations: list[str] = []
-    allowed_public = {("on_core", "version"), ("on_core", "events")}
+    allowed_public = {("on_core", "version"), ("on_core", "events"), ("on_core", "views")}
     for layer, own_rank in LAYER_ORDER.items():
         for path in sorted((INTERNAL / layer).rglob("*.py")):
             if "__pycache__" in path.parts:
@@ -184,6 +184,7 @@ def test_permission_decision_has_no_io_imports() -> None:
 
 
 def test_tool_packages_and_exec_allowlist() -> None:
+    from on_core import views
     from on_core._internal.actions.tools import PRIMARY_TOOLS
     from on_core._internal.state.types import ToolCapability
 
@@ -193,6 +194,7 @@ def test_tool_packages_and_exec_allowlist() -> None:
         p.name for p in tools_root.iterdir() if p.is_dir() and not p.name.startswith("__")
     }
     assert actual_groups == expected_groups, f"tool group mismatch: {actual_groups}"
+    assert {tool.name for tool in PRIMARY_TOOLS} == set(views.ToolName)
 
     for tool in PRIMARY_TOOLS:
         assert tool.func is not None, tool.name

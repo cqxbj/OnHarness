@@ -81,6 +81,7 @@ class ToolResultSessionEvent:
     result: str
     tool_call_id: str | None
     correlation_id: str | None = None
+    is_error: bool = False
     EVENT_NAME: ClassVar[str] = "tool_result"
 
 

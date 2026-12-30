@@ -425,11 +425,7 @@ def main() -> None:
         # Do not substitute Path.home() when a saved session's folder vanished:
         # Engine.restore_sessions() keeps the original path clamped to plan mode
         # so the home directory never becomes a silent Build-mode workspace.
-        startup_warnings = [
-            warning
-            for warning in await engine.start()
-            if not warning.startswith("Shell sandbox ")
-        ]
+        startup_warnings = list(await engine.start(include_sandbox_warning=False))
         restored, warnings = load_restored(engine)
         legacy_projects = extract_legacy_projects(desktop_path)
         if legacy_projects is not None:

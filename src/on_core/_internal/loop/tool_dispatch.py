@@ -28,7 +28,7 @@ from ..guards.permissions import (
 from ..input.messages import Messages, append_tool_result
 from ..primitives.persistence import sanitize_utf8_text
 from ..primitives.sandbox import sandbox_status
-from ..state.constants import PARALLEL_TOOL_MAX
+from ..state.constants import PARALLEL_TOOL_MAX, format_tool_error, is_tool_error
 from ..state.types import ApprovalMode, ToolCall, ToolPermission
 from . import session_store as store
 from .session_bridge import SessionBridge
@@ -221,7 +221,11 @@ async def process_one_tool_call(
     def emit_result(result: str) -> None:
         bridge.emit(
             ToolResultSessionEvent(
-                name=name, result=result, tool_call_id=tool_call_id, correlation_id=correlation_id
+                name=name,
+                result=result,
+                tool_call_id=tool_call_id,
+                correlation_id=correlation_id,
+                is_error=is_tool_error(result),
             )
         )
 
@@ -273,12 +277,7 @@ async def process_one_tool_call(
                     )
                 )
                 if veto:
-                    veto_text = str(veto)
-                    error = (
-                        veto_text
-                        if veto_text.startswith("Error:")
-                        else f"Error: {veto_text}"
-                    )
+                    error = format_tool_error(str(veto))
 
             if error is None:
                 error = await authorize_tool_call(
@@ -515,8 +514,7 @@ def validate_tool_args(
         except Exception as exc:  # noqa: BLE001 - validator bug becomes tool error
             return f"Error: {type(exc).__name__}: {exc}"
         if custom_error:
-            message = str(custom_error)
-            return message if message.startswith("Error:") else f"Error: {message}"
+            return format_tool_error(str(custom_error))
 
     # Validate declared absolute paths as-is; never rewrite them against cwd.
     path_args = tool.path_args

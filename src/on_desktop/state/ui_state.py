@@ -3,9 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any, Literal
 
 Page = Literal["chat", "settings"]
+
+
+class ActivityPhase(StrEnum):
+    THINKING = "thinking"
+    RESPONDING = "responding"
+    RUNNING_TOOLS = "running_tools"
+    RUNNING_AGENTS = "running_agents"
+    COMPACTING = "compacting"
+    AWAITING_CONFIRM = "awaiting_confirm"
+    AWAITING_ANSWER = "awaiting_answer"
 
 
 @dataclass(frozen=True)
@@ -19,7 +30,8 @@ class ActivitySnapshot:
 
     active: bool = False
     elapsed_seconds: int | None = None
-    phase: str = ""
+    phase: ActivityPhase = ActivityPhase.THINKING
+    phase_detail: str = ""
     waiting: bool = False
     agents_running: int = 0
     tool_calls: int = 0

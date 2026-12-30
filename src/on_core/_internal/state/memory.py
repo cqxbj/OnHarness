@@ -133,12 +133,9 @@ def parse_scope(value: object) -> MemoryScope:
 
 def normalize_project(value: object) -> str:
     """Return a canonical absolute project path; reject empty/relative values."""
-    try:
-        return _persistence.normalize_project_path(value)
-    except ValueError as exc:
-        if str(exc) == "project is required":
-            raise ValueError("project is required for project-scoped memories") from exc
-        raise
+    if isinstance(value, str) and not value.strip():
+        raise ValueError("project is required for project-scoped memories")
+    return _persistence.normalize_project_path(value)
 
 
 def project_memories_dir(workspace: str | Path) -> Path:

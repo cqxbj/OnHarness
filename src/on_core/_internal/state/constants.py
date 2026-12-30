@@ -32,6 +32,17 @@ WEB_SEARCH_DEFAULT_ENABLED = False
 # Shared model-facing output cap (head 70% + tail 30% plus a marker).
 MAX_OUTPUT_CHARS = 60_000
 READ_DEFAULT_LIMIT = 5_000
+TOOL_ERROR_PREFIX = "Error:"
+
+
+def format_tool_error(message: str) -> str:
+    """Ensure a model-facing tool error text carries ``TOOL_ERROR_PREFIX`` once."""
+    return message if message.startswith(TOOL_ERROR_PREFIX) else f"{TOOL_ERROR_PREFIX} {message}"
+
+
+def is_tool_error(text: object) -> bool:
+    """Return True when a tool result text represents an error outcome."""
+    return isinstance(text, str) and text.lstrip().startswith(TOOL_ERROR_PREFIX)
 
 # Hook handler failures retained by HookDispatcher (oldest dropped first).
 HOOK_ERROR_MAX = 50
