@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
@@ -40,20 +41,39 @@ _TRANSPORT_LABELS: dict[str, str] = {
 }
 
 
-def _parse_pairs(text: str, sep: str, label: str) -> tuple[tuple[str, str], ...]:
-    """Parse ``KEY=VALUE`` or ``Name: value`` lines into immutable pairs."""
+def _parse_args_json(text: str) -> tuple[str, ...]:
+    """Parse a JSON array of argument strings without losing embedded newlines."""
+    raw_text = text.strip()
+    if not raw_text:
+        return ()
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Arguments must be valid JSON: {exc.msg}") from exc
+    if not isinstance(data, list) or not all(isinstance(item, str) for item in data):
+        raise ValueError("Arguments must be a JSON array of strings")
+    return tuple(str(item) for item in data)
+
+
+def _parse_pairs_json(text: str, label: str) -> tuple[tuple[str, str], ...]:
+    """Parse a JSON object of string keys and values without lossy line splitting."""
+    raw_text = text.strip()
+    if not raw_text:
+        return ()
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{label} must be valid JSON: {exc.msg}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"{label} must be a JSON object with string values")
     pairs: list[tuple[str, str]] = []
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        if sep not in line:
-            raise ValueError(f"{label} line must use '{sep}': {line}")
-        key, value = line.split(sep, 1)
-        key = key.strip()
+    for raw_key, value in data.items():
+        key = str(raw_key).strip()
         if not key:
             raise ValueError(f"{label} key cannot be empty")
-        pairs.append((key, value.strip() if sep == ":" else value))
+        if not isinstance(value, str):
+            raise ValueError(f"{label} value for '{key}' must be a string")
+        pairs.append((key, value))
     return tuple(pairs)
 
 
@@ -148,10 +168,10 @@ def McpPanel(
                 "timeout": timeout_text(float(seed.timeout_s)),
                 "command": str(seed.command) if seed.command else "",
                 "cwd": str(seed.cwd or ""),
-                "args": "\n".join(str(a) for a in seed.args),
-                "env": "\n".join(f"{k}={v}" for k, v in seed.env),
+                "args": json.dumps(list(seed.args), ensure_ascii=False),
+                "env": json.dumps(dict(seed.env), ensure_ascii=False),
                 "url": str(seed.url) if seed.url else "",
-                "headers": "\n".join(f"{k}: {v}" for k, v in seed.headers),
+                "headers": json.dumps(dict(seed.headers), ensure_ascii=False),
             }
         )
 
@@ -243,13 +263,9 @@ def McpPanel(
                 command = draft_value("command").strip()
                 if not command:
                     raise ValueError(f"stdio MCP server '{name}' requires command")
-                args = tuple(
-                    line.strip()
-                    for line in draft_value("args").splitlines()
-                    if line.strip()
-                )
+                args = _parse_args_json(draft_value("args"))
                 cwd_text = draft_value("cwd").strip()
-                env = _parse_pairs(draft_value("env"), "=", "Environment")
+                env = _parse_pairs_json(draft_value("env"), "Environment")
                 updated: dict[str, object] = {
                     "name": name,
                     "transport": contracts.McpTransport.STDIO,
@@ -264,7 +280,7 @@ def McpPanel(
                 url = draft_value("url").strip()
                 if not url:
                     raise ValueError(f"{selected_transport} MCP server '{name}' requires url")
-                headers = _parse_pairs(draft_value("headers"), ":", "Header")
+                headers = _parse_pairs_json(draft_value("headers"), "Headers")
                 updated = {
                     "name": name,
                     "transport": selected_transport,
@@ -414,7 +430,7 @@ def McpPanel(
             palette,
             "args",
             draft_value("args"),
-            hint="-y\n@modelcontextprotocol/server-filesystem",
+            hint='["-y", "server"]',
             multiline=True,
             on_change=field_change("args"),
         )
@@ -422,7 +438,7 @@ def McpPanel(
             palette,
             "env",
             draft_value("env"),
-            hint="API_KEY=...",
+            hint='{"API_KEY": "..."}',
             multiline=True,
             on_change=field_change("env"),
         )
@@ -438,7 +454,7 @@ def McpPanel(
             palette,
             "headers",
             draft_value("headers"),
-            hint="Authorization: Bearer ...",
+            hint='{"Authorization": "Bearer ..."}',
             multiline=True,
             on_change=field_change("headers"),
         )
@@ -500,14 +516,14 @@ def McpPanel(
                                 palette,
                                 "Arguments",
                                 args_field,
-                                hint="one per line",
+                                hint="JSON array",
                                 expand=1,
                             ),
                             labeled_field(
                                 palette,
                                 "Environment",
                                 env_field,
-                                hint="KEY=VALUE",
+                                hint="JSON object",
                                 expand=1,
                             ),
                         ],
@@ -524,7 +540,7 @@ def McpPanel(
                         palette,
                         "Headers",
                         headers_field,
-                        hint="Name: value, one per line",
+                        hint="JSON object",
                         expand=False,
                     ),
                 ]

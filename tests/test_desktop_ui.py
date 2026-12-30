@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -168,20 +169,20 @@ async def test_mcp_form_keeps_drafts_and_saves_them() -> None:
 
         harness.type_text("name", "filesystem")
         harness.type_text("command", "npx")
-        harness.type_text("args", "-y\nserver")
+        harness.type_text("args", '["-y", "server"]')
 
         harness.click_transport("HTTP")
         fields = harness.fields()
         assert set(fields) == {"name", "timeout", "url", "headers"}
         assert fields["name"].value == "filesystem"
         harness.type_text("url", "https://example.com/mcp")
-        harness.type_text("headers", "Authorization: Bearer x")
+        harness.type_text("headers", '{"Authorization": "Bearer x"}')
 
         harness.click_transport("Stdio")
         fields = harness.fields()
         assert fields["name"].value == "filesystem"
         assert fields["command"].value == "npx"
-        assert fields["args"].value == "-y\nserver"
+        assert fields["args"].value == '["-y", "server"]'
 
         # Toggling Enabled must not wipe any input back to its seed value.
         harness.toggle_enabled()
@@ -189,7 +190,7 @@ async def test_mcp_form_keeps_drafts_and_saves_them() -> None:
         fields = harness.fields()
         assert fields["name"].value == "filesystem"
         assert fields["command"].value == "npx"
-        assert fields["args"].value == "-y\nserver"
+        assert fields["args"].value == '["-y", "server"]'
 
         # Validation failures also re-render the form.
         harness.type_text("timeout", "not-a-number")
@@ -205,7 +206,7 @@ async def test_mcp_form_keeps_drafts_and_saves_them() -> None:
         fields = harness.fields()
         assert fields["name"].value == "filesystem"
         assert fields["url"].value == "https://example.com/mcp"
-        assert fields["headers"].value == "Authorization: Bearer x"
+        assert fields["headers"].value == '{"Authorization": "Bearer x"}'
 
         # While save is in flight the draft stays visible and the toggle locks.
         task = asyncio.create_task(harness.button("Save").on_click(None))
@@ -215,7 +216,7 @@ async def test_mcp_form_keeps_drafts_and_saves_them() -> None:
         fields = harness.fields()
         assert fields["name"].value == "filesystem"
         assert fields["url"].value == "https://example.com/mcp"
-        assert fields["headers"].value == "Authorization: Bearer x"
+        assert fields["headers"].value == '{"Authorization": "Bearer x"}'
 
         release.set()
         await task
@@ -270,18 +271,18 @@ async def test_mcp_edit_form_keeps_and_saves_edits() -> None:
         harness.render()
         fields = harness.fields()
         assert fields["name"].value == "filesystem"
-        assert fields["args"].value == "-y\nserver"
-        assert fields["env"].value == "A=1"
+        assert fields["args"].value == '["-y", "server"]'
+        assert fields["env"].value == '{"A": "1"}'
         assert fields["timeout"].value == "45"
 
         harness.type_text("name", "filesystem-2")
         harness.type_text("command", "uvx")
-        harness.type_text("env", "A=2\nB=3")
+        harness.type_text("env", '{"A": "2", "B": "3"}')
         harness.toggle_enabled()
         fields = harness.fields()
         assert fields["name"].value == "filesystem-2"
         assert fields["command"].value == "uvx"
-        assert fields["env"].value == "A=2\nB=3"
+        assert fields["env"].value == '{"A": "2", "B": "3"}'
 
         await harness.button("Save").on_click(None)
         harness.render()
@@ -301,6 +302,154 @@ async def test_mcp_edit_form_keeps_and_saves_edits() -> None:
             )
         ]
         assert harness.form() is None
+
+
+async def test_mcp_form_preserves_multiline_args_and_env_values() -> None:
+    """Issue #123: multiline values round-trip through JSON form fields."""
+    saved: list[tuple[dict[str, object], str | None]] = []
+
+    async def on_save(
+        updated: dict[str, object], existing_name: str | None
+    ) -> tuple[str, bool]:
+        saved.append((updated, existing_name))
+        return ("Saved and connected", False)
+
+    script = "import sys\nprint(1)"
+    env_json = '{"a":\n 1}'
+    server = contracts.McpServerOutput(
+        name="demo",
+        transport="stdio",
+        command="python",
+        args=("-c", script),
+        env=(("JSON", env_json),),
+        cwd="",
+        url="",
+        headers=(),
+        enabled=False,
+        timeout_s=60.0,
+        state="disabled",
+        tools=(),
+        error="",
+    )
+    with _McpPanelHarness(servers=(server,), on_save_server=on_save) as harness:
+        edit = next(
+            control
+            for control in _walk(harness.body)
+            if isinstance(control, ft.IconButton) and control.tooltip == "Edit"
+        )
+        edit.on_click(None)
+        harness.render()
+        fields = harness.fields()
+        assert json.loads(fields["args"].value) == ["-c", script]
+        assert json.loads(fields["env"].value) == {"JSON": env_json}
+
+        await harness.button("Save").on_click(None)
+        harness.render()
+        assert saved == [
+            (
+                {
+                    "name": "demo",
+                    "transport": "stdio",
+                    "command": "python",
+                    "args": ("-c", script),
+                    "cwd": None,
+                    "env": (("JSON", env_json),),
+                    "enabled": False,
+                    "timeout_s": 60.0,
+                },
+                "demo",
+            )
+        ]
+
+
+async def test_mcp_form_preserves_multiline_header_values() -> None:
+    """Issue #123: multiline HTTP header values survive edit and save."""
+    saved: list[tuple[dict[str, object], str | None]] = []
+
+    async def on_save(
+        updated: dict[str, object], existing_name: str | None
+    ) -> tuple[str, bool]:
+        saved.append((updated, existing_name))
+        return ("Saved and connected", False)
+
+    certificate = "-----BEGIN-----.\nabc\n-----END-----"
+    server = contracts.McpServerOutput(
+        name="remote",
+        transport="streamable_http",
+        command="",
+        args=(),
+        env=(),
+        cwd=None,
+        url="https://example.com/mcp",
+        headers=(("X-Pem", certificate),),
+        enabled=True,
+        timeout_s=60.0,
+        state="connected",
+        tools=(),
+        error="",
+    )
+    with _McpPanelHarness(servers=(server,), on_save_server=on_save) as harness:
+        edit = next(
+            control
+            for control in _walk(harness.body)
+            if isinstance(control, ft.IconButton) and control.tooltip == "Edit"
+        )
+        edit.on_click(None)
+        harness.render()
+        fields = harness.fields()
+        assert json.loads(fields["headers"].value) == {"X-Pem": certificate}
+
+        await harness.button("Save").on_click(None)
+        harness.render()
+        assert saved == [
+            (
+                {
+                    "name": "remote",
+                    "transport": "streamable_http",
+                    "url": "https://example.com/mcp",
+                    "headers": (("X-Pem", certificate),),
+                    "enabled": True,
+                    "timeout_s": 60.0,
+                },
+                "remote",
+            )
+        ]
+
+
+async def test_mcp_form_rejects_invalid_json_structured_fields() -> None:
+    """Issue #123: malformed JSON is reported instead of silently split."""
+    saved: list[tuple[dict[str, object], str | None]] = []
+
+    async def on_save(
+        updated: dict[str, object], existing_name: str | None
+    ) -> tuple[str, bool]:
+        saved.append((updated, existing_name))
+        return ("Saved and connected", False)
+
+    with _McpPanelHarness(on_save_server=on_save) as harness:
+        harness.button("Add server").on_click(None)
+        harness.render()
+        harness.type_text("name", "demo")
+        harness.type_text("command", "python")
+        harness.type_text("args", "not json")
+        await harness.button("Save").on_click(None)
+        harness.render()
+        assert any("Arguments must be valid JSON" in text for text in _texts(harness.body))
+
+        harness.type_text("args", '["-c", "print(1)"]')
+        harness.type_text("env", '["not", "an", "object"]')
+        await harness.button("Save").on_click(None)
+        harness.render()
+        assert any("Environment must be a JSON object" in text for text in _texts(harness.body))
+
+        harness.type_text("env", '{"PORT": 8080}')
+        await harness.button("Save").on_click(None)
+        harness.render()
+        assert any(
+            "Environment value for 'PORT' must be a string" in text
+            for text in _texts(harness.body)
+        )
+        assert saved == []
 
 
 def test_approval_content_handles_unresolvable_workspace_and_paths(
