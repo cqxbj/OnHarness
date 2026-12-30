@@ -1221,3 +1221,90 @@ def test_project_skills_root_symlink_traversal_and_skill_md_guards(
     deleted = skills_mod.delete_skill("legit", scope="project", workspace=ws3, directory=empty_user)
     assert deleted.name == "legit"
     assert not (proj_root / "legit").exists()
+
+
+def test_list_skill_structure_lists_nested_skill_md(tmp_path: Path) -> None:
+    """Issue #96: only the root SKILL.md is hidden from the bundled listing."""
+    from on_core._internal.state import skills as skills_mod
+
+    skill_dir = tmp_path / "demo"
+    (skill_dir / "templates").mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text("# root\n", encoding="utf-8")
+    (skill_dir / "templates" / "SKILL.md").write_text("# nested\n", encoding="utf-8")
+    (skill_dir / "templates" / "notes.md").write_text("notes\n", encoding="utf-8")
+
+    structure = skills_mod.list_skill_structure(skill_dir)
+    assert structure.entries == (
+        "templates/",
+        "templates/SKILL.md",
+        "templates/notes.md",
+    )
+    assert structure.truncated is False
+    assert structure.depth_truncated is False
+
+
+def test_list_skill_structure_depth_truncation_requires_visible_entries(tmp_path: Path) -> None:
+    """Issue #96: depth truncation is only reported when entries are actually omitted."""
+    from on_core._internal.state import skills as skills_mod
+
+    empty_bottom = tmp_path / "empty" / "a" / "b" / "c" / "d"
+    empty_bottom.mkdir(parents=True)
+    (empty_bottom / ".hidden").write_text("x\n", encoding="utf-8")
+    (empty_bottom / "node_modules").mkdir()
+    structure = skills_mod.list_skill_structure(tmp_path / "empty")
+    assert "a/b/c/d/" in structure.entries
+    assert structure.depth_truncated is False
+
+    nonempty_bottom = tmp_path / "nonempty" / "a" / "b" / "c" / "d"
+    nonempty_bottom.mkdir(parents=True)
+    (nonempty_bottom / "file.txt").write_text("x\n", encoding="utf-8")
+    structure = skills_mod.list_skill_structure(tmp_path / "nonempty")
+    assert "a/b/c/d/" in structure.entries
+    assert structure.depth_truncated is True
+
+
+def test_list_skill_structure_entry_limit_ignores_empty_queued_dirs(tmp_path: Path) -> None:
+    """Issue #96: the entry limit only reports truncation for visible omitted entries."""
+    from on_core._internal.state import skills as skills_mod
+
+    skill_dir = tmp_path / "demo"
+    (skill_dir / "a").mkdir(parents=True)
+    (skill_dir / "a" / ".hidden").write_text("x\n", encoding="utf-8")
+    for index in range(skills_mod.SKILL_STRUCTURE_MAX_ENTRIES - 1):
+        (skill_dir / f"f{index:03d}.txt").write_text("x\n", encoding="utf-8")
+
+    structure = skills_mod.list_skill_structure(skill_dir)
+    assert len(structure.entries) == skills_mod.SKILL_STRUCTURE_MAX_ENTRIES
+    assert structure.truncated is False
+
+    (skill_dir / "a" / "visible.txt").write_text("x\n", encoding="utf-8")
+    structure = skills_mod.list_skill_structure(skill_dir)
+    assert len(structure.entries) == skills_mod.SKILL_STRUCTURE_MAX_ENTRIES
+    assert structure.truncated is True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX symlink semantics")
+def test_list_skill_structure_skips_symlinks_before_file_checks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #96: symlinks are skipped without calling Path.is_file()."""
+    from on_core._internal.state import skills as skills_mod
+
+    skill_dir = tmp_path / "demo"
+    skill_dir.mkdir()
+    (skill_dir / "real.txt").write_text("real\n", encoding="utf-8")
+    link = skill_dir / "link.txt"
+    link.symlink_to(skill_dir / "real.txt")
+
+    checked: list[Path] = []
+    original_is_file = Path.is_file
+
+    def recording_is_file(self: Path) -> bool:
+        checked.append(self)
+        return original_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", recording_is_file)
+    structure = skills_mod.list_skill_structure(skill_dir)
+    assert structure.entries == ("real.txt",)
+    assert link not in checked

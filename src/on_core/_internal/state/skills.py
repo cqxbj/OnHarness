@@ -383,6 +383,22 @@ def skill_roots(
     return roots
 
 
+def _has_visible_children(directory: Path) -> bool:
+    """Return True if ``directory`` contains an entry worth listing."""
+    try:
+        children = list(directory.iterdir())
+    except OSError:
+        return False
+    for child in children:
+        if child.name.startswith(".") or child.name in SKILL_STRUCTURE_IGNORED_DIRS:
+            continue
+        if is_symlink_or_reparse(child):
+            continue
+        if child.is_dir() or child.is_file():
+            return True
+    return False
+
+
 def list_skill_structure(directory: Path) -> SkillStructure:
     """Return a bounded, deterministic listing of bundled paths."""
     base = Path(directory).resolve()
@@ -392,38 +408,40 @@ def list_skill_structure(directory: Path) -> SkillStructure:
     while queue:
         current, prefix, depth = queue.pop(0)
         try:
-            children = sorted(
-                current.iterdir(),
-                key=lambda child: (child.is_file(), child.name),
-            )
+            children = list(current.iterdir())
         except OSError:
             continue
-        for index, child in enumerate(children):
+        directories: list[Path] = []
+        files: list[Path] = []
+        for child in children:
             if child.name.startswith(".") or child.name in SKILL_STRUCTURE_IGNORED_DIRS:
                 continue
             if is_symlink_or_reparse(child):
                 continue
-            relative = f"{prefix}{child.name}"
             if child.is_dir():
+                directories.append(child)
+            elif child.is_file():
+                if depth == 0 and child.name == SKILL_FILENAME:
+                    continue
+                files.append(child)
+        visible: list[tuple[Path, bool]] = [
+            (child, True) for child in sorted(directories, key=lambda item: item.name)
+        ] + [(child, False) for child in sorted(files, key=lambda item: item.name)]
+        for index, (child, is_directory) in enumerate(visible):
+            relative = f"{prefix}{child.name}"
+            if is_directory:
                 entries.append(f"{relative}/")
                 if depth + 1 < SKILL_STRUCTURE_MAX_DEPTH:
                     queue.append((child, f"{relative}/", depth + 1))
-                else:
+                elif _has_visible_children(child):
                     depth_truncated = True
-            elif child.is_file() and child.name != SKILL_FILENAME:
+            else:
                 entries.append(relative)
             if len(entries) >= SKILL_STRUCTURE_MAX_ENTRIES:
-                more_visible = any(
-                    not candidate.name.startswith(".")
-                    and candidate.name not in SKILL_STRUCTURE_IGNORED_DIRS
-                    and not is_symlink_or_reparse(candidate)
-                    and (
-                        candidate.is_dir()
-                        or (candidate.is_file() and candidate.name != SKILL_FILENAME)
-                    )
-                    for candidate in children[index + 1 :]
+                more_visible = index + 1 < len(visible) or any(
+                    _has_visible_children(queued) for queued, _prefix, _depth in queue
                 )
-                return SkillStructure(tuple(entries), more_visible or bool(queue), depth_truncated)
+                return SkillStructure(tuple(entries), more_visible, depth_truncated)
     return SkillStructure(tuple(entries), False, depth_truncated)
 
 
