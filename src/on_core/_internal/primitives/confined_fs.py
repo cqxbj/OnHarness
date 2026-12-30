@@ -49,8 +49,12 @@ class FileTooLargeError(ValueError):
     """Raised when a confined read exceeds its configured byte limit."""
 
 
+class ConfinedSymlinkError(PermissionError):
+    """Raised by confined filesystem operations when refusing a symlink/reparse point."""
+
+
 class SymlinkPathError(ValueError):
-    """Raised when a disallowed symlink or reparse point is encountered."""
+    """Raised by domain validators when a disallowed symlink or reparse point is encountered."""
 
 
 def is_symlink_or_reparse(path: Path) -> bool:
@@ -135,7 +139,7 @@ def _open_parent_fd(
                     next_fd = os.open(part, step_flags, dir_fd=cur_fd)
                 except OSError as exc:
                     if exc.errno in (errno.ELOOP, errno.ENOTDIR):
-                        raise PermissionError(
+                        raise ConfinedSymlinkError(
                             f"Refusing to follow symlink inside root: {display}"
                         ) from exc
                     raise
@@ -146,7 +150,7 @@ def _open_parent_fd(
                     except OSError:
                         st = None
                     if st is not None and stat.S_ISLNK(st.st_mode):
-                        raise PermissionError(
+                        raise ConfinedSymlinkError(
                             f"Refusing to follow symlink inside root: {display}"
                         ) from exc
                     if not create:
@@ -173,7 +177,7 @@ def _prepare_fallback_leaf(
         cur = cur / part
         if cur.exists() or cur.is_symlink():
             if is_symlink_or_reparse(cur):
-                raise PermissionError(f"Refusing to follow symlink inside root: {display}")
+                raise ConfinedSymlinkError(f"Refusing to follow symlink inside root: {display}")
             if not cur.is_dir():
                 if not create_parents:
                     raise FileNotFoundError(f"File not found: {display}")
@@ -183,7 +187,7 @@ def _prepare_fallback_leaf(
                 raise FileNotFoundError(f"File not found: {display}")
             cur.mkdir(exist_ok=True)
             if is_symlink_or_reparse(cur):
-                raise PermissionError(f"Refusing to follow symlink inside root: {display}")
+                raise ConfinedSymlinkError(f"Refusing to follow symlink inside root: {display}")
     leaf = cur / rel.parts[-1]
     _verify_fallback_leaf(leaf, root_dir, display)
     return leaf
@@ -191,7 +195,7 @@ def _prepare_fallback_leaf(
 
 def _verify_fallback_leaf(leaf: Path, root_dir: Path, display: Path) -> None:
     if is_symlink_or_reparse(leaf):
-        raise PermissionError(f"Refusing to follow symlink inside root: {display}")
+        raise ConfinedSymlinkError(f"Refusing to follow symlink inside root: {display}")
     try:
         resolved = leaf.resolve(strict=False)
     except (OSError, RuntimeError) as exc:
@@ -232,7 +236,7 @@ class ConfinedTarget:
             raise IsADirectoryError(f"{self.display} is a directory") from None
         except OSError as exc:
             if exc.errno == errno.ELOOP:
-                raise PermissionError(
+                raise ConfinedSymlinkError(
                     f"Refusing to follow symlink inside root: {self.display}"
                 ) from exc
             if exc.errno == errno.ENXIO:
@@ -255,7 +259,9 @@ class ConfinedTarget:
             except FileNotFoundError:
                 return
             if stat.S_ISLNK(st.st_mode):
-                raise PermissionError(f"Refusing to follow symlink inside root: {self.display}")
+                raise ConfinedSymlinkError(
+                    f"Refusing to follow symlink inside root: {self.display}"
+                )
             return
         self.recheck()
 

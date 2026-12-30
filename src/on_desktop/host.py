@@ -2452,6 +2452,7 @@ class DesktopHost:
                 entry.activity_last_seconds = max(0, int(time.monotonic() - entry.activity_started))
             entry.activity_started = None
             entry.work_finished_seconds = None
+            entry.activity_phase_detail = ""
             entry.activity_waiting = False
             entry.activity_stream_tool = ""
             entry.activity_stream_path = ""

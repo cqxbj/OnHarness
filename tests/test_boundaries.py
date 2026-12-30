@@ -118,29 +118,29 @@ def test_contracts_is_pure_stdlib() -> None:
 
     offenders: list[str] = []
 
-    def _visit(stmts: list[ast.stmt]) -> None:
-        for stmt in stmts:
-            if isinstance(stmt, ast.If) and _is_type_checking_guard(stmt):
-                _visit(stmt.orelse)
-                continue
-            if isinstance(stmt, ast.Import):
-                for alias in stmt.names:
-                    top = alias.name.split(".")[0]
-                    if top not in sys.stdlib_module_names:
-                        offenders.append(f"import {alias.name}")
-            elif isinstance(stmt, ast.ImportFrom):
-                if stmt.level > 0:
-                    offenders.append(f"relative import level={stmt.level} module={stmt.module}")
-                else:
-                    top = (stmt.module or "").split(".")[0]
-                    if top not in sys.stdlib_module_names:
-                        offenders.append(f"from {stmt.module}")
+    def _visit(node: ast.AST) -> None:
+        if isinstance(node, ast.If) and _is_type_checking_guard(node):
+            for stmt in node.orelse:
+                _visit(stmt)
+            return
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                top = alias.name.split(".")[0]
+                if top not in sys.stdlib_module_names:
+                    offenders.append(f"import {alias.name}")
+            return
+        if isinstance(node, ast.ImportFrom):
+            if node.level > 0:
+                offenders.append(f"relative import level={node.level} module={node.module}")
             else:
-                for child in ast.iter_child_nodes(stmt):
-                    if isinstance(child, ast.stmt):
-                        _visit([child])
+                top = (node.module or "").split(".")[0]
+                if top not in sys.stdlib_module_names:
+                    offenders.append(f"from {node.module}")
+            return
+        for child in ast.iter_child_nodes(node):
+            _visit(child)
 
-    _visit(tree.body)
+    _visit(tree)
     assert offenders == []
 
 

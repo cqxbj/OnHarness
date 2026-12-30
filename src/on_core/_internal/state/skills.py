@@ -15,6 +15,7 @@ from on_core.contracts import SkillScope
 
 from ..primitives import persistence as _persistence
 from ..primitives.confined_fs import (
+    ConfinedSymlinkError,
     FileTooLargeError,
     SymlinkPathError,
     is_symlink_or_reparse,
@@ -437,7 +438,7 @@ def read_bundled_file(
     if ".." in Path(file).parts:
         raise ValueError("file escapes the skill directory")
     if is_symlink_or_reparse(skill_directory):
-        raise ValueError("skill directory must not be a symlink")
+        raise SymlinkPathError("skill directory must not be a symlink")
     base = skill_directory.resolve()
     target = base / file
     try:
@@ -709,8 +710,10 @@ def _read_skill_md(root: Path, skill_file: Path) -> str | None:
         )
     except FileNotFoundError:
         return None
-    except PermissionError as exc:
+    except ConfinedSymlinkError as exc:
         raise SymlinkPathError(str(exc)) from exc
+    except PermissionError as exc:
+        raise ValueError(str(exc)) from exc
     return data.decode("utf-8")
 
 
@@ -763,7 +766,7 @@ def _skill_root_for(
             raise RuntimeError("User skills directory is not configured")
         user_root = resolved_dir.expanduser()
         if is_symlink_or_reparse(user_root):
-            raise ValueError("user skills directory must not be a symlink")
+            raise SymlinkPathError("user skills directory must not be a symlink")
         return user_root
     workspace_path = _normalize_workspace(workspace)
     if workspace_path is None:
@@ -775,6 +778,6 @@ def _skill_root_for(
     )
     if project_root is not None:
         return project_root
-    raise ValueError(
+    raise SymlinkPathError(
         "project skills directory must stay inside the workspace and must not contain symlinks"
     )

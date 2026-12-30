@@ -174,7 +174,8 @@ class ChecklistCheckpointTracker:
 
     Owns only the checkpoint policy state (counters, thresholds, backoff).
     Call :meth:`observe` after each tool round with that round's raw tool
-    calls, the messages it appended, and the current checklist; it returns a
+    calls, the current checklist, and ``checklist_updated`` (whether the
+    ``checklist`` tool applied an update in this round); it returns a
     reminder when the model has gone too long without updating an unfinished
     list. ``enabled=False`` (plan mode) suppresses reminders while keeping
     the counters current.
