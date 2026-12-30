@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 import flet as ft
 
-from on_core import views
+from on_core import contracts
 
 from ..formatting import format_workspace
 from .theme import (
@@ -27,10 +27,10 @@ from .widgets import (
 
 
 def _skill_row(
-    skill: views.SkillOutput,
+    skill: contracts.SkillOutput,
     palette: Palette,
 ) -> ft.Container:
-    is_project = str(skill.scope or views.SkillScope.USER) == views.SkillScope.PROJECT
+    is_project = str(skill.scope or contracts.SkillScope.USER) == contracts.SkillScope.PROJECT
     return ft.Container(
         data=f"skill-card-{skill.name}",
         content=ft.Row(
@@ -85,7 +85,7 @@ def _skill_row(
 
 def _skill_section(
     title: str,
-    skills: list[views.SkillOutput],
+    skills: list[contracts.SkillOutput],
     palette: Palette,
     *,
     empty_text: str,
@@ -146,14 +146,14 @@ def _skill_section(
 def SkillsPanel(
     palette: Palette,
     *,
-    skills: tuple[views.SkillOutput, ...],
+    skills: tuple[contracts.SkillOutput, ...],
     user_skills_path: str,
     on_refresh: Callable[[], None] | None = None,
     on_open_folder: Callable[[], None] | None = None,
     status: tuple[str, bool] = empty_status(),
 ) -> ft.Column:
-    user_skills = [skill for skill in skills if skill.scope == views.SkillScope.USER]
-    project_skills = [skill for skill in skills if skill.scope == views.SkillScope.PROJECT]
+    user_skills = [skill for skill in skills if skill.scope == contracts.SkillScope.USER]
+    project_skills = [skill for skill in skills if skill.scope == contracts.SkillScope.PROJECT]
 
     actions: list[ft.Control] = []
     if on_refresh is not None:

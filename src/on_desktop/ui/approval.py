@@ -13,7 +13,7 @@ from pathlib import Path
 
 import flet as ft
 
-from on_core import views
+from on_core import contracts
 
 from ..formatting import format_tool_args, format_workspace
 from ..state.transcript import CONTENT_TOOLS
@@ -27,23 +27,23 @@ _DIFF_ROW_LIMIT = 80
 
 
 def approval_title(name: str) -> str:
-    if name == views.ToolName.MCP_CALL:
+    if name == contracts.ToolName.MCP_CALL:
         return "Allow MCP tool?"
-    if name == views.ToolName.MEMORY_WRITE:
+    if name == contracts.ToolName.MEMORY_WRITE:
         return "Change long-term memory?"
     return {
-        views.ToolName.SHELL: "Run this command?",
-        views.ToolName.WRITE: "Write this file?",
-        views.ToolName.EDIT: "Edit this file?",
+        contracts.ToolName.SHELL: "Run this command?",
+        contracts.ToolName.WRITE: "Write this file?",
+        contracts.ToolName.EDIT: "Edit this file?",
     }.get(name, "Allow this action?")
 
 
 def _icon(name: str) -> ft.IconData:
-    if name == views.ToolName.MCP_CALL:
+    if name == contracts.ToolName.MCP_CALL:
         return ft.Icons.HUB_ROUNDED
-    if name == views.ToolName.MEMORY_WRITE:
+    if name == contracts.ToolName.MEMORY_WRITE:
         return ft.Icons.PSYCHOLOGY_ALT_OUTLINED
-    if name == views.ToolName.SHELL:
+    if name == contracts.ToolName.SHELL:
         return ft.Icons.TERMINAL_ROUNDED
     if name in CONTENT_TOOLS:
         return ft.Icons.EDIT_NOTE_ROUNDED
@@ -51,24 +51,24 @@ def _icon(name: str) -> ft.IconData:
 
 
 def _description(name: str, args: dict[str, object]) -> str:
-    if name == views.ToolName.MCP_CALL:
+    if name == contracts.ToolName.MCP_CALL:
         server = str(args.get("server") or "unknown")
         tool = str(args.get("tool") or "unknown")
         return f"Calls '{tool}' on external MCP server '{server}'."
-    if name == views.ToolName.MEMORY_WRITE:
+    if name == contracts.ToolName.MEMORY_WRITE:
         action = str(args.get("action") or "").strip().lower()
-        if action == views.MemoryWriteAction.CREATE:
+        if action == contracts.MemoryWriteAction.CREATE:
             return "Saves a new long-term memory for future conversations."
-        if action == views.MemoryWriteAction.UPDATE:
+        if action == contracts.MemoryWriteAction.UPDATE:
             return "Updates an existing long-term memory."
-        if action == views.MemoryWriteAction.DELETE:
+        if action == contracts.MemoryWriteAction.DELETE:
             return "Deletes a long-term memory permanently."
         return "Changes the user's long-term memories."
-    if name == views.ToolName.SHELL:
+    if name == contracts.ToolName.SHELL:
         return "Runs a command in the local shell."
-    if name == views.ToolName.WRITE:
+    if name == contracts.ToolName.WRITE:
         return "Writes a file on disk."
-    if name == views.ToolName.EDIT:
+    if name == contracts.ToolName.EDIT:
         return "Applies an edit to a file on disk."
     return f"Uses the {name} tool."
 
@@ -392,10 +392,10 @@ def _side_by_side(
 
 
 def _header(palette: Palette, name: str, args: dict[str, object]) -> ft.Container:
-    tint = palette.yellow if name == views.ToolName.SHELL else palette.accent
+    tint = palette.yellow if name == contracts.ToolName.SHELL else palette.accent
     tint_bg = (
         ft.Colors.with_opacity(0.13, tint)
-        if name == views.ToolName.SHELL
+        if name == contracts.ToolName.SHELL
         else palette.accent_soft
     )
     return ft.Container(
@@ -548,7 +548,7 @@ def approval_content(
 
     for warning in _path_warnings(args, workspace, path_args):
         sections.append(_warning(warning, palette.yellow, palette))
-    if name == views.ToolName.MCP_CALL:
+    if name == contracts.ToolName.MCP_CALL:
         sections.append(
             _warning(
                 "Runs on an external MCP server outside the local workspace.",
@@ -556,7 +556,7 @@ def approval_content(
                 palette,
             )
         )
-    if name == views.ToolName.SHELL:
+    if name == contracts.ToolName.SHELL:
         sections.append(
             _warning(
                 "Runs in the sandboxed shell (writes limited to workspace and "
@@ -565,14 +565,14 @@ def approval_content(
                 palette,
             )
         )
-    if name == views.ToolName.WRITE:
+    if name == contracts.ToolName.WRITE:
         diff, warnings = _write_diff(args, workspace, palette)
         sections.extend(warnings)
         sections.append(
             _section("Raw arguments", _code_block(format_tool_args(args), palette), palette)
         )
         sections.append(_section("Diff", diff, palette))
-    elif name == views.ToolName.EDIT:
+    elif name == contracts.ToolName.EDIT:
         diff, warnings = _edit_diff(args, workspace, palette)
         sections.extend(warnings)
         sections.append(

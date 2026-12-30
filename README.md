@@ -113,10 +113,10 @@ Or launch directly with `python start.py`.
 +--------------------+----------------+--------------------+
                      |                ^
    Engine / Session  |                |  events / requests
-   views.*Spec       |                |  (on_core.events)
+   contracts.*Input  |                |  (on_core.events)
                      v                |
 +----------------------------------------------------------+
-|  on_core (public API: Engine, Session, events, views)    |
+|  on_core (public API: Engine, Session, events, contracts)|
 |                                                          |
 |       +------------------------------------------+       |
 |       |         Engine (app coordinator)         |       |
@@ -141,7 +141,7 @@ Or launch directly with `python start.py`.
 +----------------------------------------------------------+
 ```
 
-`on_core` is UI-agnostic and exposes `Engine`, `Session`, `events`, and `views` to any frontend (`src/on_desktop`, TUI, or custom host).
+`on_core` is UI-agnostic and exposes `Engine`, `Session`, `events`, and `contracts` to any frontend (`src/on_desktop`, TUI, or custom host).
 
 > Full architecture docs: [ARCHITECTURE.md](docs/ARCHITECTURE.md) · [ARCHITECTURE.zh-CN.md](docs/ARCHITECTURE.zh-CN.md)
 

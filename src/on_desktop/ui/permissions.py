@@ -8,7 +8,7 @@ from typing import Any, cast
 
 import flet as ft
 
-from on_core import views
+from on_core import contracts
 
 from ..formatting import format_sandbox_backend
 from .theme import (
@@ -24,13 +24,13 @@ from .widgets import (
     tag,
 )
 
-_BUCKETS: tuple[views.PermissionAction, ...] = (
-    views.PermissionAction.DENY,
-    views.PermissionAction.CONFIRM,
+_BUCKETS: tuple[contracts.PermissionAction, ...] = (
+    contracts.PermissionAction.DENY,
+    contracts.PermissionAction.CONFIRM,
 )
 
-_BUCKET_META: dict[views.PermissionAction, tuple[str, str, str]] = {
-    views.PermissionAction.DENY: (
+_BUCKET_META: dict[contracts.PermissionAction, tuple[str, str, str]] = {
+    contracts.PermissionAction.DENY: (
         "Deny",
         (
             "Blocked immediately in Build "
@@ -38,7 +38,7 @@ _BUCKET_META: dict[views.PermissionAction, tuple[str, str, str]] = {
         ),
         "e.g. terraform destroy or rm -rf /",
     ),
-    views.PermissionAction.CONFIRM: (
+    contracts.PermissionAction.CONFIRM: (
         "Ask",
         "Always asks for one-time confirmation in Build.",
         "e.g. git push * --force* or npm publish",
@@ -265,7 +265,7 @@ def _sandbox_tile(
 def _sandbox_card(
     palette: Palette,
     *,
-    sandbox: views.SandboxStatusOutput | None,
+    sandbox: contracts.SandboxStatusOutput | None,
     installing: bool = False,
     install_message: str = "",
     on_install: Callable[[object], None] | None = None,

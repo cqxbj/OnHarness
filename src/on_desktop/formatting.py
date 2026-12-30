@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from on_core import views
+from on_core import contracts
 
 from .state.transcript import CONTENT_TOOLS
 from .state.ui_state import ActivityPhase, ActivitySnapshot
@@ -20,7 +20,7 @@ def format_sandbox_backend(backend: str) -> str:
     raw = backend.strip()
     if not raw:
         return ""
-    return "MXC" if raw.lower() == views.SandboxBackend.MXC else raw.title()
+    return "MXC" if raw.lower() == contracts.SandboxBackend.MXC else raw.title()
 
 
 def preview(text: str, limit: int) -> str:
@@ -77,44 +77,44 @@ def _line_count(text: str) -> int:
 
 def tool_summary(name: str, args: dict[str, Any]) -> str:
     """Tool-aware one-line summary for a tool card header."""
-    if name == views.ToolName.MCP_CALL:
+    if name == contracts.ToolName.MCP_CALL:
         server = str(args.get("server") or "")
         tool = str(args.get("tool") or "")
         label = f"{server} / {tool}" if server and tool else server or tool
         raw_args = args.get("arguments")
         formatted = format_args(raw_args) if isinstance(raw_args, dict) and raw_args else ""
         return f"{label} · {formatted}" if (label and formatted) else label or format_args(args)
-    if name == views.ToolName.MCP_LIST:
+    if name == contracts.ToolName.MCP_LIST:
         parts = [f"{k}={args[k]}" for k in ("server", "tool", "query") if args.get(k)]
         return " · ".join(parts) if parts else "all servers"
     path = args.get("path")
     path_text = _short_path(str(path)) if path else ""
-    if name == views.ToolName.READ:
+    if name == contracts.ToolName.READ:
         offset = args.get("offset")
         if isinstance(offset, int) and offset > 1:
             return f"{path_text} · from line {offset}"
         return path_text or "."
-    if name == views.ToolName.WRITE:
+    if name == contracts.ToolName.WRITE:
         lines = _line_count(str(args.get("content") or ""))
         return f"{path_text} · {lines} line{'s' if lines != 1 else ''}"
-    if name == views.ToolName.EDIT:
+    if name == contracts.ToolName.EDIT:
         removed = _line_count(str(args.get("oldString") or ""))
         added = _line_count(str(args.get("newString") or ""))
         return f"{path_text} · −{removed} +{added}"
-    if name in (views.ToolName.GLOB, views.ToolName.GREP):
+    if name in (contracts.ToolName.GLOB, contracts.ToolName.GREP):
         pattern = truncate(str(args.get("pattern") or ""), 42)
         return f'"{pattern}" · {path_text}'
-    if name == views.ToolName.SHELL:
+    if name == contracts.ToolName.SHELL:
         return truncate(str(args.get("command") or ""), 72)
-    if name == views.ToolName.SKILL:
+    if name == contracts.ToolName.SKILL:
         bundled = args.get("file")
         skill_name = str(args.get("name") or "")
         return f"{skill_name} · {bundled}" if bundled else skill_name
-    if name == views.ToolName.SUBAGENT:
+    if name == contracts.ToolName.SUBAGENT:
         return truncate(str(args.get("description") or "Delegated task"), 60)
-    if name == views.ToolName.ASK_USER:
+    if name == contracts.ToolName.ASK_USER:
         return truncate(str(args.get("question") or "Question"), 72)
-    if name == views.ToolName.CHECKLIST:
+    if name == contracts.ToolName.CHECKLIST:
         raw = args.get("items")
         if isinstance(raw, list):
             total = len(raw)
@@ -123,14 +123,15 @@ def tool_summary(name: str, args: dict[str, Any]) -> str:
             completed = sum(
                 1
                 for item in raw
-                if isinstance(item, dict) and item.get("status") == views.ChecklistStatus.COMPLETED
+                if isinstance(item, dict)
+                and item.get("status") == contracts.ChecklistStatus.COMPLETED
             )
             active = next(
                 (
                     str(item.get("content") or "")
                     for item in raw
                     if isinstance(item, dict)
-                    and item.get("status") == views.ChecklistStatus.IN_PROGRESS
+                    and item.get("status") == contracts.ChecklistStatus.IN_PROGRESS
                 ),
                 "",
             )
@@ -251,16 +252,16 @@ def partial_tool_path(raw_args: str) -> str:
 
 def tool_target(name: str, args: dict[str, Any]) -> str:
     """Short human target for a running tool (path, command, task)."""
-    if name == views.ToolName.SUBAGENT:
+    if name == contracts.ToolName.SUBAGENT:
         return truncate(str(args.get("description") or "Delegated task"), 34)
-    if name == views.ToolName.SHELL:
+    if name == contracts.ToolName.SHELL:
         return truncate(str(args.get("command") or ""), 34)
-    if name in (views.ToolName.GLOB, views.ToolName.GREP):
+    if name in (contracts.ToolName.GLOB, contracts.ToolName.GREP):
         pattern = str(args.get("pattern") or "")
         path = args.get("path")
         path_text = _short_path(str(path), 30) if path else ""
         return truncate(f"{pattern} · {path_text}" if path_text else pattern, 34)
-    if name == views.ToolName.SKILL:
+    if name == contracts.ToolName.SKILL:
         return str(args.get("name") or "")
     path = args.get("path")
     return _short_path(str(path), 34) if path else ""
@@ -318,9 +319,9 @@ def activity_headline(activity: ActivitySnapshot) -> tuple[str, str]:
     if activity.stream_tool:
         tool = activity.stream_tool
         path = activity.stream_path
-        if tool == views.ToolName.WRITE:
+        if tool == contracts.ToolName.WRITE:
             label = f"Writing {path or 'file'}"
-        elif tool == views.ToolName.EDIT:
+        elif tool == contracts.ToolName.EDIT:
             label = f"Editing {path or 'file'}"
         else:
             label = f"Preparing {tool}" + (f" {path}" if path else "")

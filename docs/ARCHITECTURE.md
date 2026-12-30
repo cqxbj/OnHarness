@@ -121,9 +121,9 @@ src/
   assets/                     # Packaged app icons
   on_desktop/                 # Flet desktop UI (imports only `on_core` root)
   on_core/
-    __init__.py               # Only public entry: Engine / Session / events / views / __version__
+    __init__.py               # Only public entry: Engine / Session / events / contracts / __version__
     engine.py · session.py    # App control plane & per-conversation handle
-    events.py · views.py      # Public events & strongly typed data contracts
+    events.py · contracts.py  # Public events & strongly typed data contracts
     _internal/                # Private implementation (frontends must never import; strict downward-only DAG)
       loop/                   # [Rank 5] Orchestration & loop (session_environment / session_orchestrator / queue / turn / tool_dispatch / subagent / session_* / session_bridge)
       guards/                 # [Rank 4] Minimal guardrails (permissions / permissions_store / hooks)
@@ -157,7 +157,7 @@ Four structural invariants:
 
 > Following the directory map in Section 3 strictly from top to bottom, this
 > section explains the **foundational agent concepts and engineering trade-offs**
-> behind each layer. See `on_core/{engine,session,events,views}.py` for exact
+> behind each layer. See `on_core/{engine,session,events,contracts}.py` for exact
 > API signatures.
 
 ### 4.1 Public Facade (`on_core/` root)

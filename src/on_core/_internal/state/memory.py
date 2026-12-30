@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
-from on_core.views import MemoryKind, MemoryScope, MemorySource
+from on_core.contracts import MemoryKind, MemoryScope, MemorySource
 
 from ..primitives import persistence as _persistence
 from ..primitives.confined_fs import (

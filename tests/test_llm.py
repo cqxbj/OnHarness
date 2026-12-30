@@ -222,7 +222,7 @@ async def test_unpaired_surrogates_sanitized_at_stream_tool_and_chat_gates(tmp_p
 
     from openai import AsyncOpenAI
 
-    from on_core import Engine, views
+    from on_core import Engine, contracts
     from on_core._internal.actions.tools._base import Tool, ToolMode
     from on_core._internal.primitives.persistence import sanitize_utf8_text, sanitize_utf8_value
     from on_core._internal.state.types import ToolCapability
@@ -420,7 +420,7 @@ async def test_unpaired_surrogates_sanitized_at_stream_tool_and_chat_gates(tmp_p
 
     async with Engine(data_dir=data) as engine:
         engine.save_connection(
-            views.ConnectionInput(
+            contracts.ConnectionInput(
                 name="mock",
                 base_url="https://mock.test/v1",
                 api_key="test-key",
@@ -430,7 +430,7 @@ async def test_unpaired_surrogates_sanitized_at_stream_tool_and_chat_gates(tmp_p
         # memory.py enforces strict_utf8=True (matching skills), rejecting new surrogates on write.
         with pytest.raises(ValueError, match="surrogate"):
             engine.save_memory(
-                views.MemoryInput(content="remember bad \ud800 marker", tags=("tag\udfff",))
+                contracts.MemoryInput(content="remember bad \ud800 marker", tags=("tag\udfff",))
             )
         # Seed a legacy on-disk memory JSON with \ud800; egress gate still keeps sessions working.
         mem_dir = data / "memories"

@@ -6,7 +6,7 @@ and session code can read limits without pulling in config I/O or providers.
 
 from __future__ import annotations
 
-from on_core.views import ReasoningEffort
+from on_core.contracts import ReasoningEffort
 
 # ---------------------------------------------------------------------------
 # Context window & compaction policy

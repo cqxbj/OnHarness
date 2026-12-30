@@ -8,7 +8,7 @@ import os
 import stat
 from pathlib import Path
 
-from on_core.views import ToolName
+from on_core.contracts import ToolName
 
 from ....primitives.confined_fs import ConfinedTarget, confined_target
 from ....state.types import ToolCapability

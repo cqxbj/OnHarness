@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from on_core.views import MemoryWriteAction, ToolName
+from on_core.contracts import MemoryWriteAction, ToolName
 
 from ....state import memory as _memory
 from ....state.constants import (

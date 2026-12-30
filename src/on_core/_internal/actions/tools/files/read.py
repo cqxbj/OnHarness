@@ -6,7 +6,7 @@ import asyncio
 import threading
 from pathlib import Path
 
-from on_core.views import ToolName
+from on_core.contracts import ToolName
 
 from ....state.constants import READ_DEFAULT_LIMIT
 from ....state.types import ToolCapability

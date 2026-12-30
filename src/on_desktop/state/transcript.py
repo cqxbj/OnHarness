@@ -21,7 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
-from on_core import views
+from on_core import contracts
 
 STREAM_INTERVAL_SECONDS = 0.05
 
@@ -32,7 +32,7 @@ class StreamKind(StrEnum):
 
 # Tools that change workspace content get their own card in the transcript so
 # the edit itself stays readable; every other tool folds into a run summary.
-CONTENT_TOOLS = frozenset({views.ToolName.WRITE, views.ToolName.EDIT})
+CONTENT_TOOLS = frozenset({contracts.ToolName.WRITE, contracts.ToolName.EDIT})
 
 
 # ---------------------------------------------------------------------------

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from on_core.views import SkillScope
+from on_core.contracts import SkillScope
 
 from ..primitives import persistence as _persistence
 from ..primitives.confined_fs import (

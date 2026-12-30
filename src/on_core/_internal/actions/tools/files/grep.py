@@ -10,7 +10,7 @@ import threading
 from collections.abc import Iterator
 from pathlib import Path
 
-from on_core.views import ToolName
+from on_core.contracts import ToolName
 
 from ....state.types import ToolCapability
 from .._base import Tool, ToolMode, absolute_path

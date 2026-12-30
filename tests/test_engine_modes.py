@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from on_core import Engine, views
+from on_core import Engine, contracts
 from on_core._internal.primitives import persistence as _persistence
 
 
@@ -30,7 +30,7 @@ async def test_engine_lifecycle_is_idempotent_and_terminal(
     status = engine.status()
     assert status.state == "created"
     assert status.model_configured is False
-    assert isinstance(status.sandbox, views.SandboxStatusOutput)
+    assert isinstance(status.sandbox, contracts.SandboxStatusOutput)
     with pytest.raises(RuntimeError, match="not running"):
         engine.connections()
 
@@ -178,20 +178,20 @@ async def test_local_mode_persists_settings_and_session_data(tmp_path: Path) -> 
         engine.update_runtime_config(compact_at_percent=60)
         assert engine.config.compact_at_percent == 60
         engine.save_connection(
-            views.ConnectionInput(
+            contracts.ConnectionInput(
                 name="tmp2",
                 api_key="k2",
                 default_model="gpt-4.1-mini",
             )
         )
         assert {c.name for c in engine.connections()} == {"tmp2"}
-        engine.save_permissions(views.ShellRules(deny=("danger *",), confirm=()))
+        engine.save_permissions(contracts.ShellRules(deny=("danger *",), confirm=()))
         assert engine.permissions().shell_rules.deny == ("danger *",)
-        mem = engine.save_memory(views.MemoryInput(content="Persisted memory"))
+        mem = engine.save_memory(contracts.MemoryInput(content="Persisted memory"))
         assert len(engine.memories()) == 1
         engine.delete_memory(mem.id)
         await engine.save_mcp_server(
-            views.McpServerInput(name="m", transport="stdio", command="echo", enabled=False)
+            contracts.McpServerInput(name="m", transport="stdio", command="echo", enabled=False)
         )
         await engine.delete_mcp_server("m")
         assert engine.mcp_servers() == ()
@@ -217,10 +217,10 @@ async def test_local_mode_isolates_custom_data_dirs(tmp_path: Path) -> None:
         assert a.config_dir == str(dir_a.resolve())
         assert b.config_dir == str(dir_b.resolve())
 
-        a.save_connection(views.ConnectionInput(name="ca", api_key="ka"))
-        b.save_connection(views.ConnectionInput(name="cb", api_key="kb"))
-        a.save_memory(views.MemoryInput(content="mem-a"))
-        b.save_memory(views.MemoryInput(content="mem-b"))
+        a.save_connection(contracts.ConnectionInput(name="ca", api_key="ka"))
+        b.save_connection(contracts.ConnectionInput(name="cb", api_key="kb"))
+        a.save_memory(contracts.MemoryInput(content="mem-a"))
+        b.save_memory(contracts.MemoryInput(content="mem-b"))
         assert [c.name for c in a.connections()] == ["ca"]
         assert [c.name for c in b.connections()] == ["cb"]
         assert [m.content for m in a.memories()] == ["mem-a"]
@@ -233,9 +233,9 @@ async def test_local_mode_isolates_custom_data_dirs(tmp_path: Path) -> None:
 
 
 async def test_subscribe_emits_typed_domains_and_isolates_errors() -> None:
-    seen: list[views.SettingsDomain] = []
+    seen: list[contracts.SettingsDomain] = []
 
-    def boom(_domain: views.SettingsDomain) -> None:
+    def boom(_domain: contracts.SettingsDomain) -> None:
         raise RuntimeError("broken UI subscriber")
 
     async with Engine() as engine:
@@ -245,12 +245,12 @@ async def test_subscribe_emits_typed_domains_and_isolates_errors() -> None:
         unsub_seen = engine.subscribe(seen.append)
 
         engine.update_runtime_config(compact_at_percent=65)
-        engine.save_connection(views.ConnectionInput(name="c1", api_key="k1"))
-        engine.save_permissions(views.ShellRules(deny=("bad *",), confirm=()))
-        mem = engine.save_memory(views.MemoryInput(content="note"))
+        engine.save_connection(contracts.ConnectionInput(name="c1", api_key="k1"))
+        engine.save_permissions(contracts.ShellRules(deny=("bad *",), confirm=()))
+        mem = engine.save_memory(contracts.MemoryInput(content="note"))
         engine.delete_memory(mem.id)
         await engine.save_mcp_server(
-            views.McpServerInput(name="srv", transport="stdio", command="echo", enabled=False)
+            contracts.McpServerInput(name="srv", transport="stdio", command="echo", enabled=False)
         )
 
         unsub_seen()

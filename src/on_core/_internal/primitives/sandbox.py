@@ -24,7 +24,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from on_core.views import SandboxBackend
+from on_core.contracts import SandboxBackend
 
 from . import _sandbox_linux as _linux
 from . import _sandbox_macos as _macos

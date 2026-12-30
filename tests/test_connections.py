@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from on_core import Engine, views
+from on_core import Engine, contracts
 from on_core._internal.loop.session_models import new_session_archive
 from on_core._internal.primitives import persistence as _persistence
 
@@ -18,7 +18,7 @@ async def test_connection_crud_duplicate_rejection_and_blank_key_preservation() 
         assert {p.provider for p in presets} >= {"openai", "deepseek", "custom"}
 
         engine.save_connection(
-            views.ConnectionInput(
+            contracts.ConnectionInput(
                 name="primary",
                 provider="openai",
                 api_key="sk-secret-1",
@@ -39,11 +39,11 @@ async def test_connection_crud_duplicate_rejection_and_blank_key_preservation() 
 
         # Duplicate name raises instead of silently overwriting.
         with pytest.raises(ValueError, match="already exists"):
-            engine.save_connection(views.ConnectionInput(name="primary", api_key="sk-2"))
+            engine.save_connection(contracts.ConnectionInput(name="primary", api_key="sk-2"))
 
         # Editing with blank api_key preserves the stored secret and supports renaming.
         engine.save_connection(
-            views.ConnectionInput(
+            contracts.ConnectionInput(
                 name="renamed",
                 provider="openai",
                 api_key="",
@@ -64,7 +64,7 @@ async def test_connection_crud_duplicate_rejection_and_blank_key_preservation() 
 
         # Adding a second connection with set_default promotes it; deleting falls back cleanly.
         engine.save_connection(
-            views.ConnectionInput(
+            contracts.ConnectionInput(
                 name="backup",
                 provider="deepseek",
                 api_key="sk-backup",
@@ -85,14 +85,14 @@ async def test_session_connection_and_model_decoupling_busy_deferral_and_subagen
 
     async with Engine() as engine:
         engine.save_connection(
-            views.ConnectionInput(
+            contracts.ConnectionInput(
                 name="saved",
                 api_key="k-saved",
                 default_model="saved-model",
             )
         )
         engine.save_connection(
-            views.ConnectionInput(
+            contracts.ConnectionInput(
                 name="other-saved",
                 provider="deepseek",
                 api_key="k-other",
@@ -102,7 +102,7 @@ async def test_session_connection_and_model_decoupling_busy_deferral_and_subagen
 
         trial = engine.create_session(
             ws,
-            connection=views.ConnectionInput(
+            connection=contracts.ConnectionInput(
                 name="ephemeral-1",
                 api_key="eph-secret-1",
                 default_model="eph-default",
@@ -118,7 +118,7 @@ async def test_session_connection_and_model_decoupling_busy_deferral_and_subagen
         # Switching model on the SAME endpoint via set_ephemeral_connection reuses the SDK client.
         sdk_client_before = trial._session_orchestrator.llm_client._client
         trial.set_ephemeral_connection(
-            views.ConnectionInput(
+            contracts.ConnectionInput(
                 name="ephemeral-1",
                 api_key="eph-secret-1",
                 default_model="eph-default",
@@ -164,7 +164,7 @@ async def test_session_connection_and_model_decoupling_busy_deferral_and_subagen
         await entered.wait()
         try:
             trial.set_ephemeral_connection(
-                views.ConnectionInput(name="ephemeral-2", api_key="eph-2"),
+                contracts.ConnectionInput(name="ephemeral-2", api_key="eph-2"),
                 model="eph-model-2",
                 context_window=1_000_000,
             )
@@ -195,7 +195,7 @@ async def test_session_connection_and_model_decoupling_busy_deferral_and_subagen
 
         # Strict API separation between set_connection(str) and set_ephemeral_connection(spec).
         with pytest.raises(TypeError, match="set_ephemeral_connection"):
-            trial.set_connection(views.ConnectionInput(name="x", api_key="k"))  # type: ignore[arg-type]
+            trial.set_connection(contracts.ConnectionInput(name="x", api_key="k"))  # type: ignore[arg-type]
         with pytest.raises(TypeError):
             trial.set_ephemeral_connection("saved")  # type: ignore[arg-type]
         with pytest.raises(ValueError, match="unknown connection"):
@@ -215,10 +215,10 @@ async def test_child_session_isolated_from_config_changes_and_owns_client(
 
     async with Engine() as engine:
         engine.save_connection(
-            views.ConnectionInput(name="a", api_key="k-a", default_model="ma")
+            contracts.ConnectionInput(name="a", api_key="k-a", default_model="ma")
         )
         engine.save_connection(
-            views.ConnectionInput(name="b", api_key="k-b", default_model="mb")
+            contracts.ConnectionInput(name="b", api_key="k-b", default_model="mb")
         )
         engine.set_default_connection("b")
 
@@ -246,7 +246,7 @@ async def test_child_session_isolated_from_config_changes_and_owns_client(
 
             # Connection edits/defaults never leak into the parent or child clients.
             engine.save_connection(
-                views.ConnectionInput(name="c", api_key="k-c", default_model="mc")
+                contracts.ConnectionInput(name="c", api_key="k-c", default_model="mc")
             )
             engine.set_default_connection("b")
             assert runtime.llm_client.name == "a"
@@ -280,7 +280,7 @@ async def test_child_session_does_not_disable_ephemeral_parent_on_config_change(
     async with Engine() as engine:
         session = engine.create_session(
             ws,
-            connection=views.ConnectionInput(
+            connection=contracts.ConnectionInput(
                 name="ephemeral-1",
                 api_key="eph-secret",
                 default_model="ephemeral-model",
@@ -318,10 +318,10 @@ async def test_session_persists_own_model_and_context_and_falls_back_on_delete(
 
     async with Engine() as engine:
         engine.save_connection(
-            views.ConnectionInput(name="conn-a", api_key="k-a", default_model="model-a")
+            contracts.ConnectionInput(name="conn-a", api_key="k-a", default_model="model-a")
         )
         engine.save_connection(
-            views.ConnectionInput(
+            contracts.ConnectionInput(
                 name="conn-b",
                 api_key="k-b",
                 default_model="model-b",
@@ -388,7 +388,7 @@ async def test_switching_connection_or_model_without_window_resets_pin(
 
     async with Engine() as engine:
         engine.save_connection(
-            views.ConnectionInput(
+            contracts.ConnectionInput(
                 name="conn-a",
                 provider="deepseek",
                 base_url="https://api.deepseek.com",
@@ -399,7 +399,7 @@ async def test_switching_connection_or_model_without_window_resets_pin(
             set_default=True,
         )
         engine.save_connection(
-            views.ConnectionInput(
+            contracts.ConnectionInput(
                 name="conn-b",
                 provider="openai",
                 base_url="https://api.openai.com/v1",
@@ -434,7 +434,7 @@ async def test_switching_connection_or_model_without_window_resets_pin(
 async def test_editing_connection_preserves_omitted_typed_and_dict_fields() -> None:
     async with Engine() as engine:
         engine.save_connection(
-            views.ConnectionInput(
+            contracts.ConnectionInput(
                 name="a",
                 provider="openai",
                 base_url="https://example.com/v1",
@@ -444,12 +444,12 @@ async def test_editing_connection_preserves_omitted_typed_and_dict_fields() -> N
             )
         )
 
-        def snapshot(name: str = "a") -> views.ConnectionOutput:
+        def snapshot(name: str = "a") -> contracts.ConnectionOutput:
             return next(c for c in engine.connections() if c.name == name)
 
         # Typed spec edit supplying only identity and blank key preserves everything.
         engine.save_connection(
-            views.ConnectionInput(name="a", api_key=""), existing_name="a"
+            contracts.ConnectionInput(name="a", api_key=""), existing_name="a"
         )
         conn = snapshot()
         assert conn.provider == "openai"
@@ -469,7 +469,7 @@ async def test_editing_connection_preserves_omitted_typed_and_dict_fields() -> N
 
         # Typed rename preserves fields while replacing an explicit new key.
         engine.save_connection(
-            views.ConnectionInput(name="b", api_key="secret-2"), existing_name="a"
+            contracts.ConnectionInput(name="b", api_key="secret-2"), existing_name="a"
         )
         conn = snapshot("b")
         assert conn.provider == "openai"
@@ -482,7 +482,7 @@ async def test_editing_connection_preserves_omitted_typed_and_dict_fields() -> N
 
         # Explicit typed values update and empty strings clear editable fields.
         engine.save_connection(
-            views.ConnectionInput(
+            contracts.ConnectionInput(
                 name="b",
                 provider="custom",
                 base_url="https://custom.example/v1",
@@ -501,11 +501,11 @@ async def test_editing_connection_preserves_omitted_typed_and_dict_fields() -> N
         # falling back to api.openai.com.
         with pytest.raises(ValueError, match="base_url is required"):
             engine.save_connection(
-                views.ConnectionInput(name="b", base_url="", default_model=""),
+                contracts.ConnectionInput(name="b", base_url="", default_model=""),
                 existing_name="b",
             )
         engine.save_connection(
-            views.ConnectionInput(name="b", default_model=""),
+            contracts.ConnectionInput(name="b", default_model=""),
             existing_name="b",
         )
         conn = snapshot("b")
@@ -514,7 +514,7 @@ async def test_editing_connection_preserves_omitted_typed_and_dict_fields() -> N
         assert conn.default_context_window == 111_000
 
         # Creation defaults match the plain-dict path and resolve the OpenAI preset URL.
-        engine.save_connection(views.ConnectionInput(name="fresh", api_key="k"))
+        engine.save_connection(contracts.ConnectionInput(name="fresh", api_key="k"))
         engine.save_connection({"name": "fresh-dict", "api_key": "k"})
         for name in ("fresh", "fresh-dict"):
             created = snapshot(name)
@@ -558,12 +558,12 @@ async def test_non_openai_empty_base_url_never_targets_openai(tmp_path: Path) ->
     async with Engine() as engine:
         with pytest.raises(ValueError, match="base_url is required"):
             engine.save_connection(
-                views.ConnectionInput(name="c", provider="custom", api_key="sk-secret")
+                contracts.ConnectionInput(name="c", provider="custom", api_key="sk-secret")
             )
         with pytest.raises(ValueError, match="base_url is required"):
             engine.create_session(
                 ws,
-                connection=views.ConnectionInput(
+                connection=contracts.ConnectionInput(
                     name="c", provider="custom", api_key="sk-secret", default_model="m"
                 ),
             )

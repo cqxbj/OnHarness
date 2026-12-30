@@ -15,7 +15,7 @@ import flet as ft  # noqa: E402
 from flet.components.component import Renderer  # noqa: E402
 from flet.controls.context import _context_page  # noqa: E402
 
-from on_core import views  # noqa: E402
+from on_core import contracts  # noqa: E402
 
 
 class _FakeSession:
@@ -245,7 +245,7 @@ async def test_mcp_edit_form_keeps_and_saves_edits() -> None:
         saved.append((updated, existing_name))
         return ("Saved and connected", False)
 
-    server = views.McpServerOutput(
+    server = contracts.McpServerOutput(
         name="filesystem",
         transport="stdio",
         command="npx",

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from on_core.views import ToolName
+from on_core.contracts import ToolName
 
 from ....state.types import ToolCapability
 from .._base import Tool, ToolMode

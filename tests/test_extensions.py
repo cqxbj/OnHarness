@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from on_core import Engine, events, views
+from on_core import Engine, contracts, events
 from on_core._internal.actions.mcp import parse_mcp_server_spec
 from on_core._internal.loop.tool_dispatch import call_tool_function
 from on_core._internal.state import memory
@@ -59,25 +59,25 @@ async def test_hooks_veto_prepend_error_isolation_and_removal(tmp_path: Path) ->
 async def test_memory_crud_dedup_project_isolation_and_subscribe(tmp_path: Path) -> None:
     ws = tmp_path / "proj"
     ws.mkdir()
-    events_seen: list[views.SettingsDomain] = []
+    events_seen: list[contracts.SettingsDomain] = []
 
     async with Engine() as engine:
         unsub = engine.subscribe(events_seen.append)
         created = engine.save_memory(
-            views.MemoryInput(content="Use pytest fixtures", scope="user", kind="preference")
+            contracts.MemoryInput(content="Use pytest fixtures", scope="user", kind="preference")
         )
         assert created.content == "Use pytest fixtures"
         assert "memories" in events_seen
 
         with pytest.raises(ValueError, match="already exists"):
-            engine.save_memory(views.MemoryInput(content="use pytest fixtures", scope="user"))
+            engine.save_memory(contracts.MemoryInput(content="use pytest fixtures", scope="user"))
 
-        updated = engine.save_memory(views.MemoryUpdateInput(pinned=True), memory_id=created.id)
+        updated = engine.save_memory(contracts.MemoryUpdateInput(pinned=True), memory_id=created.id)
         assert updated.pinned is True
         assert updated.content == "Use pytest fixtures"
 
         proj = engine.save_memory(
-            views.MemoryInput(content="Local build tip", scope="project", project=str(ws))
+            contracts.MemoryInput(content="Local build tip", scope="project", project=str(ws))
         )
         assert proj.scope == "project"
         assert (ws / ".on-harness" / "memories" / f"{proj.id}.json").is_file()
@@ -87,7 +87,7 @@ async def test_memory_crud_dedup_project_isolation_and_subscribe(tmp_path: Path)
         assert engine.memories() == ()
         assert [m.id for m in engine.memories(workspace=ws)] == [proj.id]
         proj_updated = engine.save_memory(
-            views.MemoryUpdateInput(pinned=True),
+            contracts.MemoryUpdateInput(pinned=True),
             memory_id=proj.id,
             workspace=ws,
         )
@@ -223,7 +223,7 @@ async def test_project_memory_rejects_symlinks_and_workspace_escape(tmp_path: Pa
     async with Engine() as engine:
         with pytest.raises(ValueError, match="symlink"):
             engine.save_memory(
-                views.MemoryInput(content="escape", scope="project", project=ws2_key)
+                contracts.MemoryInput(content="escape", scope="project", project=ws2_key)
             )
     assert stat.S_IMODE(outside.stat().st_mode) == outside_before_mode
     assert [p.name for p in outside.iterdir()] == [f"{mem_id}.json"]
@@ -358,10 +358,12 @@ async def test_skills_project_override_and_custom_data_dir(tmp_path: Path) -> No
 
     async with Engine() as local:
         local.save_skill(
-            views.SkillInput(name="demo", description="User demo", body="User body", scope="user")
+            contracts.SkillInput(
+                name="demo", description="User demo", body="User body", scope="user"
+            )
         )
         local.save_skill(
-            views.SkillInput(
+            contracts.SkillInput(
                 name="demo",
                 description="Project demo",
                 body="Project body",
@@ -389,7 +391,7 @@ async def test_skills_project_override_and_custom_data_dir(tmp_path: Path) -> No
     async with Engine(other_data) as other:
         # Project skills still work; a separate data dir has its own user skills.
         assert [(e.name, e.scope) for e in other.skills(workspace=ws)] == [("demo", "project")]
-        other.save_skill(views.SkillInput(name="x", description="d", body="b", scope="user"))
+        other.save_skill(contracts.SkillInput(name="x", description="d", body="b", scope="user"))
         assert {(e.name, e.scope) for e in other.skills(workspace=ws)} == {
             ("demo", "project"),
             ("x", "user"),

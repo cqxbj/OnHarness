@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 import flet as ft
 
-from on_core import views
+from on_core import contracts
 
 from ..formatting import format_elapsed, truncate
 from .sidebar import _use_hover
@@ -29,7 +29,7 @@ def _short_label(text: str, limit: int = 38) -> str:
 def TasksTrigger(
     palette: Palette,
     *,
-    tasks: tuple[views.TaskOutput, ...],
+    tasks: tuple[contracts.TaskOutput, ...],
     expanded: bool,
     on_toggle: Callable[[], None],
     compact: bool = False,
@@ -109,7 +109,7 @@ def TasksTrigger(
 def TasksPanel(
     palette: Palette,
     *,
-    tasks: tuple[views.TaskOutput, ...],
+    tasks: tuple[contracts.TaskOutput, ...],
     now: int = 0,
     content_width: int = DEFAULT_CONTENT_WIDTH,
     on_close: Callable[[], None] | None = None,

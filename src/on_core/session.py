@@ -1,8 +1,8 @@
 """Per-conversation handle: public Session facade.
 
-Query results are frozen dataclasses from :mod:`on_core.views`, session events
+Query results are frozen dataclasses from :mod:`on_core.contracts`, session events
 are frozen dataclasses from :mod:`on_core.events`, and ``on_ask_user`` receives
-``views.AskUserRequest`` and returns ``views.AskUserResponse`` (or a plain dict).
+``contracts.AskUserRequest`` and returns ``contracts.AskUserResponse`` (or a plain dict).
 Frontends never import ``on_core._internal``.
 """
 
@@ -12,7 +12,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Literal
 
-from . import _internal, views
+from . import _internal, contracts
 from .events import SessionEvent
 
 # Internal modules used by this public facade (see on_core/_internal/__init__.py).
@@ -28,7 +28,11 @@ __all__ = ["Session"]
 
 def _adapt_confirm(
     handler: (
-        Callable[[views.ConfirmRequest], Awaitable[views.ConfirmDecision | bool | str]] | None
+        Callable[
+            [contracts.ConfirmRequest],
+            Awaitable[contracts.ConfirmDecision | bool | str],
+        ]
+        | None
     ),
 ) -> (
     Callable[
@@ -49,7 +53,7 @@ def _adapt_confirm(
         rule_id: str,
         path_args: tuple[str, ...] = (),
     ) -> bool | str:
-        request = views.ConfirmRequest(
+        request = contracts.ConfirmRequest(
             tool_name=name,
             args=args,
             reason=reason,
@@ -65,8 +69,8 @@ def _adapt_confirm(
 def _adapt_ask_user(
     handler: (
         Callable[
-            [views.AskUserRequest],
-            Awaitable[views.AskUserResponse | Mapping[str, object]],
+            [contracts.AskUserRequest],
+            Awaitable[contracts.AskUserResponse | Mapping[str, object]],
         ]
         | None
     ),
@@ -77,7 +81,7 @@ def _adapt_ask_user(
 
     async def adapted(raw: dict[str, object]) -> dict[str, object]:
         raw_options = raw.get("options")
-        options: list[views.AskUserOption] = []
+        options: list[contracts.AskUserOption] = []
         if isinstance(raw_options, list):
             for item in raw_options:
                 if not isinstance(item, Mapping):
@@ -85,20 +89,20 @@ def _adapt_ask_user(
                 label = str(item.get("label") or "").strip()
                 if label:
                     options.append(
-                        views.AskUserOption(
+                        contracts.AskUserOption(
                             label=label,
                             detail=str(item.get("detail") or "").strip(),
                         )
                     )
         allow_free_text = raw.get("allow_free_text")
-        request = views.AskUserRequest(
+        request = contracts.AskUserRequest(
             question=str(raw.get("question") or ""),
             options=tuple(options),
             allow_free_text=allow_free_text if isinstance(allow_free_text, bool) else True,
             default_if_no_answer=str(raw.get("default_if_no_answer") or ""),
         )
         response = await handler(request)
-        if isinstance(response, views.AskUserResponse):
+        if isinstance(response, contracts.AskUserResponse):
             return {
                 "answer": response.answer,
                 "selected_option": response.selected_option,
@@ -185,9 +189,9 @@ class Session:
         return self._session_orchestrator.busy
 
     def _require_started(self) -> None:
-        if self._state == views.SessionState.CLOSED:
+        if self._state == contracts.SessionState.CLOSED:
             raise RuntimeError("Session is closed")
-        if self._state != views.SessionState.STARTED:
+        if self._state != contracts.SessionState.STARTED:
             raise RuntimeError("Session must be started before running turns")
 
     def _require_turn_ready(self) -> None:
@@ -196,7 +200,7 @@ class Session:
             raise RuntimeError("Session is busy; wait for the current operation to complete")
 
     def _require_mutable(self) -> None:
-        if self._state == views.SessionState.CLOSED:
+        if self._state == contracts.SessionState.CLOSED:
             raise RuntimeError("Session is closed")
 
     # -- lifecycle -------------------------------------------------------
@@ -206,12 +210,16 @@ class Session:
         *,
         on_event: Callable[[SessionEvent], None] | None = None,
         on_confirm: (
-            Callable[[views.ConfirmRequest], Awaitable[views.ConfirmDecision | bool | str]] | None
+            Callable[
+                [contracts.ConfirmRequest],
+                Awaitable[contracts.ConfirmDecision | bool | str],
+            ]
+            | None
         ) = None,
         on_ask_user: (
             Callable[
-                [views.AskUserRequest],
-                Awaitable[views.AskUserResponse | Mapping[str, object]],
+                [contracts.AskUserRequest],
+                Awaitable[contracts.AskUserResponse | Mapping[str, object]],
             ]
             | None
         ) = None,
@@ -259,14 +267,14 @@ class Session:
                         end_turn(cancelled, error)
 
             # Asked when a tool needs confirmation; awaited.
-            # request is views.ConfirmRequest(tool_name, args, reason, stage, rule_id, path_args).
+            # request is contracts.ConfirmRequest(tool_name, args, reason, stage, rule_id, ...).
             # Return True/"allow_once" -> allow once; False/"deny"/other -> deny.
-            async def on_confirm(request: views.ConfirmRequest) -> views.ConfirmDecision:
+            async def on_confirm(request: contracts.ConfirmRequest) -> contracts.ConfirmDecision:
                 return await show_approval_dialog(request)
 
             # Used by the ask_user tool; awaited with a timeout.
-            # request is views.AskUserRequest; return views.AskUserResponse (or dict).
-            async def on_ask_user(request: views.AskUserRequest) -> views.AskUserResponse:
+            # request is contracts.AskUserRequest; return contracts.AskUserResponse (or dict).
+            async def on_ask_user(request: contracts.AskUserRequest) -> contracts.AskUserResponse:
                 return await show_question_dialog(request)
 
             # Slash-prefixed queued input: return True if handled locally
@@ -299,9 +307,9 @@ class Session:
             ``default_if_no_answer`` with ``timed_out: true``, local commands
             go to core.
         """
-        if self._state == views.SessionState.CLOSED:
+        if self._state == contracts.SessionState.CLOSED:
             raise RuntimeError("Session is closed")
-        if self._state == views.SessionState.STARTED:
+        if self._state == contracts.SessionState.STARTED:
             raise RuntimeError("Session is already started")
         confirm_adapter = _adapt_confirm(on_confirm)
         confirm_fallback = (
@@ -327,7 +335,7 @@ class Session:
 
     async def close(self) -> None:
         """Stop session hooks, detach the bridge, and release the provider client (idempotent)."""
-        if self._state == views.SessionState.CLOSED:
+        if self._state == contracts.SessionState.CLOSED:
             return
         detach = self._detach
         self._detach = None
@@ -373,20 +381,20 @@ class Session:
         self._require_started()
         self._session_orchestrator.stop_current_turn(discard_pending=discard_pending)
 
-    def status(self) -> views.SessionStatusOutput:
+    def status(self) -> contracts.SessionStatusOutput:
         """Return this session's read-only lifecycle and queue status.
 
         Returns:
-            ``views.SessionStatusOutput`` with ``state`` ("created" | "started" |
+            ``contracts.SessionStatusOutput`` with ``state`` ("created" | "started" |
             "closed"), ``busy``, ``pending_inputs``, ``settings_editable``, and
             ``model_configured``.
         """
         workspace_available = self._session_orchestrator.workspace_available
-        return views.SessionStatusOutput(
+        return contracts.SessionStatusOutput(
             state=self._state,
             busy=self.busy,
             pending_inputs=self._session_orchestrator.pending_inputs,
-            settings_editable=self._state != views.SessionState.CLOSED and workspace_available,
+            settings_editable=self._state != contracts.SessionState.CLOSED and workspace_available,
             model_configured=self._session_orchestrator.model_configured,
             workspace_available=workspace_available,
         )
@@ -395,7 +403,7 @@ class Session:
         """Wait until no active operation or queued input remains."""
         await self._session_orchestrator.wait_until_idle()
 
-    async def compact(self) -> views.CompactionOutput:
+    async def compact(self) -> contracts.CompactionOutput:
         """Summarize earlier messages to free context budget.
 
         Requires the session to be ``started``. Also emits the formatted
@@ -403,7 +411,7 @@ class Session:
         ``"Nothing to compact"`` when history was not changed).
 
         Returns:
-            :class:`views.CompactionOutput` with structured counts/summary/error
+            :class:`contracts.CompactionOutput` with structured counts/summary/error
             plus the formatted human-readable ``message``.
 
         Raises:
@@ -412,7 +420,7 @@ class Session:
         self._require_turn_ready()
         raw = await self._session_orchestrator.compact()
         message = _messages.format_compaction_result(raw) or "Nothing to compact"
-        return views.CompactionOutput(
+        return contracts.CompactionOutput(
             changed=raw.changed,
             summarized_messages=raw.summarized_messages,
             summary=raw.summary,
@@ -439,7 +447,7 @@ class Session:
 
     # -- settings --------------------------------------------------------
 
-    def switch_agent(self, agent_name: views.ApprovalMode | str) -> None:
+    def switch_agent(self, agent_name: contracts.ApprovalMode | str) -> None:
         """Switch the active agent mode/profile; allowed before start or while busy.
 
         A running turn keeps the profile it started with; the next turn uses
@@ -465,7 +473,7 @@ class Session:
         self._require_mutable()
         self._session_orchestrator.switch_agent(agent_name)
 
-    def set_reasoning_effort(self, reasoning_effort: views.ReasoningEffort | str) -> None:
+    def set_reasoning_effort(self, reasoning_effort: contracts.ReasoningEffort | str) -> None:
         """Set reasoning effort; allowed before start or while busy.
 
         A running turn keeps the effort it started with; the next turn uses
@@ -528,7 +536,7 @@ class Session:
         if not isinstance(connection_name, str):
             raise TypeError(
                 "connection_name must be a str; use set_ephemeral_connection() "
-                "for a views.ConnectionInput or mapping"
+                "for a contracts.ConnectionInput or mapping"
             )
         self._session_orchestrator.set_connection(
             connection_name,
@@ -538,7 +546,7 @@ class Session:
 
     def set_ephemeral_connection(
         self,
-        connection: views.ConnectionInput | Mapping[str, object],
+        connection: contracts.ConnectionInput | Mapping[str, object],
         *,
         model: str | None = None,
         context_window: int | None = None,
@@ -550,7 +558,7 @@ class Session:
         the next safe boundary.
         """
         self._require_mutable()
-        if isinstance(connection, views.ConnectionInput):
+        if isinstance(connection, contracts.ConnectionInput):
             spec: Mapping[str, object] = {
                 "name": connection.name,
                 "provider": connection.provider,
@@ -572,7 +580,7 @@ class Session:
                 context_window=context_window,
             )
             return
-        raise TypeError("connection must be a views.ConnectionInput or mapping")
+        raise TypeError("connection must be a contracts.ConnectionInput or mapping")
 
     def reset_connection(self) -> None:
         """Reset this session's connection, model, and window back to engine defaults.
@@ -585,7 +593,7 @@ class Session:
 
     # -- views -----------------------------------------------------------
 
-    def snapshot(self) -> views.SessionSnapshotOutput:
+    def snapshot(self) -> contracts.SessionSnapshotOutput:
         """Return a read-only snapshot of live session settings.
 
         ``connection_name`` is the effective active connection, resolved from
@@ -593,20 +601,20 @@ class Session:
         connections are configured).
 
         Returns:
-            ``views.SessionSnapshotOutput`` with ``agent_names``, ``agent_name``,
+            ``contracts.SessionSnapshotOutput`` with ``agent_names``, ``agent_name``,
             ``model``, ``connection_name``, ``reasoning_effort``, ``workspace``,
             ``web_search_enabled``, ``approval_mode``
             ("plan" | "build"), ``checklist`` (tuple of
-            ``views.ChecklistItemOutput``), and ``tasks`` (tuple of
-            ``views.TaskOutput``).
+            ``contracts.ChecklistItemOutput``), and ``tasks`` (tuple of
+            ``contracts.TaskOutput``).
         """
         snapshot = self._session_orchestrator.snapshot()
         checklist = tuple(
-            views.ChecklistItemOutput(content=item.content, status=item.status)
+            contracts.ChecklistItemOutput(content=item.content, status=item.status)
             for item in snapshot.checklist
         )
         tasks = tuple(
-            views.TaskOutput(
+            contracts.TaskOutput(
                 id=item.id,
                 kind=item.kind,
                 label=item.label,
@@ -614,7 +622,7 @@ class Session:
             )
             for item in snapshot.tasks
         )
-        return views.SessionSnapshotOutput(
+        return contracts.SessionSnapshotOutput(
             agent_names=snapshot.agent_names,
             agent_name=snapshot.agent_name,
             model=snapshot.model_name,
@@ -627,17 +635,17 @@ class Session:
             tasks=tasks,
         )
 
-    def context_usage(self) -> views.ContextUsageOutput:
+    def context_usage(self) -> contracts.ContextUsageOutput:
         """Return token usage and prompt-cache statistics for this session.
 
         Returns:
-            ``views.ContextUsageOutput`` with ``last_prompt_tokens``,
+            ``contracts.ContextUsageOutput`` with ``last_prompt_tokens``,
             ``last_completion_tokens``, ``total_cached_tokens``,
             ``cache_hit_ratio``, ``context_tokens``, ``context_window``,
             ``context_ratio``, and ``estimated``.
         """
         usage_snapshot = self._session_orchestrator.context_usage()
-        return views.ContextUsageOutput(
+        return contracts.ContextUsageOutput(
             last_prompt_tokens=usage_snapshot.prompt_tokens,
             last_completion_tokens=usage_snapshot.completion_tokens,
             total_cached_tokens=usage_snapshot.cached_tokens,
@@ -648,18 +656,18 @@ class Session:
             estimated=usage_snapshot.estimated,
         )
 
-    def commands(self) -> tuple[views.CommandOutput, ...]:
+    def commands(self) -> tuple[contracts.CommandOutput, ...]:
         """Return the slash-command tree for composer autocomplete.
 
         Returns:
-            ``tuple[views.CommandOutput, ...]`` where each node has ``name``,
+            ``tuple[contracts.CommandOutput, ...]`` where each node has ``name``,
             ``path`` (full path without ``/``, e.g. ``"skill/demo"``),
             ``description``, ``executable`` (True for leaf commands),
-            and ``children`` (nested ``views.CommandOutput`` tuple).
+            and ``children`` (nested ``contracts.CommandOutput`` tuple).
         """
 
-        def project(info: _CommandInfo) -> views.CommandOutput:
-            return views.CommandOutput(
+        def project(info: _CommandInfo) -> contracts.CommandOutput:
+            return contracts.CommandOutput(
                 name=info.name,
                 path=info.path,
                 description=info.summary,
@@ -678,14 +686,14 @@ class Session:
         """
         return self._session_orchestrator.suggest_files(query)
 
-    def skills(self) -> tuple[views.SkillOutput, ...]:
+    def skills(self) -> tuple[contracts.SkillOutput, ...]:
         """Return discovered user and project skills for this session.
 
         Returns:
-            ``tuple[views.SkillOutput, ...]`` with ``name``, ``description``,
+            ``tuple[contracts.SkillOutput, ...]`` with ``name``, ``description``,
             and ``scope`` ("user" or "project").
         """
         return tuple(
-            views.SkillOutput(name=skill.name, description=skill.description, scope=skill.scope)
+            contracts.SkillOutput(name=skill.name, description=skill.description, scope=skill.scope)
             for skill in self._session_orchestrator.skills()
         )

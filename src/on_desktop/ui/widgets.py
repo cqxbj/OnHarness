@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence
 
 import flet as ft
 
-from on_core import views
+from on_core import contracts
 
 from .theme import (
     HOVER_ANIM,
@@ -96,13 +96,13 @@ _CUSTOM_PATH = (
 
 @functools.lru_cache(maxsize=32)
 def _provider_svg_bytes(provider_key: str, *, is_dark: bool, custom_color: str) -> bytes:
-    if provider_key == views.ProviderId.OPENCODE:
+    if provider_key == contracts.ProviderId.OPENCODE:
         outer = "#f2f4f8" if is_dark else "#211e1e"
         inner = "#6b7280" if is_dark else "#cfcecd"
         body = _OPENCODE_PATHS.format(outer=outer, inner=inner)
-    elif provider_key == views.ProviderId.DEEPSEEK:
+    elif provider_key == contracts.ProviderId.DEEPSEEK:
         body = f'<path fill="{_DEEPSEEK_BRAND_COLOR}" fill-rule="evenodd" d="{_DEEPSEEK_PATH}"/>'
-    elif provider_key == views.ProviderId.OPENAI:
+    elif provider_key == contracts.ProviderId.OPENAI:
         fg = "#ffffff" if is_dark else "#000000"
         body = f'<path fill="{fg}" d="{_OPENAI_PATH}"/>'
     else:
@@ -119,7 +119,7 @@ def provider_logo(
 ) -> ft.Image:
     """Official-color SVG brand mark for ``opencode``, ``deepseek``, ``openai``, or ``custom``."""
     raw = (provider or "").strip().lower()
-    key = raw if raw in tuple(views.ProviderId) else views.ProviderId.CUSTOM
+    key = raw if raw in tuple(contracts.ProviderId) else contracts.ProviderId.CUSTOM
     return ft.Image(
         data=f"provider-logo:{key}",
         src=_provider_svg_bytes(

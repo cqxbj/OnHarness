@@ -17,7 +17,7 @@ from typing import Any
 
 import flet as ft
 
-from on_core import views
+from on_core import contracts
 
 from ..config import DesktopConfig
 from ..state.ui_state import MemoryRow, SettingsPanel
@@ -230,11 +230,11 @@ def SettingsView(
     desktop: DesktopConfig,
     compact_at_percent_max: int = 90,
     context_window_max: int = 1_000_000,
-    mcp_transport_choices: tuple[str, ...] = tuple(views.McpTransport),
+    mcp_transport_choices: tuple[str, ...] = tuple(contracts.McpTransport),
     on_appearance: Callable[[DesktopConfig], None],
     on_chat_options: Callable[[DesktopConfig], None],
     on_save_context: Callable[[dict[str, object]], None],
-    skills: tuple[views.SkillOutput, ...],
+    skills: tuple[contracts.SkillOutput, ...],
     user_skills_path: str,
     config_dir: str,
     on_open_config_folder: Callable[[], None],
@@ -245,24 +245,24 @@ def SettingsView(
     on_save_memory: Callable[[dict[str, object], str | None], tuple[str, bool]] | None = None,
     on_delete_memory: Callable[[str], tuple[str, bool]] | None = None,
     on_refresh_memories: Callable[[], tuple[str, bool]] | None = None,
-    capabilities: views.SettingsCapabilitiesOutput | None = None,
-    connections: tuple[views.ConnectionOutput, ...] = (),
+    capabilities: contracts.SettingsCapabilitiesOutput | None = None,
+    connections: tuple[contracts.ConnectionOutput, ...] = (),
     initial_panel: str = "",
-    provider_presets: tuple[views.ProviderPresetOutput, ...] = (),
+    provider_presets: tuple[contracts.ProviderPresetOutput, ...] = (),
     on_save_connection: Callable[[dict[str, object], str | None, bool], tuple[str, bool]]
     | None = None,
     on_delete_connection: Callable[[str], tuple[str, bool]] | None = None,
     on_set_default_connection: Callable[[str], tuple[str, bool]] | None = None,
     on_pick_default_model: Callable[[str], None] | None = None,
-    mcp_servers: tuple[views.McpServerOutput, ...] = (),
+    mcp_servers: tuple[contracts.McpServerOutput, ...] = (),
     mcp_config_path: str = "",
     on_save_mcp_server: Callable[[dict[str, object], str | None], Awaitable[tuple[str, bool]]]
     | None = None,
     on_set_mcp_server_enabled: Callable[[str, bool], Awaitable[tuple[str, bool]]] | None = None,
     on_delete_mcp_server: Callable[[str], Awaitable[tuple[str, bool]]] | None = None,
     on_reload_mcp: Callable[[], Awaitable[tuple[str, bool]]] | None = None,
-    permissions: views.PermissionsOutput | None = None,
-    sandbox: views.SandboxStatusOutput | None = None,
+    permissions: contracts.PermissionsOutput | None = None,
+    sandbox: contracts.SandboxStatusOutput | None = None,
     sandbox_installing: bool = False,
     sandbox_install_message: str = "",
     on_install_sandbox: Callable[[], None] | None = None,

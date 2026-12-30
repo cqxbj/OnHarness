@@ -12,7 +12,7 @@ pytest.importorskip("flet")
 
 import flet as ft  # noqa: E402
 
-from on_core import Engine, events, views  # noqa: E402
+from on_core import Engine, contracts, events  # noqa: E402
 from on_desktop.config import DesktopConfig  # noqa: E402
 from on_desktop.host import DesktopHost  # noqa: E402
 
@@ -152,7 +152,7 @@ async def test_desktop_host_memory_cache_invalidates_via_subscribe(tmp_path: Pat
             rows_before, _ = host._memories_snapshot(str(ws.resolve()), ())
             assert rows_before == ()
 
-            engine.save_memory(views.MemoryInput(content="Remember me"))
+            engine.save_memory(contracts.MemoryInput(content="Remember me"))
             assert host._memory_cache_dirty is True
             rows_after, _ = host._memories_snapshot(str(ws.resolve()), ())
             assert [r.content for r in rows_after] == ["Remember me"]
@@ -187,9 +187,9 @@ async def test_desktop_host_ask_user_returns_typed_response(
         try:
             await host.mount()
             await host._open_session(ws)
-            request = views.AskUserRequest(
+            request = contracts.AskUserRequest(
                 question="Proceed?",
-                options=(views.AskUserOption(label="Yes", detail="Run it"),),
+                options=(contracts.AskUserOption(label="Yes", detail="Run it"),),
                 allow_free_text=False,
             )
             task = asyncio.create_task(host.ask_user(host.active, request))
@@ -197,7 +197,7 @@ async def test_desktop_host_ask_user_returns_typed_response(
             assert len(page.dialogs) == 1
             captured["on_answer"]({"answer": "Yes", "selected_option": "Yes"})
             response = await asyncio.wait_for(task, timeout=1.0)
-            assert isinstance(response, views.AskUserResponse)
+            assert isinstance(response, contracts.AskUserResponse)
             assert response.answer == "Yes"
             assert response.selected_option == "Yes"
             assert response.timed_out is False
@@ -245,7 +245,7 @@ async def test_desktop_host_confirm_tool_serializes_with_ask_user(
                 host.confirm_tool(host.active, "shell", {"command": "ls"})
             )
             t_ask = asyncio.create_task(
-                host.ask_user(host.active, views.AskUserRequest(question="Continue?"))
+                host.ask_user(host.active, contracts.AskUserRequest(question="Continue?"))
             )
             await asyncio.sleep(0.02)
             # Only ONE modal may be visible on the window at a time.
@@ -473,7 +473,7 @@ async def test_desktop_host_open_model_picker_works_imperatively(
 
     async with Engine() as engine:
         engine.save_connection(
-            views.ConnectionInput(
+            contracts.ConnectionInput(
                 name="OpenCode",
                 provider="opencode",
                 api_key="k",
@@ -483,18 +483,18 @@ async def test_desktop_host_open_model_picker_works_imperatively(
 
         async def fake_list_models(_name: str, *, force: bool = False):
             return (
-                views.ModelOptionOutput(
+                contracts.ModelOptionOutput(
                     "deepseek-v4.1-flash", "DeepSeek V4.1 Flash", 200_000, True
                 ),
-                views.ModelOptionOutput("other-1m", "Other 1M", 1_000_000, False),
+                contracts.ModelOptionOutput("other-1m", "Other 1M", 1_000_000, False),
             )
 
         usage_state: dict[str, Any] = {
-            "result": views.ConnectionUsageOutput(
+            "result": contracts.ConnectionUsageOutput(
                 windows=(
-                    views.QuotaWindowOutput("5h", 0, "ok", "2026-12-20T15:59:18.000Z"),
-                    views.QuotaWindowOutput("wk", 65, "ok", "2026-12-21T00:00:00.000Z"),
-                    views.QuotaWindowOutput("mo", 78, "ok", "2026-12-30T06:58:36.000Z"),
+                    contracts.QuotaWindowOutput("5h", 0, "ok", "2026-12-20T15:59:18.000Z"),
+                    contracts.QuotaWindowOutput("wk", 65, "ok", "2026-12-21T00:00:00.000Z"),
+                    contracts.QuotaWindowOutput("mo", 78, "ok", "2026-12-30T06:58:36.000Z"),
                 )
             ),
             "error": None,
@@ -628,13 +628,13 @@ def test_build_connection_dialog_switches_provider_and_closes_once() -> None:
         closed_count += 1
 
     presets = (
-        views.ProviderPresetOutput(
+        contracts.ProviderPresetOutput(
             provider="opencode",
             provider_label="OpenCode",
             base_url="https://opencode.ai/inference/go/openai/v1",
             model_hint="",
         ),
-        views.ProviderPresetOutput(
+        contracts.ProviderPresetOutput(
             provider="custom",
             provider_label="Custom",
             base_url="",
@@ -687,20 +687,20 @@ def test_build_connection_dialog_opens_non_default_preset_url_in_custom() -> Non
 
     saved: list[tuple[dict[str, object], str | None, bool]] = []
     presets = (
-        views.ProviderPresetOutput(
+        contracts.ProviderPresetOutput(
             provider="openai",
             provider_label="OpenAI",
             base_url="https://api.openai.com/v1",
             model_hint="",
         ),
-        views.ProviderPresetOutput(
+        contracts.ProviderPresetOutput(
             provider="custom",
             provider_label="Custom",
             base_url="",
             model_hint="",
         ),
     )
-    existing = views.ConnectionOutput(
+    existing = contracts.ConnectionOutput(
         name="Proxy OpenAI",
         provider="openai",
         provider_label="OpenAI",
@@ -757,7 +757,7 @@ def test_build_connection_dialog_opens_non_default_preset_url_in_custom() -> Non
 
     # Normal preset connection with the official default URL stays on the preset tab.
     standard_saved: list[dict[str, object]] = []
-    standard = views.ConnectionOutput(
+    standard = contracts.ConnectionOutput(
         name="Official OpenAI",
         provider="openai",
         provider_label="OpenAI",
@@ -948,7 +948,7 @@ async def test_desktop_host_starts_without_default_project_and_clears_on_last_re
 
             # Setting up a connection must not select a default project.
             engine.save_connection(
-                views.ConnectionInput(
+                contracts.ConnectionInput(
                     name="Test",
                     provider="custom",
                     base_url="https://example.com/v1",
@@ -1027,7 +1027,7 @@ async def test_desktop_host_build_mode_gated_by_sandbox(
     )
 
     async with Engine(root) as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         host = DesktopHost(
             FakePage(),  # type: ignore[arg-type]
             engine,
@@ -1114,7 +1114,7 @@ async def test_desktop_host_auto_installs_windows_sandbox_on_bind(
         if on_progress is not None:
             on_progress(50, 100)
             on_progress(100, 100)
-        return views.SandboxStatusOutput(enabled=True, backend="mxc")
+        return contracts.SandboxStatusOutput(enabled=True, backend="mxc")
 
     async with Engine(root) as engine:
         monkeypatch.setattr(engine, "install_shell_sandbox", fake_install)
@@ -1195,7 +1195,7 @@ async def test_desktop_host_install_sandbox_shutdown_and_retry_stress(
                     on_progress(pct, 100)
 
         await asyncio.to_thread(worker)
-        return views.SandboxStatusOutput(enabled=True, backend="mxc")
+        return contracts.SandboxStatusOutput(enabled=True, backend="mxc")
 
     async with Engine(root) as engine:
         monkeypatch.setattr(engine, "install_shell_sandbox", hanging_install)
@@ -1230,7 +1230,7 @@ async def test_desktop_host_install_sandbox_shutdown_and_retry_stress(
             raise OSError("network offline")
         if on_progress is not None:
             on_progress(100, 100)
-        return views.SandboxStatusOutput(enabled=True, backend="mxc")
+        return contracts.SandboxStatusOutput(enabled=True, backend="mxc")
 
     async with Engine(tmp_path / "desktop2") as engine:
         monkeypatch.setattr(engine, "install_shell_sandbox", flaky_install)
@@ -1267,7 +1267,7 @@ async def test_save_projects_config_oserror_in_on_turn_started_preserves_turn_an
     ws.mkdir()
 
     async with Engine(tmp_path / "data") as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         initial_cfg = DesktopConfig()
         host = DesktopHost(
             FakePage(),  # type: ignore[arg-type]

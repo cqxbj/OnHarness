@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from conftest import FakeLLM
 
-from on_core import Engine, events, views
+from on_core import Engine, contracts, events
 from on_core._internal.actions.tools import PRIMARY_TOOLS, SUBAGENT_TOOLS
 from on_core._internal.input.messages import (
     new_messages,
@@ -34,7 +34,7 @@ async def test_stop_hook_receives_truncated_answer(tmp_path: Path, finish_reason
     seen: list[events.HookEvent] = []
 
     async with Engine() as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         engine.add_hook("stop", seen.append)
         session = engine.create_session(tmp_path)
         session._session_orchestrator.llm_client = fake
@@ -101,7 +101,7 @@ async def test_turn_emits_typed_events_and_deep_copies_tool_args(tmp_path: Path)
 
     async with Engine() as engine:
         engine.save_connection(
-            views.ConnectionInput(name="c", api_key="k", default_model="m")
+            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
         )
         engine.add_hook("pre_tool_use", mutating_hook)
         session = engine.create_session(ws)
@@ -129,7 +129,7 @@ async def test_turn_emits_typed_events_and_deep_copies_tool_args(tmp_path: Path)
 
     usage_events = [e for e in seen if isinstance(e, events.UsageUpdatedSessionEvent)]
     assert usage_events
-    assert isinstance(usage_events[-1].usage, views.ContextUsageOutput)
+    assert isinstance(usage_events[-1].usage, contracts.ContextUsageOutput)
     assert usage_events[-1].usage.total_cached_tokens == 150
 
 
@@ -189,7 +189,7 @@ async def test_parallel_reads_correlate_results_in_completion_order(
 
     async with Engine() as engine:
         engine.save_connection(
-            views.ConnectionInput(name="c", api_key="k", default_model="m")
+            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
         )
         engine.add_hook("pre_tool_use", hold_first)
         session = engine.create_session(ws)
@@ -313,7 +313,7 @@ async def test_read_only_calls_run_concurrently_and_keep_emitted_order(
 
     async with Engine() as engine:
         engine.save_connection(
-            views.ConnectionInput(name="c", api_key="k", default_model="m")
+            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
         )
         session = engine.create_session(ws)
         runtime = session._session_orchestrator
@@ -397,7 +397,7 @@ async def test_mutating_tools_stay_serial_when_emitted_together(
 
     async with Engine() as engine:
         engine.save_connection(
-            views.ConnectionInput(name="c", api_key="k", default_model="m")
+            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
         )
         session = engine.create_session(ws)
         runtime = session._session_orchestrator
@@ -503,7 +503,7 @@ async def test_shell_parallel_opt_in_runs_concurrently_and_default_stays_serial(
 
     async with Engine() as engine:
         engine.save_connection(
-            views.ConnectionInput(name="c", api_key="k", default_model="m")
+            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
         )
         session = engine.create_session(ws)
         runtime = session._session_orchestrator
@@ -534,11 +534,11 @@ async def test_shell_parallel_opt_in_runs_concurrently_and_default_stays_serial(
 async def test_completed_checklist_clears_at_next_turn_and_emit_typed_event(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()
-    checklist_events: list[tuple[views.ChecklistItemOutput, ...]] = []
+    checklist_events: list[tuple[contracts.ChecklistItemOutput, ...]] = []
 
     async with Engine() as engine:
         engine.save_connection(
-            views.ConnectionInput(name="c", api_key="k", default_model="m")
+            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
         )
         session = engine.create_session(ws)
         session._session_orchestrator.llm_client = FakeLLM()
@@ -552,7 +552,7 @@ async def test_completed_checklist_clears_at_next_turn_and_emit_typed_event(tmp_
             session._session_orchestrator.apply_checklist((done_item,))
             assert len(session.snapshot().checklist) == 1
             assert checklist_events[-1] == (
-                views.ChecklistItemOutput(content="finish step", status="completed"),
+                contracts.ChecklistItemOutput(content="finish step", status="completed"),
             )
 
             await session.submit("next step")
@@ -712,7 +712,7 @@ async def test_session_compact_returns_structured_compaction_result(tmp_path: Pa
     )
     async with Engine() as engine:
         engine.save_connection(
-            views.ConnectionInput(name="c", api_key="k", default_model="m")
+            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
         )
         session = engine.create_session(ws)
         session._session_orchestrator.llm_client = fake
@@ -720,7 +720,7 @@ async def test_session_compact_returns_structured_compaction_result(tmp_path: Pa
         try:
             # Empty history -> structured no-op.
             noop = await session.compact()
-            assert isinstance(noop, views.CompactionOutput)
+            assert isinstance(noop, contracts.CompactionOutput)
             assert noop.changed is False
             assert noop.summarized_messages == 0
             assert noop.summary is None
@@ -731,7 +731,7 @@ async def test_session_compact_returns_structured_compaction_result(tmp_path: Pa
             await session.submit("question 1")
             await session.submit("question 2")
             res = await session.compact()
-            assert isinstance(res, views.CompactionOutput)
+            assert isinstance(res, contracts.CompactionOutput)
             assert res.changed is True
             assert res.summarized_messages > 0
             assert res.summary == "Short recap."
@@ -800,7 +800,7 @@ async def test_cancellation_mid_turn_leaves_turn_finished_cancelled(tmp_path: Pa
 
     async with Engine() as engine:
         engine.save_connection(
-            views.ConnectionInput(name="c", api_key="k", default_model="m")
+            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
         )
         session = engine.create_session(ws)
         session._session_orchestrator.llm_client = FakeLLM(on_call=slow_call)
@@ -835,7 +835,7 @@ async def test_web_toggle_keeps_tool_schema_invariant_for_prompt_cache(tmp_path:
 
     async with Engine() as engine:
         engine.save_connection(
-            views.ConnectionInput(name="c", api_key="k", default_model="m")
+            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
         )
         session = engine.create_session(ws)
         session._session_orchestrator.llm_client = SchemaCapturingLLM()
@@ -874,7 +874,7 @@ async def test_subagent_runs_isolated_child_and_rolls_cache_usage_to_parent(tmp_
 
     async with Engine() as engine:
         engine.save_connection(
-            views.ConnectionInput(name="c", api_key="k", default_model="m")
+            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
         )
         parent = engine.create_session(ws)
         runtime = parent._session_orchestrator
@@ -911,7 +911,7 @@ async def test_system_prompt_stays_frozen_after_start_and_agent_switch(
     ws = tmp_path / "ws"
     ws.mkdir()
     async with Engine() as engine:
-        engine.save_memory(views.MemoryInput(content="remember alpha"))
+        engine.save_memory(contracts.MemoryInput(content="remember alpha"))
         session = engine.create_session(ws)
         runtime = session._session_orchestrator
         created_prompt = copy.deepcopy(runtime._messages.messages[0]["content"])
@@ -925,7 +925,7 @@ async def test_system_prompt_stays_frozen_after_start_and_agent_switch(
         started_prompt = runtime._messages.messages[0]["content"]
         assert started_prompt == created_prompt
 
-        engine.save_memory(views.MemoryInput(content="remember beta"))
+        engine.save_memory(contracts.MemoryInput(content="remember beta"))
         engine.delete_memory(engine.memories()[0].id)
         session.switch_agent("build")
         assert runtime._messages.messages[0]["content"] == created_prompt
@@ -942,7 +942,7 @@ async def test_memory_tools_use_live_disk_while_prompt_stays_frozen(tmp_path: Pa
     ws = tmp_path / "ws"
     ws.mkdir()
     async with Engine() as engine:
-        engine.save_memory(views.MemoryInput(content="remember alpha"))
+        engine.save_memory(contracts.MemoryInput(content="remember alpha"))
         session = engine.create_session(ws)
         runtime = session._session_orchestrator
         prompt = copy.deepcopy(runtime._messages.messages[0]["content"])
@@ -952,7 +952,7 @@ async def test_memory_tools_use_live_disk_while_prompt_stays_frozen(tmp_path: Pa
         view = runtime.tool_view()
 
         # Engine-side writes after session creation are visible immediately.
-        beta = engine.save_memory(views.MemoryInput(content="remember beta"))
+        beta = engine.save_memory(contracts.MemoryInput(content="remember beta"))
         found_beta = await call_tool_function(
             runtime.tools,
             "memory_search",
@@ -1034,7 +1034,7 @@ async def test_mid_turn_agent_switch_keeps_running_turn_approval_mode(
 
     # --- Direction 1: plan -> build mid-turn ---
     async with Engine(data_dir=tmp_path / "d1") as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         session = engine.create_session(ws)
         runtime = session._session_orchestrator
         runtime.tools["shell"] = replace(SHELL_TOOL, func=fake_shell)
@@ -1113,7 +1113,7 @@ async def test_mid_turn_agent_switch_keeps_running_turn_approval_mode(
     # --- Direction 2: build -> plan mid-turn ---
     shell_runs.clear()
     async with Engine(data_dir=tmp_path / "d2") as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         session = engine.create_session(ws)
         runtime = session._session_orchestrator
         runtime.tools["shell"] = replace(SHELL_TOOL, func=fake_shell)
@@ -1204,7 +1204,7 @@ async def test_mid_turn_compaction_preserves_turn_agent_in_reinjected_status(
 
     async with Engine(data_dir=tmp_path / "d_compact") as engine:
         engine.save_connection(
-            views.ConnectionInput(
+            contracts.ConnectionInput(
                 name="c", api_key="k", default_model="m", default_context_window=1000
             )
         )
@@ -1358,7 +1358,7 @@ async def test_mid_turn_sandbox_loss_denies_build_turn_shell_and_write(
         return f"ran:{command}"
 
     async with Engine(data_dir=tmp_path / "d_sb") as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         session = engine.create_session(ws)
         runtime = session._session_orchestrator
         runtime.tools["shell"] = replace(SHELL_TOOL, func=fake_shell)
@@ -1449,7 +1449,7 @@ async def test_prompts_with_at_tokens_pass_through_to_model(tmp_path: Path) -> N
     ]
 
     async with Engine(data_dir=tmp_path / "d_at") as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         session = engine.create_session(ws)
         runtime = session._session_orchestrator
         replies: list[tuple[dict[str, object], dict[str, int] | None, str | None]] = [
@@ -1560,7 +1560,7 @@ async def test_batched_at_prompts_and_input_interpreter_commands(tmp_path: Path)
             await release_turn1.wait()
 
     async with Engine(data_dir=tmp_path / "d_at_batch") as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         session = engine.create_session(ws)
         runtime = session._session_orchestrator
         fake = FakeLLM(
@@ -1697,7 +1697,7 @@ async def test_serial_tool_errors_preserve_history_pairing_and_restore(
     monkeypatch.setattr(tool_dispatch, "authorize_tool_call", boom_authorize)
 
     async with Engine(data_dir=data_dir) as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         session = engine.create_session(ws)
         session._session_orchestrator.llm_client = fake
         await session.start(on_event=seen.append)
@@ -1765,7 +1765,7 @@ async def test_too_deeply_nested_tool_args_are_a_parse_error(
     seen: list[events.SessionEvent] = []
 
     async with Engine() as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         session = engine.create_session(tmp_path)
         session._session_orchestrator.llm_client = fake
         await session.start(on_event=seen.append)
@@ -1842,7 +1842,7 @@ async def test_post_tool_use_fires_when_a_tool_call_raises(
     seen: list[events.SessionEvent] = []
 
     async with Engine() as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         engine.add_hook("post_tool_use", post_hook)
         session = engine.create_session(tmp_path)
         session._session_orchestrator.llm_client = fake
@@ -1903,8 +1903,8 @@ def test_checklist_tracker_resets_via_revision_flag_not_output_text() -> None:
     )
 
     tracker = ChecklistCheckpointTracker()
-    items = (ChecklistItemInternal("step 1", views.ChecklistStatus.IN_PROGRESS),)
-    non_checklist = [{"id": "c1", "function": {"name": views.ToolName.READ}}]
+    items = (ChecklistItemInternal("step 1", contracts.ChecklistStatus.IN_PROGRESS),)
+    non_checklist = [{"id": "c1", "function": {"name": contracts.ToolName.READ}}]
 
     assert tracker.observe(non_checklist, items, checklist_updated=False) is None
     # Updating checklist (even with identical items) resets the counter.
@@ -1922,7 +1922,7 @@ async def test_tool_result_session_event_sets_is_error_flag(tmp_path: Path) -> N
     (ws / "hello.txt").write_text("hi\n", encoding="utf-8")
 
     async with Engine(data_dir=tmp_path / "data_err") as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         session = engine.create_session(ws)
         runtime = session._session_orchestrator
         runtime.llm_client = FakeLLM(
@@ -1936,7 +1936,7 @@ async def test_tool_result_session_event_sets_is_error_flag(tmp_path: Path) -> N
                                 "id": "ok1",
                                 "type": "function",
                                 "function": {
-                                    "name": views.ToolName.READ,
+                                    "name": contracts.ToolName.READ,
                                     "arguments": json.dumps({"path": str(ws / "hello.txt")}),
                                 },
                             },
@@ -1944,7 +1944,7 @@ async def test_tool_result_session_event_sets_is_error_flag(tmp_path: Path) -> N
                                 "id": "bad1",
                                 "type": "function",
                                 "function": {
-                                    "name": views.ToolName.READ,
+                                    "name": contracts.ToolName.READ,
                                     "arguments": json.dumps({"path": str(ws / "missing.txt")}),
                                 },
                             },

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from on_core import views
+from on_core import contracts
 
 
 class Page(StrEnum):
@@ -130,14 +130,14 @@ class UiState:
     connection_name: str = ""
     model_name: str = ""
     context_window: int = 300_000
-    connections: tuple[views.ConnectionOutput, ...] = ()
+    connections: tuple[contracts.ConnectionOutput, ...] = ()
     agent_names: tuple[str, ...] = ()
     agent_name: str = ""
     effort: str = ""
     web_search_enabled: bool = False
-    usage: views.ContextUsageOutput | None = None
-    checklist: tuple[views.ChecklistItemOutput, ...] = ()
-    tasks: tuple[views.TaskOutput, ...] = ()
+    usage: contracts.ContextUsageOutput | None = None
+    checklist: tuple[contracts.ChecklistItemOutput, ...] = ()
+    tasks: tuple[contracts.TaskOutput, ...] = ()
     tasks_now: int = 0
     # Raw composer inputs waiting behind the running turn, in FIFO order.
     pending_inputs: tuple[str, ...] = ()
@@ -145,7 +145,7 @@ class UiState:
     title: str = "New conversation"
     projects: tuple[ProjectItem, ...] = ()
     sessions: tuple[SessionTab, ...] = ()
-    skills: tuple[views.SkillOutput, ...] = ()
+    skills: tuple[contracts.SkillOutput, ...] = ()
     memories: tuple[MemoryRow, ...] = ()
     memory_projects: tuple[str, ...] = ()
     user_skills_path: str = ""
@@ -155,11 +155,11 @@ class UiState:
     # Core settings-group availability snapshot (runtime_config/connections/
     # permissions/mcp_servers/memories); read-only, derived from core mutation
     # scopes.
-    capabilities: views.SettingsCapabilitiesOutput | None = None
-    mcp_servers: tuple[views.McpServerOutput, ...] = ()
+    capabilities: contracts.SettingsCapabilitiesOutput | None = None
+    mcp_servers: tuple[contracts.McpServerOutput, ...] = ()
     mcp_config_path: str = ""
-    permissions: views.PermissionsOutput | None = None
-    sandbox: views.SandboxStatusOutput | None = None
+    permissions: contracts.PermissionsOutput | None = None
+    sandbox: contracts.SandboxStatusOutput | None = None
     sandbox_installing: bool = False
     sandbox_install_message: str = ""
 

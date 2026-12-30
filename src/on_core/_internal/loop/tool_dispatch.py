@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from uuid import uuid4
 
-from on_core.views import ConfirmDecision
+from on_core.contracts import ConfirmDecision
 
 from ...events import ToolCallSessionEvent, ToolResultSessionEvent
 from ..actions.tools import SessionToolView, Tool, ToolMode, spill_file_path

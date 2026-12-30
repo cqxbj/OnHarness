@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from on_core import Engine, events, views
+from on_core import Engine, contracts, events
 from on_core._internal.actions.tools import SUBAGENT_TOOLS
 from on_core._internal.actions.tools.agent.manage_tasks import manage_tasks
 from on_core._internal.actions.tools.shell.shell import run_shell
@@ -307,7 +307,7 @@ async def test_subagent_background_non_blocking_auto_push_and_cleanup(tmp_path: 
     )
 
     async with Engine() as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         session = engine.create_session(ws)
         runtime = session._session_orchestrator
         runtime.llm_client = parent_llm
@@ -413,7 +413,7 @@ async def test_subagent_background_pull_before_push_skips_duplicate_turn(tmp_pat
     )
 
     async with Engine() as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         session = engine.create_session(ws)
         runtime = session._session_orchestrator
         runtime.llm_client = parent_llm
@@ -434,7 +434,7 @@ async def test_shell_background_mode_cancel_and_stop_turn_isolation(tmp_path: Pa
     ws.mkdir()
 
     async with Engine() as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         session = engine.create_session(ws)
         runtime = session._session_orchestrator
         await session.start()
@@ -516,7 +516,7 @@ async def test_clear_and_close_cancel_background_tasks(tmp_path: Path) -> None:
     child_llm = _FakeLLM(gate=asyncio.Event())
 
     async with Engine() as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         session = engine.create_session(ws)
         runtime = session._session_orchestrator
         runtime._build_child_client = lambda connection, model: child_llm
@@ -586,7 +586,7 @@ async def test_desktop_host_tasks_event_clear_and_remove_project(tmp_path: Path)
     child_llm = _FakeLLM(gate=asyncio.Event())
 
     async with Engine(data_dir=tmp_path / "data") as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         host = DesktopHost(
             page,  # type: ignore[arg-type]
             engine,

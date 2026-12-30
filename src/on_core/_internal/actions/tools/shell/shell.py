@@ -7,7 +7,7 @@ paths are bound into the per-session tool function.
 
 from __future__ import annotations
 
-from on_core.views import ToolName
+from on_core.contracts import ToolName
 
 from ....state.types import ToolCapability
 from .._base import SessionToolView, Tool, ToolMode, spill_file_path

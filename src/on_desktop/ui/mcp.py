@@ -7,7 +7,7 @@ from typing import Any
 
 import flet as ft
 
-from on_core import views
+from on_core import contracts
 
 from .theme import (
     MONO_FONT,
@@ -31,12 +31,12 @@ from .widgets import (
 )
 
 _DEFAULT_TIMEOUT_S = 60.0
-_DEFAULT_TRANSPORTS: tuple[str, ...] = tuple(views.McpTransport)
+_DEFAULT_TRANSPORTS: tuple[str, ...] = tuple(contracts.McpTransport)
 
 _TRANSPORT_LABELS: dict[str, str] = {
-    views.McpTransport.STDIO: "Stdio",
-    views.McpTransport.STREAMABLE_HTTP: "HTTP",
-    views.McpTransport.SSE: "SSE",
+    contracts.McpTransport.STDIO: "Stdio",
+    contracts.McpTransport.STREAMABLE_HTTP: "HTTP",
+    contracts.McpTransport.SSE: "SSE",
 }
 
 
@@ -57,16 +57,16 @@ def _parse_pairs(text: str, sep: str, label: str) -> tuple[tuple[str, str], ...]
     return tuple(pairs)
 
 
-def _status_dot_and_label(status: views.McpServerOutput, palette: Palette) -> ft.Container:
+def _status_dot_and_label(status: contracts.McpServerOutput, palette: Palette) -> ft.Container:
     state = status.state
-    if state == views.McpServerState.CONNECTED:
+    if state == contracts.McpServerState.CONNECTED:
         count = len(status.tools)
         color = palette.green
         label = f"Connected · {count} tool{'s' if count != 1 else ''}"
-    elif state == views.McpServerState.ERROR:
+    elif state == contracts.McpServerState.ERROR:
         color = palette.red
         label = "Error"
-    elif state == views.McpServerState.CONNECTING:
+    elif state == contracts.McpServerState.CONNECTING:
         color = palette.yellow
         label = "Connecting"
     else:
@@ -92,7 +92,7 @@ def _status_dot_and_label(status: views.McpServerOutput, palette: Palette) -> ft
 def McpPanel(
     palette: Palette,
     *,
-    servers: tuple[views.McpServerOutput, ...] = (),
+    servers: tuple[contracts.McpServerOutput, ...] = (),
     transport_choices: tuple[str, ...] = _DEFAULT_TRANSPORTS,
     config_path: str = "",
     service_idle: bool = True,
@@ -236,10 +236,10 @@ def McpPanel(
             return
 
         selected_transport = (
-            transport if transport in transport_choices else views.McpTransport.STDIO
+            transport if transport in transport_choices else contracts.McpTransport.STDIO
         )
         try:
-            if selected_transport == views.McpTransport.STDIO:
+            if selected_transport == contracts.McpTransport.STDIO:
                 command = draft_value("command").strip()
                 if not command:
                     raise ValueError(f"stdio MCP server '{name}' requires command")
@@ -252,7 +252,7 @@ def McpPanel(
                 env = _parse_pairs(draft_value("env"), "=", "Environment")
                 updated: dict[str, object] = {
                     "name": name,
-                    "transport": views.McpTransport.STDIO,
+                    "transport": contracts.McpTransport.STDIO,
                     "command": command,
                     "args": args,
                     "cwd": cwd_text or None,
@@ -477,7 +477,7 @@ def McpPanel(
             ),
         ]
 
-        if transport == views.McpTransport.STDIO:
+        if transport == contracts.McpTransport.STDIO:
             form_rows.extend(
                 [
                     ft.Row(
@@ -704,7 +704,7 @@ def McpPanel(
             args_text = " ".join(str(a) for a in st.args)
             target_text = (
                 f"{st.command} {args_text}".strip()
-                if st_transport == views.McpTransport.STDIO
+                if st_transport == contracts.McpTransport.STDIO
                 else str(st.url)
             )
             if target_text:
@@ -725,7 +725,7 @@ def McpPanel(
                     )
                 )
             st_error = str(st.error)
-            if st_state == views.McpServerState.ERROR and st_error:
+            if st_state == contracts.McpServerState.ERROR and st_error:
                 card_lines.append(
                     ft.Container(
                         content=ft.Text(
@@ -758,9 +758,9 @@ def McpPanel(
 
             left_accent = (
                 palette.red
-                if st_state == views.McpServerState.ERROR
+                if st_state == contracts.McpServerState.ERROR
                 else palette.green
-                if st_state == views.McpServerState.CONNECTED
+                if st_state == contracts.McpServerState.CONNECTED
                 else None
             )
             body.append(

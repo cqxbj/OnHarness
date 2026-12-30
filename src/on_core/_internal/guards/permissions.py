@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from on_core.views import ToolName
+from on_core.contracts import ToolName
 
 from ..state.types import ApprovalMode, PermissionStage, ToolCapability, ToolPermission
 

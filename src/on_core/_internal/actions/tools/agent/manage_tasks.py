@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from on_core.views import ToolName
+from on_core.contracts import ToolName
 
 from ....primitives.tasks import TaskCancelStatus, TaskResult, TaskStatus
 from ....state.types import ToolCapability

@@ -111,9 +111,9 @@ src/
   assets/                     # 打包用应用图标
   on_desktop/                 # Flet 桌面端（只导入 `on_core` 根包）
   on_core/
-    __init__.py               # 唯一对外入口：Engine / Session / events / views / __version__
+    __init__.py               # 唯一对外入口：Engine / Session / events / contracts / __version__
     engine.py · session.py    # 应用控制面与单会话句柄
-    events.py · views.py      # 公共事件与强类型数据契约
+    events.py · contracts.py  # 公共事件与强类型数据契约
     _internal/                # 内部实现（前端禁止直接导入，只允许高阶向低阶单向依赖）
       loop/                   # [Rank 5] 流程与编排（session_environment / session_orchestrator / queue / turn / tool_dispatch / subagent / session_* / session_bridge）
       guards/                 # [Rank 4] 极简安全护栏（permissions / permissions_store / hooks）
@@ -145,7 +145,7 @@ src/
 
 ## 4. 按目录分层讲透核心概念与设计
 
-> 紧接第 3 章的目录结构，严格按照自上而下的 7 层顺序，逐层讲透每一块背后的 **Agent 理论概念与工程取舍**。精确 API 签名直接查阅 `on_core/{engine,session,events,views}.py`。
+> 紧接第 3 章的目录结构，严格按照自上而下的 7 层顺序，逐层讲透每一块背后的 **Agent 理论概念与工程取舍**。精确 API 签名直接查阅 `on_core/{engine,session,events,contracts}.py`。
 
 ### 4.1 对外门面（`on_core/` 根包）
 

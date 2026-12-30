@@ -12,7 +12,7 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from on_core.views import ReasoningEffort
+from on_core.contracts import ReasoningEffort
 
 from ..state.types import (
     AssistantMessage,

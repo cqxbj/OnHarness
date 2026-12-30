@@ -8,7 +8,7 @@ Focused, deterministic, offline tests covering `on_core` and `on_desktop`
 | File | What it protects |
 | --- | --- |
 | `test_architecture.py` | 6-layer downward-only imports, single-file feature modules, tool/prompt isolation |
-| `test_boundaries.py` | Minimal public API (`Engine`, `Session`, `events`, `views`, `__version__`), frontend boundaries |
+| `test_boundaries.py` | Minimal public API (`Engine`, `Session`, `events`, `contracts`, `__version__`), frontend boundaries |
 | `test_engine_modes.py` | `Engine(data_dir)`, local persistence, lifecycle, `subscribe()`, `SettingsDomain` |
 | `test_connections.py` | Provider presets, CRUD, duplicate-name errors, blank-key edit preservation, `set_connection` / `set_ephemeral_connection` / `reset_connection`, busy deferral, subagent inheritance |
 | `test_permissions.py` | `trust`/`confirm`/`plan` matrix, shell wildcard rules and precedence, symlink escape, exact `session_allow_key` scoping, serialized parallel `CONFIRM` + `allow_session` re-evaluation, store/preview, legacy archive/MCP compatibility, `memory_write` scope resolution |

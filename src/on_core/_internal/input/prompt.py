@@ -7,7 +7,7 @@ from pathlib import Path
 from string import Template
 from typing import TYPE_CHECKING
 
-from on_core.views import ChecklistStatus
+from on_core.contracts import ChecklistStatus
 
 from ..state.checklist import ChecklistItemInternal
 from .messages import Messages, format_context_capacity

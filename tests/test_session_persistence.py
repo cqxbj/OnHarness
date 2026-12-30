@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from on_core import Engine, views
+from on_core import Engine, contracts
 from on_core._internal.loop import session_store as _store
 from on_core._internal.loop.queue import TurnQueue
 from on_core._internal.loop.session_models import (
@@ -82,7 +82,7 @@ async def test_session_persistence_order_restore_dedup_and_missing_workspace(
 
         # Restoring while live reuses the existing handles instead of duplicating.
         result = engine.restore_sessions()
-        assert isinstance(result, views.RestoreSessionsOutput)
+        assert isinstance(result, contracts.RestoreSessionsOutput)
         assert result.warnings == ()
         assert [item.session for item in result.sessions] == [s2, s1]
 
@@ -190,7 +190,7 @@ async def test_closed_session_becomes_inert_tombstone(tmp_path: Path) -> None:
 
     async with Engine() as engine:
         engine.save_connection(
-            views.ConnectionInput(name="c", api_key="k", default_model="m")
+            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
         )
         session = engine.create_session(ws)
         await session.start()
@@ -339,7 +339,7 @@ async def test_restore_missing_workspace_clamps_to_plan_mode_and_rejects_build(
     proj_alive.mkdir()
 
     async with Engine(data_dir=data) as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         s_del = engine.create_session(proj_deleted)
         s_alive = engine.create_session(proj_alive)
         assert s_del.snapshot().agent_name == "build"

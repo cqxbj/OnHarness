@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlparse
 
-from on_core.views import ProviderId
+from on_core.contracts import ProviderId
 
 from ..primitives.persistence import load_json_mapping, write_json
 from .constants import (

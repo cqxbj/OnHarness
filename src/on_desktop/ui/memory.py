@@ -8,7 +8,7 @@ from typing import Any
 
 import flet as ft
 
-from on_core import views
+from on_core import contracts
 
 from ..formatting import (
     format_local_datetime,
@@ -36,24 +36,24 @@ from .widgets import (
 )
 
 _KIND_OPTIONS: tuple[tuple[str, str], ...] = (
-    (views.MemoryKind.PREFERENCE, "Preference"),
-    (views.MemoryKind.FACT, "Fact"),
-    (views.MemoryKind.DECISION, "Decision"),
+    (contracts.MemoryKind.PREFERENCE, "Preference"),
+    (contracts.MemoryKind.FACT, "Fact"),
+    (contracts.MemoryKind.DECISION, "Decision"),
 )
 _KIND_LABELS: dict[str, str] = dict(_KIND_OPTIONS)
 _KIND_ICONS: dict[str, ft.IconData] = {
-    views.MemoryKind.PREFERENCE: ft.Icons.TUNE_ROUNDED,
-    views.MemoryKind.FACT: ft.Icons.BOOKMARK_OUTLINE,
-    views.MemoryKind.DECISION: ft.Icons.DONE_ALL_ROUNDED,
+    contracts.MemoryKind.PREFERENCE: ft.Icons.TUNE_ROUNDED,
+    contracts.MemoryKind.FACT: ft.Icons.BOOKMARK_OUTLINE,
+    contracts.MemoryKind.DECISION: ft.Icons.DONE_ALL_ROUNDED,
 }
 _SCOPE_OPTIONS: tuple[tuple[str, str], ...] = (
-    (views.MemoryScope.USER, "User"),
-    (views.MemoryScope.PROJECT, "Project"),
+    (contracts.MemoryScope.USER, "User"),
+    (contracts.MemoryScope.PROJECT, "Project"),
 )
 _SCOPE_FILTER_OPTIONS: tuple[tuple[str, str], ...] = (
     ("all", "All"),
-    (views.MemoryScope.USER, "User"),
-    (views.MemoryScope.PROJECT, "Project"),
+    (contracts.MemoryScope.USER, "User"),
+    (contracts.MemoryScope.PROJECT, "Project"),
 )
 _KIND_FILTER_OPTIONS: tuple[tuple[str, str], ...] = (
     ("all", "All"),
@@ -66,11 +66,11 @@ _SORT_OPTIONS: tuple[tuple[str, str], ...] = (
 
 
 def _scope_of(item: Any) -> str:
-    scope = str(item.scope or views.MemoryScope.USER)
+    scope = str(item.scope or contracts.MemoryScope.USER)
     return (
         scope
-        if scope in (views.MemoryScope.USER, views.MemoryScope.PROJECT)
-        else views.MemoryScope.USER
+        if scope in (contracts.MemoryScope.USER, contracts.MemoryScope.PROJECT)
+        else contracts.MemoryScope.USER
     )
 
 
@@ -90,7 +90,7 @@ def _tags_of(item: Any) -> tuple[str, ...]:
 
 
 def _source_label(item: Any) -> str:
-    if str(item.source or views.MemorySource.MANUAL) != views.MemorySource.AGENT:
+    if str(item.source or contracts.MemorySource.MANUAL) != contracts.MemorySource.AGENT:
         return "Added manually"
     title = str(item.source_session_title or "").strip()
     if title:
@@ -380,7 +380,7 @@ def MemoryPanel(
         set_content_seed(str(item.content))
         set_tags_seed(", ".join(_tags_of(item)))
         kind = str(item.kind)
-        set_kind_val(kind if kind in _KIND_LABELS else views.MemoryKind.FACT)
+        set_kind_val(kind if kind in _KIND_LABELS else contracts.MemoryKind.FACT)
         set_pinned_val(bool(item.pinned))
         set_scope_val(_scope_of(item))
         set_project_val(_project_of(item))
@@ -390,7 +390,7 @@ def MemoryPanel(
 
     def choose_scope(scope: str) -> None:
         set_scope_val(scope)
-        if scope == views.MemoryScope.PROJECT and not project_val and projects:
+        if scope == contracts.MemoryScope.PROJECT and not project_val and projects:
             set_project_val(projects[0])
 
     def cancel_edit(_e: object = None) -> None:
@@ -421,7 +421,7 @@ def MemoryPanel(
         existing_id = editing if editing else None
         if existing_id is None:
             memory["scope"] = scope_val
-            if scope_val == views.MemoryScope.PROJECT:
+            if scope_val == contracts.MemoryScope.PROJECT:
                 memory["project"] = project_val
         message, is_error = on_save(memory, existing_id)
         set_status((message, is_error))
@@ -431,7 +431,7 @@ def MemoryPanel(
             set_query("")
             set_kind_filter("all")
             set_scope_filter("all")
-            set_scope_val(views.MemoryScope.USER)
+            set_scope_val(contracts.MemoryScope.USER)
             set_project_val("")
 
     def handle_pin(item: Any) -> None:
@@ -628,7 +628,7 @@ def MemoryPanel(
                     icon_for=lambda key, active: ft.Icon(
                         (
                             ft.Icons.FOLDER_OUTLINED
-                            if key == views.MemoryScope.PROJECT
+                            if key == contracts.MemoryScope.PROJECT
                             else ft.Icons.PERSON_OUTLINE
                         ),
                         size=13,
@@ -636,7 +636,7 @@ def MemoryPanel(
                     ),
                 ),
             ]
-            if scope_val == views.MemoryScope.PROJECT:
+            if scope_val == contracts.MemoryScope.PROJECT:
                 scope_controls.append(
                     ft.Text(
                         "Project",
@@ -672,7 +672,7 @@ def MemoryPanel(
         else:
             scope_text = (
                 "User memory · visible in every project"
-                if scope_val == views.MemoryScope.USER
+                if scope_val == contracts.MemoryScope.USER
                 else f"Project memory · {format_workspace(project_val)}"
             )
             scope_section = ft.Text(
@@ -871,14 +871,14 @@ def MemoryPanel(
                 )
             memory_id = str(item.id)
             content = str(item.content)
-            kind = str(item.kind or views.MemoryKind.FACT)
+            kind = str(item.kind or contracts.MemoryKind.FACT)
             scope = _scope_of(item)
             project = _project_of(item)
             is_pinned = bool(item.pinned)
             tags = _tags_of(item)
 
             meta_controls: list[ft.Control] = []
-            if scope == views.MemoryScope.PROJECT:
+            if scope == contracts.MemoryScope.PROJECT:
                 full_project = format_workspace(project)
                 meta_controls.append(
                     _meta_item(
@@ -929,8 +929,8 @@ def MemoryPanel(
                 _foot_meta(
                     (
                         ft.Icons.CHAT_BUBBLE_OUTLINE_ROUNDED
-                        if str(item.source or views.MemorySource.MANUAL)
-                        == views.MemorySource.AGENT
+                        if str(item.source or contracts.MemorySource.MANUAL)
+                        == contracts.MemorySource.AGENT
                         else ft.Icons.NOTE_ADD_OUTLINED
                     ),
                     _source_label(item),

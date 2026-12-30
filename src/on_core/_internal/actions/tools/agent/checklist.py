@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from on_core.views import ChecklistStatus
+from on_core.contracts import ChecklistStatus
 
 from ....state.checklist import (
     CHECKLIST_MAX_CONTENT_CHARS,

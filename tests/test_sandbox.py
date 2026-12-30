@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from on_core import Engine, views
+from on_core import Engine, contracts
 from on_core._internal.primitives import _sandbox_linux, _sandbox_macos, _sandbox_windows
 from on_core._internal.primitives import sandbox as _sandbox
 
@@ -1368,7 +1368,7 @@ async def test_engine_install_shell_sandbox_is_windows_only(
         status = await engine.install_shell_sandbox(on_progress=lambda d, t: seen.append((d, t)))
         assert installed["done"] is True
         assert seen == [(50, 100), (100, 100)]
-        assert status == views.SandboxStatusOutput(
+        assert status == contracts.SandboxStatusOutput(
             enabled=True, backend="mxc", reason="", installable=False
         )
 
@@ -1402,9 +1402,9 @@ async def test_engine_status_exposes_sandbox_and_shell_passes_workspace(
     monkeypatch.setattr(_shell_tool, "run_local_shell", fake_run_local_shell)
 
     async with Engine(data_dir=tmp_path / "data") as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         st = engine.status()
-        assert isinstance(st.sandbox, views.SandboxStatusOutput)
+        assert isinstance(st.sandbox, contracts.SandboxStatusOutput)
         session = engine.create_session(ws)
         await session.start()
         try:
@@ -1439,7 +1439,9 @@ async def test_build_mode_requires_active_shell_sandbox_and_start_warns(
     warnings = await engine_down.start()
     try:
         assert any("MXC not installed" in w and "plan" in w.lower() for w in warnings)
-        engine_down.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine_down.save_connection(
+            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
+        )
         session = engine_down.create_session(ws)
         await session.start()
         try:
@@ -1464,7 +1466,7 @@ async def test_build_mode_requires_active_shell_sandbox_and_start_warns(
     monkeypatch.setattr(tool_dispatch, "sandbox_status", lambda: up)
 
     async with Engine(data_dir=tmp_path / "data_up") as engine:
-        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         session = engine.create_session(ws)
         await session.start()
         try:

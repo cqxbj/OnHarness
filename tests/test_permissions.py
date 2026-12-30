@@ -977,7 +977,7 @@ async def test_confirm_request_carries_tool_path_args(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from on_core import views
+    from on_core import contracts
     from on_core._internal.guards.permissions import PermissionDecision
     from on_core._internal.loop import tool_dispatch
     from on_core.session import _adapt_confirm
@@ -985,7 +985,7 @@ async def test_confirm_request_carries_tool_path_args(
     ws = tmp_path / "ws"
     ws.mkdir()
     outside = tmp_path / "outside.txt"
-    seen: list[views.ConfirmRequest] = []
+    seen: list[contracts.ConfirmRequest] = []
 
     class FakeSession:
         def __init__(self) -> None:
@@ -997,7 +997,7 @@ async def test_confirm_request_carries_tool_path_args(
         def shell_rules(self):
             return default_shell_rules()
 
-    async def on_confirm(request: views.ConfirmRequest) -> views.ConfirmDecision:
+    async def on_confirm(request: contracts.ConfirmRequest) -> contracts.ConfirmDecision:
         seen.append(request)
         return "allow_once"
 

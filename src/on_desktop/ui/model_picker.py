@@ -17,7 +17,7 @@ from typing import Any
 
 import flet as ft
 
-from on_core import views
+from on_core import contracts
 
 from ..formatting import format_context_window
 from .theme import (
@@ -74,10 +74,10 @@ def _short_usage_error(exc: Exception) -> str:
     return "Unavailable"
 
 
-def _is_opencode_conn(conn: views.ConnectionOutput | None) -> bool:
+def _is_opencode_conn(conn: contracts.ConnectionOutput | None) -> bool:
     if conn is None:
         return False
-    return str(conn.provider or "").strip().lower() == views.ProviderId.OPENCODE
+    return str(conn.provider or "").strip().lower() == contracts.ProviderId.OPENCODE
 
 
 _QUOTA_DISPLAY_LABELS = {

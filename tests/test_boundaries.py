@@ -32,8 +32,8 @@ def test_public_exports_are_minimal_and_resolve() -> None:
     assert set(on_core.__all__) == {
         "Engine",
         "Session",
+        "contracts",
         "events",
-        "views",
         "__version__",
     }
     for name in on_core.__all__:
@@ -82,8 +82,8 @@ def test_desktop_imports_only_on_core_root() -> None:
     assert offenders == []
 
 
-def test_desktop_ui_and_state_import_only_views() -> None:
-    """UI and state modules may import ``from on_core import views`` and nothing else."""
+def test_desktop_ui_and_state_import_only_contracts() -> None:
+    """UI and state modules may import ``from on_core import contracts`` and nothing else."""
     offenders: list[str] = []
     for subdir in ("on_desktop/ui", "on_desktop/state"):
         for path in sorted((SRC / subdir).rglob("*.py")):
@@ -98,7 +98,7 @@ def test_desktop_ui_and_state_import_only_views() -> None:
                 elif isinstance(node, ast.ImportFrom):
                     mod = node.module or ""
                     if mod == "on_core":
-                        bad = [a.name for a in node.names if a.name != "views"]
+                        bad = [a.name for a in node.names if a.name != "contracts"]
                         if bad:
                             offenders.append(
                                 f"{path.relative_to(ROOT)}: from on_core import {', '.join(bad)}"
@@ -108,10 +108,10 @@ def test_desktop_ui_and_state_import_only_views() -> None:
     assert offenders == []
 
 
-def test_views_is_pure_stdlib_contract() -> None:
-    """``on_core.views`` must only import stdlib at runtime (no internal or third-party deps)."""
-    views_path = SRC / "on_core" / "views.py"
-    tree = ast.parse(views_path.read_text(encoding="utf-8"), filename=str(views_path))
+def test_contracts_is_pure_stdlib() -> None:
+    """``on_core.contracts`` must import only stdlib at runtime."""
+    contracts_path = SRC / "on_core" / "contracts.py"
+    tree = ast.parse(contracts_path.read_text(encoding="utf-8"), filename=str(contracts_path))
 
     def _is_type_checking_guard(node: ast.If) -> bool:
         return isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING"
@@ -155,21 +155,21 @@ def test_permissions_and_skills_stay_decoupled() -> None:
         assert "tools" not in mod.split("."), mod
 
 
-def test_public_view_enums_are_single_source_str_enums() -> None:
-    """View enums are native StrEnums and shared identically across core."""
+def test_public_contract_enums_are_single_source_str_enums() -> None:
+    """Contract enums are native StrEnums and shared identically across core."""
     import json
 
-    from on_core import views
+    from on_core import contracts
     from on_core._internal.state import constants, memory, skills, types
 
-    assert views.ApprovalMode.PLAN == "plan"
-    assert str(views.ApprovalMode.PLAN) == "plan"
-    assert json.dumps({"m": views.ApprovalMode.BUILD}) == '{"m": "build"}'
-    assert types.ApprovalMode is views.ApprovalMode
-    assert types.ToolPermission is views.PermissionAction
-    assert memory.MemoryScope is views.MemoryScope
-    assert memory.MemoryKind is views.MemoryKind
-    assert memory.MemorySource is views.MemorySource
-    assert skills.SKILL_SCOPE_USER is views.SkillScope.USER
-    assert skills.SKILL_SCOPE_PROJECT is views.SkillScope.PROJECT
-    assert constants.EFFORT_CHOICES == tuple(views.ReasoningEffort)
+    assert contracts.ApprovalMode.PLAN == "plan"
+    assert str(contracts.ApprovalMode.PLAN) == "plan"
+    assert json.dumps({"m": contracts.ApprovalMode.BUILD}) == '{"m": "build"}'
+    assert types.ApprovalMode is contracts.ApprovalMode
+    assert types.ToolPermission is contracts.PermissionAction
+    assert memory.MemoryScope is contracts.MemoryScope
+    assert memory.MemoryKind is contracts.MemoryKind
+    assert memory.MemorySource is contracts.MemorySource
+    assert skills.SKILL_SCOPE_USER is contracts.SkillScope.USER
+    assert skills.SKILL_SCOPE_PROJECT is contracts.SkillScope.PROJECT
+    assert constants.EFFORT_CHOICES == tuple(contracts.ReasoningEffort)

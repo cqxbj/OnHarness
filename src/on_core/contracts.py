@@ -1,8 +1,9 @@
-"""Read-only data views returned by the public Engine / Session API.
+"""Public data contracts shared by Engine, Session, internal core, and frontends.
 
-All views are plain frozen dataclasses built from stdlib types only (and other
-views). They are constructed at the API boundary from internal state and never
-reuse internal classes. Events are defined separately in ``on_core.events``.
+Pure stdlib module (zero internal or third-party runtime imports): holds the
+canonical cross-boundary ``StrEnum`` values plus frozen dataclasses for read
+outputs, write inputs, and interactive request/response payloads. Events are
+defined separately in ``on_core.events``.
 """
 
 from __future__ import annotations

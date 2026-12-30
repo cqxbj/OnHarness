@@ -1,9 +1,9 @@
-"""Shared leaf data contracts used across layers (pure stdlib + on_core.views).
+"""Shared leaf data contracts used across layers (pure stdlib + on_core.contracts).
 
 Contains wire-level message TypedDicts and Core-internal enumerations so
 ``model``, ``actions``, ``input``, ``guards``, and ``loop`` can all depend
 downward on ``state`` without cross-layer cycles. Cross-boundary contract enums
-live once in ``on_core.views`` and are re-exported here where convenient.
+live once in ``on_core.contracts`` and are re-exported here where convenient.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Literal, NotRequired, TypedDict
 
-from on_core.views import ApprovalMode, PermissionAction
+from on_core.contracts import ApprovalMode, PermissionAction
 
 # Internal alias keeping existing callers/tests working with one single enum.
 ToolPermission = PermissionAction

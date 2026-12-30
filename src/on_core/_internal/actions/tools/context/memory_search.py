@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from on_core.views import ToolName
+from on_core.contracts import ToolName
 
 from ....state import memory as _memory
 from ....state.constants import MEMORY_SEARCH_MAX_RESULTS

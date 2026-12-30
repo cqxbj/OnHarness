@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from on_core.views import ChecklistStatus, SessionState
+from on_core.contracts import ChecklistStatus, SessionState
 
 from ...events import (
     NoticeSessionEvent,

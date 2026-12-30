@@ -22,7 +22,7 @@ from openai import (
 )
 from openai.types.chat import ChatCompletionChunk
 
-from on_core.views import ProviderId, ReasoningEffort
+from on_core.contracts import ProviderId, ReasoningEffort
 
 from ...version import DISPLAY_VERSION
 from ..primitives.persistence import sanitize_utf8_text, sanitize_utf8_value

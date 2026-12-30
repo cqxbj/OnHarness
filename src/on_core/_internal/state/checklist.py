@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from on_core.views import ChecklistStatus, ToolName
+from on_core.contracts import ChecklistStatus, ToolName
 
 CHECKLIST_TOOL_NAME = ToolName.CHECKLIST
 

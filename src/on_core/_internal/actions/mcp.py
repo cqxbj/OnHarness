@@ -21,7 +21,7 @@ from mcp.client.stdio import DEFAULT_INHERITED_ENV_VARS, stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared import exceptions as mcp_exceptions
 
-from on_core.views import McpServerState, McpTransport
+from on_core.contracts import McpServerState, McpTransport
 
 from ..primitives.persistence import ROOT_NOT_OBJECT_ERROR, load_json_mapping, write_json
 from ..primitives.shell_env import shell_environment

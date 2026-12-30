@@ -1,7 +1,7 @@
 """Application-level coordinator: public Engine facade.
 
-Query and configuration results are frozen dataclasses from :mod:`on_core.views`,
-input specs also accept typed dataclasses from :mod:`on_core.views` (or plain
+Query and configuration results are frozen dataclasses from :mod:`on_core.contracts`,
+input specs also accept typed dataclasses from :mod:`on_core.contracts` (or plain
 mappings), and hook events are frozen dataclasses from :mod:`on_core.events`.
 Frontends never import ``on_core._internal``.
 """
@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import fields, is_dataclass, replace
 from pathlib import Path
 
-from . import _internal, events, views
+from . import _internal, contracts, events
 from . import version as _version
 from .session import Session
 
@@ -69,9 +69,9 @@ def _spec_mapping(spec: object, *, omit_none: bool = False) -> Mapping[str, obje
     raise TypeError(f"unsupported spec type: {type(spec).__name__}")
 
 
-def _memory_view(entry: _memory.MemoryEntry) -> views.MemoryOutput:
+def _memory_view(entry: _memory.MemoryEntry) -> contracts.MemoryOutput:
     """Project one internal memory record to the public view contract."""
-    return views.MemoryOutput(
+    return contracts.MemoryOutput(
         id=entry.id,
         content=entry.content,
         scope=entry.scope.value,
@@ -85,9 +85,9 @@ def _memory_view(entry: _memory.MemoryEntry) -> views.MemoryOutput:
         updated_at=entry.updated_at,
     )
 
-def _provider_preset_view(preset: _config.ProviderPresetInternal) -> views.ProviderPresetOutput:
+def _provider_preset_view(preset: _config.ProviderPresetInternal) -> contracts.ProviderPresetOutput:
     """Project one internal provider preset to the public view."""
-    return views.ProviderPresetOutput(
+    return contracts.ProviderPresetOutput(
         provider=preset.id,
         provider_label=preset.label,
         base_url=preset.base_url,
@@ -99,9 +99,9 @@ def _connection_view(
     connection: _config.ConnectionInternal,
     *,
     is_default: bool,
-) -> views.ConnectionOutput:
+) -> contracts.ConnectionOutput:
     """Project one saved connection to the public view (never exposing the key)."""
-    return views.ConnectionOutput(
+    return contracts.ConnectionOutput(
         name=connection.name,
         provider=connection.provider,
         provider_label=_config.PROVIDER_LABELS[connection.provider],
@@ -113,9 +113,9 @@ def _connection_view(
     )
 
 
-def _model_option_view(option: _llm.ModelOptionInternal) -> views.ModelOptionOutput:
+def _model_option_view(option: _llm.ModelOptionInternal) -> contracts.ModelOptionOutput:
     """Project one discovered model to the public view."""
-    return views.ModelOptionOutput(
+    return contracts.ModelOptionOutput(
         id=option.id,
         name=option.name,
         context=option.context,
@@ -123,9 +123,9 @@ def _model_option_view(option: _llm.ModelOptionInternal) -> views.ModelOptionOut
     )
 
 
-def _quota_window_view(window: _llm.QuotaWindowInternal) -> views.QuotaWindowOutput:
+def _quota_window_view(window: _llm.QuotaWindowInternal) -> contracts.QuotaWindowOutput:
     """Project one provider quota window to the public view."""
-    return views.QuotaWindowOutput(
+    return contracts.QuotaWindowOutput(
         label=window.label,
         percent=window.percent,
         status=window.status,
@@ -133,16 +133,16 @@ def _quota_window_view(window: _llm.QuotaWindowInternal) -> views.QuotaWindowOut
     )
 
 
-def _connection_usage_view(usage: _llm.ConnectionUsageInternal) -> views.ConnectionUsageOutput:
+def _connection_usage_view(usage: _llm.ConnectionUsageInternal) -> contracts.ConnectionUsageOutput:
     """Project provider quota usage to the public view."""
-    return views.ConnectionUsageOutput(
+    return contracts.ConnectionUsageOutput(
         windows=tuple(_quota_window_view(window) for window in usage.windows)
     )
 
 
-def _shell_rules_view(shell_rules: Mapping[str, Sequence[str]]) -> views.ShellRules:
+def _shell_rules_view(shell_rules: Mapping[str, Sequence[str]]) -> contracts.ShellRules:
     """Project raw deny/confirm shell rule lists to the public view."""
-    return views.ShellRules(
+    return contracts.ShellRules(
         deny=tuple(shell_rules.get("deny", ())),
         confirm=tuple(shell_rules.get("confirm", ())),
     )
@@ -156,9 +156,9 @@ def _permissions_view(
     shell_rules: Mapping[str, Sequence[str]],
     default_shell_rules: Mapping[str, Sequence[str]],
     warnings: Sequence[str],
-) -> views.PermissionsOutput:
+) -> contracts.PermissionsOutput:
     """Project a permissions store snapshot to the public view."""
-    return views.PermissionsOutput(
+    return contracts.PermissionsOutput(
         path=path,
         exists=exists,
         is_default=is_default,
@@ -170,9 +170,9 @@ def _permissions_view(
 
 def _permission_decision_view(
     decision: _permissions.PermissionDecision,
-) -> views.PermissionDecisionOutput:
+) -> contracts.PermissionDecisionOutput:
     """Project one internal permission decision to the public view."""
-    return views.PermissionDecisionOutput(
+    return contracts.PermissionDecisionOutput(
         action=decision.result.value,
         stage=decision.stage,
         reason=decision.reason,
@@ -182,23 +182,23 @@ def _permission_decision_view(
 
 def _shell_preview_view(
     raw: Mapping[str, _permissions.PermissionDecision],
-) -> views.ShellPermissionPreviewOutput:
+) -> contracts.ShellPermissionPreviewOutput:
     """Project plan/build shell preview decisions to the public view."""
-    return views.ShellPermissionPreviewOutput(
+    return contracts.ShellPermissionPreviewOutput(
         plan=_permission_decision_view(raw["plan"]),
         build=_permission_decision_view(raw["build"]),
     )
 
 
-def _skill_view(info: _skills.SkillInternal) -> views.SkillOutput:
+def _skill_view(info: _skills.SkillInternal) -> contracts.SkillOutput:
     """Project one discovered skill to the public view."""
-    return views.SkillOutput(name=info.name, description=info.description, scope=info.scope)
+    return contracts.SkillOutput(name=info.name, description=info.description, scope=info.scope)
 
 
 def _mcp_server_view(
     config: _mcp.McpServerInternal,
     status: _mcp.McpServerStatus | None,
-) -> views.McpServerOutput:
+) -> contracts.McpServerOutput:
     """Merge one MCP server's config and live status into the public view."""
     if status is not None:
         state = status.state
@@ -208,7 +208,7 @@ def _mcp_server_view(
         state = "disabled" if not config.enabled else "connecting"
         tools = ()
         error = ""
-    return views.McpServerOutput(
+    return contracts.McpServerOutput(
         name=config.name,
         transport=config.transport,
         command=config.command,
@@ -225,9 +225,9 @@ def _mcp_server_view(
     )
 
 
-def _hook_event_view(spec: _HookEventSpec, fields: Sequence[str]) -> views.HookEventOutput:
+def _hook_event_view(spec: _HookEventSpec, fields: Sequence[str]) -> contracts.HookEventOutput:
     """Project one supported hook event's metadata to the public view."""
-    return views.HookEventOutput(
+    return contracts.HookEventOutput(
         name=spec.name,
         description=spec.description,
         veto=spec.veto,
@@ -235,9 +235,9 @@ def _hook_event_view(spec: _HookEventSpec, fields: Sequence[str]) -> views.HookE
     )
 
 
-def _project_view(path: str) -> views.ProjectOutput:
+def _project_view(path: str) -> contracts.ProjectOutput:
     ws = Path(path)
-    return views.ProjectOutput(
+    return contracts.ProjectOutput(
         path=path,
         name=ws.name or path,
         exists=ws.is_dir(),
@@ -247,17 +247,17 @@ def _project_view(path: str) -> views.ProjectOutput:
 def _restored_session_view(
     session: Session,
     metadata: dict[str, object],
-) -> views.RestoredSessionOutput:
+) -> contracts.RestoredSessionOutput:
     """Pair one live restored Session handle with its stored metadata."""
-    return views.RestoredSessionOutput(session=session, metadata=metadata)
+    return contracts.RestoredSessionOutput(session=session, metadata=metadata)
 
 
 def _restore_result_view(
-    sessions: Sequence[views.RestoredSessionOutput] = (),
+    sessions: Sequence[contracts.RestoredSessionOutput] = (),
     warnings: Sequence[str] = (),
-) -> views.RestoreSessionsOutput:
+) -> contracts.RestoreSessionsOutput:
     """Project restored sessions and warnings to the public result view."""
-    return views.RestoreSessionsOutput(
+    return contracts.RestoreSessionsOutput(
         sessions=tuple(sessions),
         warnings=tuple(warnings),
     )
@@ -310,7 +310,7 @@ class Engine:
         Every ``save_*`` mutation persists to ``data_dir`` (or the default
         ``.on-harness`` directory when omitted). For a one-off model or API
         key without touching ``config.json``, pass an ephemeral
-        :class:`views.ConnectionInput` to :meth:`create_session` or
+        :class:`contracts.ConnectionInput` to :meth:`create_session` or
         :meth:`Session.set_ephemeral_connection`.
 
         Args:
@@ -337,13 +337,13 @@ class Engine:
         self._paths = paths
         self._config_store = _config.ConfigStore(paths.config_path)
         self._last_config = self._config_store.config
-        self._change_listeners: list[Callable[[views.SettingsDomain], None]] = []
+        self._change_listeners: list[Callable[[contracts.SettingsDomain], None]] = []
         self._unsubscribe_config_store = self._config_store.subscribe(
             self._on_config_store_changed
         )
         self._unsubscribe_memory_changes = _memory.subscribe_changes(
             paths.memories_dir,
-            lambda: self._emit_change(views.SettingsDomain.MEMORIES),
+            lambda: self._emit_change(contracts.SettingsDomain.MEMORIES),
         )
         self._mcp = _mcp.McpManager(config_path=paths.mcp_path)
         self._hooks = _HookDispatcher()
@@ -354,7 +354,7 @@ class Engine:
             mcp_manager=self._mcp,
         )
         self._sessions: dict[str, Session] = {}
-        self._state: views.EngineState = views.EngineState.CREATED
+        self._state: contracts.EngineState = contracts.EngineState.CREATED
         self._lifecycle_lock = asyncio.Lock()
         self._shutdown_complete = False
 
@@ -366,14 +366,14 @@ class Engine:
         previous = self._last_config
         self._last_config = updated
         if updated.compact_at_percent != previous.compact_at_percent:
-            self._emit_change(views.SettingsDomain.CONFIG)
+            self._emit_change(contracts.SettingsDomain.CONFIG)
         if (
             updated.connections != previous.connections
             or updated.default_connection != previous.default_connection
         ):
-            self._emit_change(views.SettingsDomain.CONNECTIONS)
+            self._emit_change(contracts.SettingsDomain.CONNECTIONS)
 
-    def subscribe(self, listener: Callable[[views.SettingsDomain], None]) -> Callable[[], None]:
+    def subscribe(self, listener: Callable[[contracts.SettingsDomain], None]) -> Callable[[], None]:
         """Subscribe to settings/domain change notifications.
 
         Returns an unsubscribe callable. Listener exceptions are isolated so
@@ -391,7 +391,7 @@ class Engine:
 
         return unsubscribe
 
-    def _emit_change(self, domain: views.SettingsDomain) -> None:
+    def _emit_change(self, domain: contracts.SettingsDomain) -> None:
         for listener in tuple(self._change_listeners):
             try:
                 listener(domain)
@@ -399,9 +399,9 @@ class Engine:
                 pass
 
     def _require_running(self) -> None:
-        if self._state == views.EngineState.TERMINATED:
+        if self._state == contracts.EngineState.TERMINATED:
             raise RuntimeError("Engine is terminated")
-        if self._state != views.EngineState.RUNNING:
+        if self._state != contracts.EngineState.RUNNING:
             raise RuntimeError("Engine is not running; await engine.start() first")
 
     def _mutation_scope_allows(self, scope: str) -> bool:
@@ -421,21 +421,21 @@ class Engine:
         conn = self._config_store.config.default_connection_config
         return bool(conn is not None and conn.api_key.strip() and conn.default_model.strip())
 
-    def status(self) -> views.EngineStatusOutput:
+    def status(self) -> contracts.EngineStatusOutput:
         """Return this engine's read-only lifecycle and configuration status.
 
         Safe to call in any lifecycle state.
 
         Returns:
-            ``views.EngineStatusOutput`` with ``state`` ("created" | "running" |
+            ``contracts.EngineStatusOutput`` with ``state`` ("created" | "running" |
             "terminated"), ``model_configured`` (the default connection can
             run model turns), and ``sandbox`` (OS-level shell sandbox status).
         """
         sb = _sandbox.sandbox_status()
-        return views.EngineStatusOutput(
+        return contracts.EngineStatusOutput(
             state=self._state,
             model_configured=self._default_connection_configured(),
-            sandbox=views.SandboxStatusOutput(
+            sandbox=contracts.SandboxStatusOutput(
                 enabled=sb.enabled,
                 backend=sb.backend,
                 reason=sb.reason,
@@ -447,14 +447,14 @@ class Engine:
         self,
         *,
         on_progress: Callable[[int, int], None] | None = None,
-    ) -> views.SandboxStatusOutput:
+    ) -> contracts.SandboxStatusOutput:
         """Download and install the Windows MXC shell sandbox binary, then re-probe.
 
         Only supported on Windows; raises ``RuntimeError`` on other platforms.
         """
         sb = await asyncio.to_thread(_sandbox.install_windows_sandbox, on_progress=on_progress)
-        self._emit_change(views.SettingsDomain.PERMISSIONS)
-        return views.SandboxStatusOutput(
+        self._emit_change(contracts.SettingsDomain.PERMISSIONS)
+        return contracts.SandboxStatusOutput(
             enabled=sb.enabled,
             backend=sb.backend,
             reason=sb.reason,
@@ -467,13 +467,13 @@ class Engine:
         if not self._mutation_scope_allows(scope):
             raise RuntimeError(f"Cannot {action} while a conversation is running")
 
-    def settings_capabilities(self) -> views.SettingsCapabilitiesOutput:
+    def settings_capabilities(self) -> contracts.SettingsCapabilitiesOutput:
         """Return read-only availability flags for settings groups.
 
         Requires a running Engine.
 
         Returns:
-            ``views.SettingsCapabilitiesOutput`` with boolean fields
+            ``contracts.SettingsCapabilitiesOutput`` with boolean fields
             ``runtime_config``, ``connections``, ``permissions``, ``skills``,
             ``mcp_servers``, and ``memories``. Values come from the same
             mutation-scope gate that enforces each write, so a stale UI can
@@ -484,7 +484,7 @@ class Engine:
             capability_name: self._mutation_scope_allows(scope)
             for capability_name, scope in _SETTINGS_CAPABILITY_SCOPES
         }
-        return views.SettingsCapabilitiesOutput(
+        return contracts.SettingsCapabilitiesOutput(
             runtime_config=values["runtime_config"],
             connections=values["connections"],
             permissions=values["permissions"],
@@ -511,9 +511,9 @@ class Engine:
             ``tuple[str, ...]`` of non-fatal startup warnings (empty when clean).
         """
         async with self._lifecycle_lock:
-            if self._state == views.EngineState.TERMINATED:
+            if self._state == contracts.EngineState.TERMINATED:
                 raise RuntimeError("Engine is terminated")
-            if self._state == views.EngineState.RUNNING:
+            if self._state == contracts.EngineState.RUNNING:
                 return ()
             perm_warnings = _permissions_store.ensure_and_load_permissions(
                 self._paths.permissions_path
@@ -522,7 +522,7 @@ class Engine:
             sb = await asyncio.to_thread(_sandbox.sandbox_status)
             sb_warn = _sandbox.sandbox_warning(sb) if include_sandbox_warning else ""
             sandbox_warnings = (sb_warn,) if sb_warn else ()
-            if self._state == views.EngineState.TERMINATED:
+            if self._state == contracts.EngineState.TERMINATED:
                 raise RuntimeError("Engine is terminated")
             try:
                 mcp_warnings = await self._mcp.start()
@@ -532,13 +532,13 @@ class Engine:
                 except Exception:  # noqa: BLE001 - best-effort startup rollback
                     pass
                 raise
-            if self._state == views.EngineState.TERMINATED:
+            if self._state == contracts.EngineState.TERMINATED:
                 try:
                     await self._mcp.close()
                 except Exception:  # noqa: BLE001 - best-effort shutdown rollback
                     pass
                 raise RuntimeError("Engine is terminated")
-            self._state = views.EngineState.RUNNING
+            self._state = contracts.EngineState.RUNNING
             return (*sandbox_warnings, *perm_warnings, *memory_warnings, *mcp_warnings)
 
     async def shutdown(self) -> None:
@@ -551,7 +551,7 @@ class Engine:
         :class:`Session` handles become inert closed tombstones and are
         detached from this engine; frontends should drop those references.
         """
-        self._state = views.EngineState.TERMINATED
+        self._state = contracts.EngineState.TERMINATED
         async with self._lifecycle_lock:
             if self._shutdown_complete:
                 return
@@ -580,15 +580,15 @@ class Engine:
     # -- config & paths --------------------------------------------------
 
     @property
-    def config(self) -> views.RuntimeOutput:
+    def config(self) -> contracts.RuntimeOutput:
         """Return a snapshot of the active core runtime configuration.
 
         Returns:
-            ``views.RuntimeOutput`` with ``default_connection`` ("" if none)
+            ``contracts.RuntimeOutput`` with ``default_connection`` ("" if none)
             and ``compact_at_percent``.
         """
         config = self._config_store.config
-        return views.RuntimeOutput(
+        return contracts.RuntimeOutput(
             default_connection=config.default_connection,
             compact_at_percent=config.compact_at_percent,
         )
@@ -629,24 +629,24 @@ class Engine:
 
     # -- connections -----------------------------------------------------
 
-    def provider_presets(self) -> tuple[views.ProviderPresetOutput, ...]:
+    def provider_presets(self) -> tuple[contracts.ProviderPresetOutput, ...]:
         """Return built-in LLM provider presets for connection setup.
 
         Returns:
-            ``tuple[views.ProviderPresetOutput, ...]`` with ``provider`` ("opencode" |
+            ``tuple[contracts.ProviderPresetOutput, ...]`` with ``provider`` ("opencode" |
             "deepseek" | "openai" | "custom"), ``provider_label``, ``base_url``
             ("" for OpenAI default / Custom), and ``model_hint``.
         """
         return tuple(_provider_preset_view(preset) for preset in _config.PROVIDER_PRESETS)
 
-    def connections(self) -> tuple[views.ConnectionOutput, ...]:
+    def connections(self) -> tuple[contracts.ConnectionOutput, ...]:
         """Return all saved LLM connections in config order.
 
         Secrets are never exposed in list views; ``has_api_key`` reports
         whether a key is stored.
 
         Returns:
-            ``tuple[views.ConnectionOutput, ...]`` with ``name``, ``provider``,
+            ``tuple[contracts.ConnectionOutput, ...]`` with ``name``, ``provider``,
             ``provider_label``, ``base_url``, ``has_api_key``, ``is_default``,
             ``default_model``, and ``default_context_window``.
         """
@@ -679,7 +679,7 @@ class Engine:
         connection_name: str,
         *,
         force: bool = False,
-    ) -> tuple[views.ModelOptionOutput, ...]:
+    ) -> tuple[contracts.ModelOptionOutput, ...]:
         """Fetch available models for one saved connection using its stored key.
 
         Secrets never leave ``on_core``. OpenCode Go responses are filtered to
@@ -698,7 +698,7 @@ class Engine:
         connection_name: str,
         *,
         force: bool = False,
-    ) -> views.ConnectionUsageOutput | None:
+    ) -> contracts.ConnectionUsageOutput | None:
         """Fetch rolling quota usage for one saved connection when supported.
 
         Currently supported for OpenCode Go (``/v1/usage``). Secrets never leave
@@ -715,7 +715,7 @@ class Engine:
 
     def save_connection(
         self,
-        connection: views.ConnectionInput | Mapping[str, object],
+        connection: contracts.ConnectionInput | Mapping[str, object],
         *,
         existing_name: str | None = None,
         set_default: bool = False,
@@ -730,7 +730,7 @@ class Engine:
         ``api_key`` or passing ``""``/``None`` also preserves the stored key.
 
         Args:
-            connection: :class:`views.ConnectionInput` or dict describing the
+            connection: :class:`contracts.ConnectionInput` or dict describing the
                 connection::
 
                 {
@@ -829,7 +829,7 @@ class Engine:
         self,
         workspace: Path | str,
         *,
-        connection: views.ConnectionInput | Mapping[str, object] | None = None,
+        connection: contracts.ConnectionInput | Mapping[str, object] | None = None,
         model: str | None = None,
         context_window: int | None = None,
     ) -> Session:
@@ -854,7 +854,7 @@ class Engine:
             )
         )
 
-    def restore_sessions(self) -> views.RestoreSessionsOutput:
+    def restore_sessions(self) -> contracts.RestoreSessionsOutput:
         """Load and restore all persisted sessions from disk in creation order.
 
         Corrupt or unsupported records are skipped with a warning and left
@@ -867,8 +867,8 @@ class Engine:
         ``await session.start(...)`` is called.
 
         Returns:
-            :class:`views.RestoreSessionsOutput` containing:
-            - ``sessions``: ``tuple[views.RestoredSessionOutput, ...]`` ordered
+            :class:`contracts.RestoreSessionsOutput` containing:
+            - ``sessions``: ``tuple[contracts.RestoredSessionOutput, ...]`` ordered
               most recently created first, each pairing a live ``Session``
               handle with the host ``metadata`` passed to :meth:`save_session`.
             - ``warnings``: ``tuple[str, ...]`` of non-fatal restore notices.
@@ -877,7 +877,7 @@ class Engine:
         warnings: list[str] = []
         sessions_dir = self._paths.sessions_dir
         order = _session_store.discover_session_ids(sessions_dir)
-        sessions: list[views.RestoredSessionOutput] = []
+        sessions: list[contracts.RestoredSessionOutput] = []
 
         for session_id in order:
             loaded = _session_store.read_record(sessions_dir, session_id, warnings)
@@ -911,14 +911,14 @@ class Engine:
 
         return _restore_result_view(sessions, warnings)
 
-    def projects(self) -> tuple[views.ProjectOutput, ...]:
+    def projects(self) -> tuple[contracts.ProjectOutput, ...]:
         """Return tracked project directories managed by this ``Engine``."""
         self._require_running()
         return tuple(
             _project_view(path) for path in _projects.load_projects(self._paths.projects_path)
         )
 
-    def add_project(self, path: str | Path) -> views.ProjectOutput:
+    def add_project(self, path: str | Path) -> contracts.ProjectOutput:
         """Idempotently register a project directory in ``projects.json``."""
         self._require_running()
         key = _persistence.normalize_project_path(path)
@@ -1037,12 +1037,12 @@ class Engine:
 
     # -- permissions -----------------------------------------------------
 
-    def permissions(self) -> views.PermissionsOutput:
+    def permissions(self) -> contracts.PermissionsOutput:
         """Return configured shell command rules from ``permissions.json`` or memory.
 
         Returns:
-            ``views.PermissionsOutput`` with ``exists``, ``is_default``,
-            ``shell_rules`` / ``default_shell_rules`` (``views.ShellRules``
+            ``contracts.PermissionsOutput`` with ``exists``, ``is_default``,
+            ``shell_rules`` / ``default_shell_rules`` (``contracts.ShellRules``
             with ``deny`` and ``confirm`` tuples), and ``warnings``.
         """
         self._require_running()
@@ -1060,7 +1060,7 @@ class Engine:
 
     def save_permissions(
         self,
-        shell_rules: views.ShellRules | Mapping[str, Sequence[str]],
+        shell_rules: contracts.ShellRules | Mapping[str, Sequence[str]],
     ) -> None:
         """Validate and save shell command rules (persisted or in-memory).
 
@@ -1070,7 +1070,7 @@ class Engine:
         takes precedence over them.
 
         Args:
-            shell_rules: :class:`views.ShellRules` or mapping with optional
+            shell_rules: :class:`contracts.ShellRules` or mapping with optional
                 ``"deny"`` and ``"confirm"`` keys, each holding a sequence of
                 rule strings.
 
@@ -1088,7 +1088,7 @@ class Engine:
             self._paths.permissions_path,
             _spec_mapping(shell_rules),  # type: ignore[arg-type]
         )
-        self._emit_change(views.SettingsDomain.PERMISSIONS)
+        self._emit_change(contracts.SettingsDomain.PERMISSIONS)
 
     def reset_permissions(self) -> None:
         """Reset shell permission rules to built-in defaults.
@@ -1105,7 +1105,7 @@ class Engine:
         """
         self._ensure_mutation_allowed(_LIVE_RULES_SCOPE, "reset permissions")
         _permissions_store.reset_permissions_shell(self._paths.permissions_path)
-        self._emit_change(views.SettingsDomain.PERMISSIONS)
+        self._emit_change(contracts.SettingsDomain.PERMISSIONS)
 
     def reload_permissions(self) -> tuple[str, ...]:
         """Re-read ``permissions.json`` from disk and return any warnings.
@@ -1122,26 +1122,26 @@ class Engine:
         """
         self._ensure_mutation_allowed(_LIVE_RULES_SCOPE, "reload permissions")
         warnings = _permissions_store.reload_permissions_file(self._paths.permissions_path)
-        self._emit_change(views.SettingsDomain.PERMISSIONS)
+        self._emit_change(contracts.SettingsDomain.PERMISSIONS)
         return warnings
 
     def preview_shell_permission(
         self,
         shell_command: str,
         *,
-        shell_rules: views.ShellRules | Mapping[str, Sequence[str]] | None = None,
-    ) -> views.ShellPermissionPreviewOutput:
+        shell_rules: contracts.ShellRules | Mapping[str, Sequence[str]] | None = None,
+    ) -> contracts.ShellPermissionPreviewOutput:
         """Evaluate one shell command across ``plan`` and ``build``.
 
         Args:
             shell_command: Shell command text to evaluate.
-            shell_rules: Optional draft rule mapping or :class:`views.ShellRules`
+            shell_rules: Optional draft rule mapping or :class:`contracts.ShellRules`
                 to preview without writing. When ``None``, the engine's active
                 rules are used.
 
         Returns:
-            ``views.ShellPermissionPreviewOutput`` with ``plan`` and ``build``
-            fields, each a ``views.PermissionDecisionOutput`` carrying
+            ``contracts.ShellPermissionPreviewOutput`` with ``plan`` and ``build``
+            fields, each a ``contracts.PermissionDecisionOutput`` carrying
             ``action`` ("allow" | "confirm" | "deny"), ``stage`` (decision
             branch), ``reason``, and ``rule_id``.
 
@@ -1162,7 +1162,7 @@ class Engine:
         self,
         action: str,
         pattern: str,
-    ) -> views.RuleValidationOutput:
+    ) -> contracts.RuleValidationOutput:
         """Validate one shell ``deny`` / ``confirm`` rule without writing.
 
         Uses the same syntax and error messages as :meth:`save_permissions`,
@@ -1174,7 +1174,7 @@ class Engine:
             pattern: Rule pattern text (wildcard phrase syntax).
 
         Returns:
-            ``views.RuleValidationOutput`` with ``valid``, ``pattern`` (trimmed
+            ``contracts.RuleValidationOutput`` with ``valid``, ``pattern`` (trimmed
             pattern, "" when invalid), and ``error`` ("" when valid). Invalid
             rules are returned instead of raising so callers can display the
             error inline.
@@ -1186,15 +1186,15 @@ class Engine:
         try:
             normalized = _permissions.validate_shell_pattern(action, pattern)
         except ValueError as exc:
-            return views.RuleValidationOutput(valid=False, pattern="", error=str(exc))
-        return views.RuleValidationOutput(valid=True, pattern=normalized, error="")
+            return contracts.RuleValidationOutput(valid=False, pattern="", error=str(exc))
+        return contracts.RuleValidationOutput(valid=True, pattern=normalized, error="")
 
     # -- skills ----------------------------------------------------------
 
     def skills(
         self,
         workspace: str | Path | None = None,
-    ) -> tuple[views.SkillOutput, ...]:
+    ) -> tuple[contracts.SkillOutput, ...]:
         """Return discovered user skills and, for a workspace, project skills.
 
         Project skills override user skills with the same name; entries are
@@ -1210,7 +1210,7 @@ class Engine:
             ValueError: If ``workspace`` is not an absolute path.
 
         Returns:
-            ``tuple[views.SkillOutput, ...]`` with ``name``, ``description``,
+            ``tuple[contracts.SkillOutput, ...]`` with ``name``, ``description``,
             and ``scope`` (``"user"`` or ``"project"``).
         """
         self._require_running()
@@ -1244,12 +1244,12 @@ class Engine:
         """
         self._ensure_mutation_allowed(_LIVE_SKILLS_SCOPE, "reload skills")
         warnings = _skills.reload_skills(workspace, directory=self._paths.skills_dir)
-        self._emit_change(views.SettingsDomain.SKILLS)
+        self._emit_change(contracts.SettingsDomain.SKILLS)
         return warnings
 
     def save_skill(
         self,
-        spec: views.SkillInput | Mapping[str, object],
+        spec: contracts.SkillInput | Mapping[str, object],
         *,
         workspace: str | Path | None = None,
     ) -> None:
@@ -1280,7 +1280,7 @@ class Engine:
             workspace=workspace,
             directory=self._paths.skills_dir,
         )
-        self._emit_change(views.SettingsDomain.SKILLS)
+        self._emit_change(contracts.SettingsDomain.SKILLS)
 
     def delete_skill(
         self,
@@ -1315,7 +1315,7 @@ class Engine:
             workspace=workspace,
             directory=self._paths.skills_dir,
         )
-        self._emit_change(views.SettingsDomain.SKILLS)
+        self._emit_change(contracts.SettingsDomain.SKILLS)
 
     # -- memories --------------------------------------------------------
 
@@ -1338,7 +1338,7 @@ class Engine:
         workspace: str | Path | None = None,
         *,
         workspaces: Sequence[str | Path] = (),
-    ) -> tuple[views.MemoryOutput, ...]:
+    ) -> tuple[contracts.MemoryOutput, ...]:
         """Return persisted memories, newest update first.
 
         User memories live under the engine data dir's ``memories/``; project
@@ -1347,7 +1347,7 @@ class Engine:
         are included alongside live sessions' workspaces.
 
         Returns:
-            ``tuple[views.MemoryOutput, ...]`` in newest-update-first order
+            ``tuple[contracts.MemoryOutput, ...]`` in newest-update-first order
             (fields: ``id``, ``content``, ``scope``, ``project``, ``kind``,
             ``tags``, ``pinned``, ``source``, ``source_session_id``,
             ``created_at``, ``updated_at``).
@@ -1388,17 +1388,17 @@ class Engine:
             self._paths.memories_dir,
             workspaces=self._memory_workspaces(workspace, workspaces),
         )
-        self._emit_change(views.SettingsDomain.MEMORIES)
+        self._emit_change(contracts.SettingsDomain.MEMORIES)
         return warnings
 
     def save_memory(
         self,
-        spec: views.MemoryInput | views.MemoryUpdateInput | Mapping[str, object],
+        spec: contracts.MemoryInput | contracts.MemoryUpdateInput | Mapping[str, object],
         memory_id: str | None = None,
         *,
         workspace: str | Path | None = None,
         workspaces: Sequence[str | Path] = (),
-    ) -> views.MemoryOutput:
+    ) -> contracts.MemoryOutput:
         """Create or partially update one user-authored memory.
 
         User-scoped memories are stored under ``memories/`` in the engine data
@@ -1431,7 +1431,7 @@ class Engine:
             RuntimeError: If the engine is not running or is terminated.
 
         Returns:
-            ``views.MemoryOutput`` for the created or updated memory.
+            ``contracts.MemoryOutput`` for the created or updated memory.
         """
         self._ensure_mutation_allowed(_LIVE_MEMORY_SCOPE, "change memories")
         payload = _spec_mapping(spec, omit_none=memory_id is not None)
@@ -1481,11 +1481,11 @@ class Engine:
 
     # -- MCP -------------------------------------------------------------
 
-    def mcp_servers(self) -> tuple[views.McpServerOutput, ...]:
+    def mcp_servers(self) -> tuple[contracts.McpServerOutput, ...]:
         """Return configured MCP servers merged with their live runtime status.
 
         Returns:
-            ``tuple[views.McpServerOutput, ...]`` in config order, with fields
+            ``tuple[contracts.McpServerOutput, ...]`` in config order, with fields
             ``name``, ``transport``, ``command``, ``args``, ``env``, ``cwd``,
             ``url``, ``headers``, ``enabled``, ``timeout_s``,
             ``state`` (connected|connecting|disabled|error), ``tools``, and
@@ -1500,7 +1500,7 @@ class Engine:
 
     async def save_mcp_server(
         self,
-        server: views.McpServerInput | Mapping[str, object],
+        server: contracts.McpServerInput | Mapping[str, object],
         *,
         existing_name: str | None = None,
     ) -> tuple[str, ...]:
@@ -1539,7 +1539,7 @@ class Engine:
         warnings = await self._mcp.save_server_spec(
             _spec_mapping(server), existing_name=existing_name
         )
-        self._emit_change(views.SettingsDomain.MCP)
+        self._emit_change(contracts.SettingsDomain.MCP)
         return warnings
 
     async def set_mcp_server_enabled(self, server_name: str, enabled: bool) -> tuple[str, ...]:
@@ -1556,7 +1556,7 @@ class Engine:
         """
         self._ensure_mutation_allowed(_SERVICE_IDLE_SCOPE, "change MCP servers")
         warnings = await self._mcp.toggle_server(server_name, enabled)
-        self._emit_change(views.SettingsDomain.MCP)
+        self._emit_change(contracts.SettingsDomain.MCP)
         return warnings
 
     async def delete_mcp_server(self, server_name: str) -> tuple[str, ...]:
@@ -1573,7 +1573,7 @@ class Engine:
         """
         self._ensure_mutation_allowed(_SERVICE_IDLE_SCOPE, "change MCP servers")
         warnings = await self._mcp.delete_server(server_name)
-        self._emit_change(views.SettingsDomain.MCP)
+        self._emit_change(contracts.SettingsDomain.MCP)
         return warnings
 
     async def reload_mcp(self) -> tuple[str, ...]:
@@ -1589,22 +1589,22 @@ class Engine:
         """
         self._ensure_mutation_allowed(_SERVICE_IDLE_SCOPE, "reload MCP servers")
         warnings = await self._mcp.reload()
-        self._emit_change(views.SettingsDomain.MCP)
+        self._emit_change(contracts.SettingsDomain.MCP)
         return warnings
 
     # -- hooks -----------------------------------------------------------
 
     def _require_hook_mutable(self) -> None:
-        if self._state == views.EngineState.TERMINATED:
+        if self._state == contracts.EngineState.TERMINATED:
             raise RuntimeError("Engine is terminated")
 
-    def hook_events(self) -> tuple[views.HookEventOutput, ...]:
+    def hook_events(self) -> tuple[contracts.HookEventOutput, ...]:
         """Return the supported app-global hook events and their fields.
 
         Safe to call in any lifecycle state.
 
         Returns:
-            ``tuple[views.HookEventOutput, ...]`` with ``name``,
+            ``tuple[contracts.HookEventOutput, ...]`` with ``name``,
             ``description``, ``veto`` (True when a truthy handler return
             blocks), and ``fields`` (event dataclass field names).
 

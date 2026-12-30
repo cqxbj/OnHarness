@@ -10,7 +10,7 @@ import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from on_core.views import ToolName
+from on_core.contracts import ToolName
 
 from ..actions.tools import Tool
 from ..primitives import persistence as _persistence

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import flet as ft
 
-from on_core import views
+from on_core import contracts
 
 from .approval import approval_content, approval_title
 from .theme import Palette, mono_style
@@ -148,13 +148,13 @@ def build_approval_dialog(
         _outlined_button(
             palette,
             "Deny",
-            lambda _e: on_decision(views.ConfirmDecision.DENY),
+            lambda _e: on_decision(contracts.ConfirmDecision.DENY),
             subtle=True,
         ),
         _filled_button(
             palette,
             "Allow once",
-            lambda _e: on_decision(views.ConfirmDecision.ALLOW_ONCE),
+            lambda _e: on_decision(contracts.ConfirmDecision.ALLOW_ONCE),
         ),
     ]
     return _modal_dialog(
@@ -163,7 +163,7 @@ def build_approval_dialog(
         title_bottom=8,
         content=approval_content(palette, name, args, workspace, path_args=path_args),
         actions=actions,
-        on_dismiss=lambda _e: on_decision(views.ConfirmDecision.DENY),
+        on_dismiss=lambda _e: on_decision(contracts.ConfirmDecision.DENY),
     )
 
 

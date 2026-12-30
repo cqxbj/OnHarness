@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import ClassVar
 
-from .views import ChecklistItemOutput, ChecklistStatus, ContextUsageOutput, TaskOutput
+from .contracts import ChecklistItemOutput, ChecklistStatus, ContextUsageOutput, TaskOutput
 
 __all__ = [
     "ChecklistUpdatedSessionEvent",

@@ -31,8 +31,8 @@ from flet.controls.page import KeyboardEvent, TaskFuture
 from on_core import (
     Engine,
     Session,
+    contracts,
     events,
-    views,
 )
 
 from .config import DesktopConfig, save_desktop_config
@@ -88,7 +88,7 @@ logger = logging.getLogger(__name__)
 _CLEAR_CONVERSATION_COMMAND = "/clear"
 _DELETE_SESSION_COMMAND = "/delete-session"
 _HOST_COMMANDS = (
-    views.CommandOutput(
+    contracts.CommandOutput(
         name="delete-session",
         path="delete-session",
         description="Delete this session and its saved record",
@@ -265,7 +265,7 @@ class DesktopHost:
             self.snapshot = self._snapshot()
 
     @property
-    def core_config(self) -> views.RuntimeOutput:
+    def core_config(self) -> contracts.RuntimeOutput:
         return self.engine.config
 
     @property
@@ -563,7 +563,7 @@ class DesktopHost:
         )
 
     def _on_engine_change(self, domain: str) -> None:
-        if domain == views.SettingsDomain.MEMORIES:
+        if domain == contracts.SettingsDomain.MEMORIES:
             self._invalidate_memory_cache()
 
     def _invalidate_memory_cache(self) -> None:
@@ -686,7 +686,7 @@ class DesktopHost:
         running = [
             item
             for item in entry.activity_running_tools.values()
-            if item[0] != views.ToolName.SUBAGENT
+            if item[0] != contracts.ToolName.SUBAGENT
         ]
         return ActivitySnapshot(
             active=True,
@@ -825,7 +825,7 @@ class DesktopHost:
     def _on_checklist(
         self,
         entry: _SessionEntry,
-        checklist: tuple[views.ChecklistItemOutput, ...],
+        checklist: tuple[contracts.ChecklistItemOutput, ...],
     ) -> None:
         if entry.session.session_id != self._active_id:
             return
@@ -834,7 +834,7 @@ class DesktopHost:
     def _on_tasks(
         self,
         entry: _SessionEntry,
-        tasks: tuple[views.TaskOutput, ...],
+        tasks: tuple[contracts.TaskOutput, ...],
     ) -> None:
         if tasks:
             self._start_activity_ticker()
@@ -847,7 +847,7 @@ class DesktopHost:
     def _on_usage(
         self,
         entry: _SessionEntry,
-        usage: views.ContextUsageOutput,
+        usage: contracts.ContextUsageOutput,
     ) -> None:
         if entry.activity_started is not None:
             entry.activity_model_calls += 1
@@ -886,7 +886,7 @@ class DesktopHost:
             entry.activity_stream_path = ""
             entry.activity_stream_chars = 0
             key = correlation_id or tool_call_id or name
-            if name == views.ToolName.SUBAGENT:
+            if name == contracts.ToolName.SUBAGENT:
                 entry.activity_agent_calls += 1
                 entry.activity_agents.add(key)
             else:
@@ -898,7 +898,7 @@ class DesktopHost:
             entry,
             phase=(
                 ActivityPhase.RUNNING_AGENTS
-                if name == views.ToolName.SUBAGENT
+                if name == contracts.ToolName.SUBAGENT
                 else ActivityPhase.RUNNING_TOOLS
             ),
             waiting=False,
@@ -931,7 +931,7 @@ class DesktopHost:
         entry.activity_stream_path = ""
         entry.activity_stream_chars = 0
         key = correlation_id or tool_call_id or name
-        if name == views.ToolName.SUBAGENT:
+        if name == contracts.ToolName.SUBAGENT:
             entry.activity_agents.discard(key)
         else:
             entry.activity_running_tools.pop(key, None)
@@ -2108,8 +2108,8 @@ class DesktopHost:
     async def ask_user(
         self,
         entry: _SessionEntry,
-        request: views.AskUserRequest,
-    ) -> views.AskUserResponse:
+        request: contracts.AskUserRequest,
+    ) -> contracts.AskUserResponse:
         """Show the ask_user modal and wait for the user's answer."""
         async with self._modal_lock:
             previous_phase = entry.activity_phase
@@ -2121,7 +2121,7 @@ class DesktopHost:
             )
             palette = self._palette()
             loop = asyncio.get_running_loop()
-            response: asyncio.Future[views.AskUserResponse] = loop.create_future()
+            response: asyncio.Future[contracts.AskUserResponse] = loop.create_future()
 
             closed = False
 
@@ -2136,7 +2136,7 @@ class DesktopHost:
                     return
                 selected = result.get("selected_option")
                 response.set_result(
-                    views.AskUserResponse(
+                    contracts.AskUserResponse(
                         answer=str(result.get("answer") or ""),
                         selected_option=str(selected) if isinstance(selected, str) else None,
                         timed_out=result.get("timed_out") is True,
@@ -2219,7 +2219,7 @@ class DesktopHost:
 
     def save_memory(
         self,
-        memory: views.MemoryInput | views.MemoryUpdateInput | Mapping[str, object],
+        memory: contracts.MemoryInput | contracts.MemoryUpdateInput | Mapping[str, object],
         memory_id: str | None = None,
     ) -> tuple[str, bool]:
         """Create or update one long-term memory; returns a status tuple."""
@@ -2255,7 +2255,7 @@ class DesktopHost:
 
     def save_connection(
         self,
-        connection: views.ConnectionInput | Mapping[str, object],
+        connection: contracts.ConnectionInput | Mapping[str, object],
         existing_name: str | None = None,
         set_default: bool = False,
     ) -> tuple[str, bool]:
@@ -2274,7 +2274,7 @@ class DesktopHost:
         self,
         connection_name: str,
         force: bool = False,
-    ) -> tuple[views.ModelOptionOutput, ...]:
+    ) -> tuple[contracts.ModelOptionOutput, ...]:
         """Fetch compatible model options for one saved connection via on_core."""
         return await self.engine.list_models(connection_name, force=force)
 
@@ -2351,7 +2351,7 @@ class DesktopHost:
 
     async def save_mcp_server(
         self,
-        server: views.McpServerInput | Mapping[str, object],
+        server: contracts.McpServerInput | Mapping[str, object],
         existing_name: str | None = None,
     ) -> tuple[str, bool]:
         return await self._run_mcp_action(
@@ -2378,7 +2378,7 @@ class DesktopHost:
 
     def save_permissions(
         self,
-        shell_rules: views.ShellRules | Mapping[str, Sequence[str]],
+        shell_rules: contracts.ShellRules | Mapping[str, Sequence[str]],
     ) -> tuple[str, bool]:
         return self._run_settings_action(
             lambda: self.engine.save_permissions(shell_rules),
@@ -2405,12 +2405,12 @@ class DesktopHost:
         self,
         shell_command: str,
         shell_rules: Mapping[str, Sequence[str]] | None = None,
-    ) -> views.ShellPermissionPreviewOutput:
+    ) -> contracts.ShellPermissionPreviewOutput:
         return self.engine.preview_shell_permission(shell_command, shell_rules=shell_rules)
 
     def validate_shell_permission_rule(
         self, action: str, pattern: str
-    ) -> views.RuleValidationOutput:
+    ) -> contracts.RuleValidationOutput:
         return self.engine.validate_shell_permission_rule(action, pattern)
 
     # -- state -----------------------------------------------------------
