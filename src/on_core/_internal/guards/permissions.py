@@ -26,6 +26,7 @@ Decision pipeline (``decide_permission``):
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -349,6 +350,46 @@ def _resolve_workspace_root(workspace: Path, *, resolved: bool) -> Path | None:
         return None
 
 
+def _case_swapped_probe(path: Path) -> Path | None:
+    """Return a case-variant of one existing path component, if possible."""
+    parts = list(path.parts)
+    for index in range(len(parts) - 1, -1, -1):
+        swapped = parts[index].swapcase()
+        if swapped != parts[index]:
+            parts[index] = swapped
+            return Path(*parts)
+    return None
+
+
+def _volume_is_case_insensitive(root: Path) -> bool:
+    """Return True when the filesystem hosting ``root`` folds path case."""
+    if sys.platform == "win32":
+        return True
+    probe = _case_swapped_probe(root)
+    if probe is None:
+        return False
+    try:
+        return root.samefile(probe)
+    except OSError:
+        return False
+
+
+def _fold_path_for_containment(path: Path) -> Path:
+    return Path(str(path).casefold())
+
+
+def _workspace_paths_contained(file_paths: Sequence[Path], workspace_root: Path) -> bool:
+    """Compare workspace containment using platform filesystem case semantics."""
+    if all(path.is_relative_to(workspace_root) for path in file_paths):
+        return True
+    if not _volume_is_case_insensitive(workspace_root):
+        return False
+    folded_root = _fold_path_for_containment(workspace_root)
+    return all(
+        _fold_path_for_containment(path).is_relative_to(folded_root) for path in file_paths
+    )
+
+
 def _tool_file_paths(
     tool,
     args: Mapping[str, object],
@@ -455,7 +496,7 @@ def decide_permission(
                 "workspace.invalid_target",
                 stage=PermissionStage.WORKSPACE_GATE,
             )
-        if not all(path.is_relative_to(workspace_root) for path in file_paths):
+        if not _workspace_paths_contained(file_paths, workspace_root):
             return PermissionDecision(
                 ToolPermission.DENY,
                 (
