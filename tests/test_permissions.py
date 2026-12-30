@@ -1217,6 +1217,46 @@ def test_decide_permission_validates_every_path_arg_for_write_tools(
     assert ws_err.stage == "workspace_gate"
 
 
+def test_workspace_gate_respects_volume_case_sensitivity(tmp_path: Path) -> None:
+    """Issue #137: case-variant paths inside the workspace follow volume semantics."""
+    ws = tmp_path / "Project"
+    ws.mkdir()
+    variant_dir = tmp_path / "project"
+    case_insensitive = False
+    try:
+        case_insensitive = variant_dir.exists() and variant_dir.samefile(ws)
+    except OSError:
+        case_insensitive = False
+
+    inside_variant = variant_dir / "new.txt"
+    sibling = tmp_path / "Projects"
+    sibling.mkdir()
+    outside_variant = tmp_path / "projects" / "file.txt"
+
+    dec = decide_permission(
+        WRITE_TOOL,
+        {"path": str(inside_variant), "content": "x"},
+        workspace=ws,
+        mode=ApprovalMode.BUILD,
+    )
+    if case_insensitive:
+        assert dec.result is ToolPermission.ALLOW
+        assert dec.rule_id == "default.write"
+    else:
+        assert dec.result is ToolPermission.DENY
+        assert dec.rule_id == "workspace.outside"
+        assert dec.stage == "workspace_gate"
+
+    sibling_dec = decide_permission(
+        WRITE_TOOL,
+        {"path": str(outside_variant), "content": "x"},
+        workspace=ws,
+        mode=ApprovalMode.BUILD,
+    )
+    assert sibling_dec.result is ToolPermission.DENY
+    assert sibling_dec.rule_id == "workspace.outside"
+
+
 async def test_authorize_tool_call_blocks_invalid_multi_path_write_without_prompting(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
