@@ -93,6 +93,41 @@ async def test_shutdown_during_start_cannot_be_overwritten_by_start(
     assert engine._shutdown_complete is True
 
 
+async def test_engine_start_can_retry_after_mcp_start_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #120: a failed start rolls back MCP without making retry impossible."""
+    from on_core._internal.actions import mcp as mcp_mod
+    from on_core._internal.primitives import sandbox as _sandbox
+
+    monkeypatch.setattr(
+        _sandbox,
+        "sandbox_status",
+        lambda: _sandbox.SandboxStatus(enabled=True, backend="seatbelt"),
+    )
+    calls = 0
+    original_start = mcp_mod.McpManager.start
+
+    async def flaky_start(self: mcp_mod.McpManager) -> tuple[str, ...]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("mcp boom")
+        return await original_start(self)
+
+    monkeypatch.setattr(mcp_mod.McpManager, "start", flaky_start)
+    engine = Engine(tmp_path / "data")
+    with pytest.raises(RuntimeError, match="mcp boom"):
+        await engine.start()
+    assert engine.status().state == "created"
+
+    assert await engine.start() == ()
+    assert engine.status().state == "running"
+    assert calls == 2
+    await engine.shutdown()
+
+
 async def test_cancelled_shutdown_completes_cleanup_on_retry(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

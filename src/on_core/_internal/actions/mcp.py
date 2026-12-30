@@ -795,6 +795,7 @@ class McpManager:
         self._config_path = config_path
         self._lock = asyncio.Lock()
         self._started = False
+        self._closed = False
         self._configs: tuple[McpServerInternal, ...] = ()
         self._warnings: tuple[str, ...] = ()
         self._connections: dict[str, _ServerConnection] = {}
@@ -806,6 +807,10 @@ class McpManager:
         """Path to ``mcp.json``."""
         return self._config_path
 
+    def _ensure_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("MCP manager is closed")
+
     async def save_server_spec(
         self,
         spec: Mapping[str, object],
@@ -813,6 +818,7 @@ class McpManager:
         existing_name: str | None = None,
     ) -> tuple[str, ...]:
         """Validate a plain-dict server spec and persist/reload it."""
+        self._ensure_open()
         return await self.save_server(parse_mcp_server_spec(spec), existing_name=existing_name)
 
     async def save_server(
@@ -823,6 +829,7 @@ class McpManager:
     ) -> tuple[str, ...]:
         """Persist an added/edited server and reload."""
         async with self._lock:
+            self._ensure_open()
             document, raw_servers = _load_raw_mcp_document(self._config_path)
             target_name = config.name.strip()
             serialized = _serialize_mcp_server(config)
@@ -851,6 +858,7 @@ class McpManager:
     async def toggle_server(self, name: str, enabled: bool) -> tuple[str, ...]:
         """Update a server's enabled flag, persist, and reload."""
         async with self._lock:
+            self._ensure_open()
             document, raw_servers = _load_raw_mcp_document(self._config_path)
             key = _find_raw_server_key(raw_servers, name)
             if key is None:
@@ -863,6 +871,7 @@ class McpManager:
     async def delete_server(self, name: str) -> tuple[str, ...]:
         """Remove a server, persist, and reload."""
         async with self._lock:
+            self._ensure_open()
             document, raw_servers = _load_raw_mcp_document(self._config_path)
             key = _find_raw_server_key(raw_servers, name)
             if key is None:
@@ -874,6 +883,7 @@ class McpManager:
     async def start(self) -> tuple[str, ...]:
         """Connect all enabled servers once; returns non-fatal warnings."""
         async with self._lock:
+            self._ensure_open()
             if self._started:
                 return self._warnings
             self._started = True
@@ -882,6 +892,7 @@ class McpManager:
     async def reload(self) -> tuple[str, ...]:
         """Re-read ``mcp.json``, recycle connections, and reconnect."""
         async with self._lock:
+            self._ensure_open()
             return await self._reload_locked()
 
     async def _reload_locked(self) -> tuple[str, ...]:
@@ -889,9 +900,17 @@ class McpManager:
         self._started = True
         return await self._connect_current()
 
-    async def close(self) -> None:
-        """Close every active server connection cleanly (idempotent)."""
+    async def reset(self) -> None:
+        """Roll back a failed start without closing the manager terminally."""
         async with self._lock:
+            self._ensure_open()
+            await self._close_connections()
+            self._started = False
+
+    async def close(self) -> None:
+        """Close every active server connection cleanly (idempotent and terminal)."""
+        async with self._lock:
+            self._closed = True
             await self._close_connections()
             self._started = False
 
