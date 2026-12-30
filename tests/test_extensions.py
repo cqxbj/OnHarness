@@ -413,8 +413,8 @@ def test_mcp_server_spec_validation() -> None:
     assert cfg.args == ("server.js",)
     assert cfg.env == (("DEBUG", "1"),)
 
-    default_off = parse_mcp_server_spec({"name": "off", "transport": "stdio", "command": "echo"})
-    assert default_off.enabled is False
+    default_on = parse_mcp_server_spec({"name": "on", "transport": "stdio", "command": "echo"})
+    assert default_on.enabled is True
 
     with pytest.raises(ValueError, match="unknown MCP server field"):
         parse_mcp_server_spec({"name": "bad", "transport": "stdio", "bogus": 1})
