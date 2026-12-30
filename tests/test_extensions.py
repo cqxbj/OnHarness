@@ -1044,6 +1044,48 @@ async def test_mcp_config_preserves_bom_top_level_keys_and_malformed_entries(
         await partial_mgr.close()
 
 
+async def test_mcp_manager_rejects_operations_after_close(tmp_path: Path) -> None:
+    """Issue #120: close() is terminal for reload and mutation methods."""
+    import json
+
+    from on_core._internal.actions import mcp as mcp_mod
+
+    config_path = tmp_path / "mcp.json"
+    original = {
+        "mcpServers": {
+            "srv": {"transport": "stdio", "command": "echo", "enabled": False},
+        }
+    }
+    config_path.write_text(json.dumps(original), encoding="utf-8")
+    mgr = mcp_mod.McpManager(config_path)
+    await mgr.start()
+    await mgr.close()
+    assert mgr._started is False
+
+    new_cfg = parse_mcp_server_spec(
+        {"name": "new", "transport": "stdio", "command": "echo", "enabled": False}
+    )
+    with pytest.raises(RuntimeError, match="closed"):
+        await mgr.reload()
+    with pytest.raises(RuntimeError, match="closed"):
+        await mgr.start()
+    with pytest.raises(RuntimeError, match="closed"):
+        await mgr.save_server_spec(
+            {"name": "new", "transport": "stdio", "command": "echo", "enabled": False}
+        )
+    with pytest.raises(RuntimeError, match="closed"):
+        await mgr.save_server(new_cfg)
+    with pytest.raises(RuntimeError, match="closed"):
+        await mgr.toggle_server("srv", True)
+    with pytest.raises(RuntimeError, match="closed"):
+        await mgr.delete_server("srv")
+
+    assert mgr._started is False
+    assert mgr._connections == {}
+    assert json.loads(config_path.read_text(encoding="utf-8")) == original
+    await mgr.close()  # idempotent
+
+
 def test_delete_skill_rejects_symlinked_and_bounds_oversized_skill_md(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

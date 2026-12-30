@@ -247,7 +247,7 @@ class Engine:
                 mcp_warnings = await self._mcp.start()
             except BaseException:
                 try:
-                    await self._mcp.close()
+                    await self._mcp.reset()
                 except Exception:  # noqa: BLE001 - best-effort startup rollback
                     pass
                 raise
