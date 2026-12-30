@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
 
 import flet as ft
+
+from on_core import views
 
 from ..formatting import format_workspace
 from .theme import (
@@ -26,10 +27,10 @@ from .widgets import (
 
 
 def _skill_row(
-    skill: Any,
+    skill: views.SkillOutput,
     palette: Palette,
 ) -> ft.Container:
-    is_project = str(skill.scope or "user") == "project"
+    is_project = str(skill.scope or views.SkillScope.USER) == views.SkillScope.PROJECT
     return ft.Container(
         data=f"skill-card-{skill.name}",
         content=ft.Row(
@@ -84,7 +85,7 @@ def _skill_row(
 
 def _skill_section(
     title: str,
-    skills: list[Any],
+    skills: list[views.SkillOutput],
     palette: Palette,
     *,
     empty_text: str,
@@ -145,14 +146,14 @@ def _skill_section(
 def SkillsPanel(
     palette: Palette,
     *,
-    skills: tuple[Any, ...],
+    skills: tuple[views.SkillOutput, ...],
     user_skills_path: str,
     on_refresh: Callable[[], None] | None = None,
     on_open_folder: Callable[[], None] | None = None,
     status: tuple[str, bool] = empty_status(),
 ) -> ft.Column:
-    user_skills = [skill for skill in skills if skill.scope == "user"]
-    project_skills = [skill for skill in skills if skill.scope == "project"]
+    user_skills = [skill for skill in skills if skill.scope == views.SkillScope.USER]
+    project_skills = [skill for skill in skills if skill.scope == views.SkillScope.PROJECT]
 
     actions: list[ft.Control] = []
     if on_refresh is not None:

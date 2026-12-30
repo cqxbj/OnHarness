@@ -25,6 +25,7 @@ from .config import (
 from .host import DesktopHost, configure_window
 from .restore import load_restored
 from .state.transcript import Transcript
+from .state.ui_state import Page, SettingsPanel
 from .ui.composer import _MemoComposerView
 from .ui.settings import SettingsView
 from .ui.sidebar import SidebarView
@@ -126,11 +127,11 @@ def App(host: DesktopHost):
 
     ft.use_effect(
         _reset_checklist_expanded,
-        [ui.active_session_id, bool(ui.checklist), ui.page != "chat"],
+        [ui.active_session_id, bool(ui.checklist), ui.page != Page.CHAT],
     )
     ft.use_effect(
         _reset_tasks_expanded,
-        [ui.active_session_id, bool(ui.tasks), ui.page != "chat"],
+        [ui.active_session_id, bool(ui.tasks), ui.page != Page.CHAT],
     )
 
     palette = ft.use_memo(
@@ -175,11 +176,11 @@ def App(host: DesktopHost):
         [host],
     )
     open_sandbox_settings = ft.use_callback(
-        lambda: host.open_settings(panel="permissions"),
+        lambda: host.open_settings(panel=SettingsPanel.PERMISSIONS),
         [host],
     )
     page = ui.page
-    if page == "settings":
+    if page == Page.SETTINGS:
         content = SettingsView(
             palette,
             content_width=content_width,
@@ -261,7 +262,7 @@ def App(host: DesktopHost):
 
     macos_inset = sys.platform == "darwin" and not ui.window_fullscreen
 
-    is_chat = page == "chat"
+    is_chat = page == Page.CHAT
     has_project = bool(ui.workspace_name)
     has_projects = bool(ui.projects)
     if is_chat:
@@ -275,7 +276,7 @@ def App(host: DesktopHost):
     # to the sidebar edge instead of centering it in the main area.
     # Explicit list[ft.Control]: list is invariant, so an inferred
     # list[Container | Column] would not match the controls parameter.
-    sandbox_missing = ui.sandbox is not None and not bool(getattr(ui.sandbox, "enabled", False))
+    sandbox_missing = ui.sandbox is not None and not ui.sandbox.enabled
     main_controls: list[ft.Control] = [
         TopBarView(
             palette,
@@ -288,7 +289,7 @@ def App(host: DesktopHost):
             is_chat=is_chat,
             sidebar_open=ui.sidebar_open,
             on_toggle_sidebar=host.toggle_sidebar,
-            on_open_settings=(None if page == "settings" else host.open_settings),
+            on_open_settings=(None if page == Page.SETTINGS else host.open_settings),
             on_new_session=lambda: new_chat(None),
             macos_inset=macos_inset,
         ),
@@ -356,7 +357,7 @@ def App(host: DesktopHost):
                 on_open_workspace=pick_workspace,
                 on_create_workspace=host.open_new_project_dialog,
             ),
-            visible=(page == "chat" and (has_project or has_projects)),
+            visible=(page == Page.CHAT and (has_project or has_projects)),
         ),
     ]
     root_controls: list[ft.Control] = [
@@ -364,7 +365,7 @@ def App(host: DesktopHost):
             content=SidebarView(
                 palette,
                 version=host.engine.version_label,
-                settings_selected=page == "settings",
+                settings_selected=page == Page.SETTINGS,
                 projects=ui.projects,
                 sessions=ui.sessions,
                 active_workspace_path=ui.workspace_path,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from on_core import views
 
 from ..formatting import activity_headline, compact_tokens
 from ..state.ui_state import ActivitySnapshot
@@ -25,7 +25,7 @@ def _activity_text(activity: ActivitySnapshot) -> str:
     return f"Idle · last {_clock(activity.elapsed_seconds)}"
 
 
-def _ratio(usage: Any) -> float:
+def _ratio(usage: views.ContextUsageOutput) -> float:
     return max(0.0, min(1.0, float(usage.context_ratio)))
 
 
@@ -52,13 +52,16 @@ def _cache_percent(value: object) -> str:
     return f"{percent:g}%"
 
 
-def _token_range(usage: Any) -> str:
+def _token_range(usage: views.ContextUsageOutput) -> str:
     used = int(usage.context_tokens)
     window = int(usage.context_window)
     return f"{compact_tokens(used)} / {compact_tokens(window)}"
 
 
-def usage_readout(usage: Any | None, palette: Palette) -> tuple[str, str] | None:
+def usage_readout(
+    usage: views.ContextUsageOutput | None,
+    palette: Palette,
+) -> tuple[str, str] | None:
     """Compact ``(percent_text, color)`` for the chip; None when unknown."""
     if usage is None:
         return None
@@ -67,7 +70,7 @@ def usage_readout(usage: Any | None, palette: Palette) -> tuple[str, str] | None
 
 
 def status_details(
-    usage: Any | None,
+    usage: views.ContextUsageOutput | None,
     activity: ActivitySnapshot,
 ) -> str:
     """Hover tooltip: activity line, context budget, and run counts."""

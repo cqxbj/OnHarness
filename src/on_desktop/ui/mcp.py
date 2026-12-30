@@ -7,6 +7,8 @@ from typing import Any
 
 import flet as ft
 
+from on_core import views
+
 from .theme import (
     MONO_FONT,
     RADIUS_CARD,
@@ -29,12 +31,12 @@ from .widgets import (
 )
 
 _DEFAULT_TIMEOUT_S = 60.0
-_DEFAULT_TRANSPORTS: tuple[str, ...] = ("stdio", "streamable_http", "sse")
+_DEFAULT_TRANSPORTS: tuple[str, ...] = tuple(views.McpTransport)
 
 _TRANSPORT_LABELS: dict[str, str] = {
-    "stdio": "Stdio",
-    "streamable_http": "HTTP",
-    "sse": "SSE",
+    views.McpTransport.STDIO: "Stdio",
+    views.McpTransport.STREAMABLE_HTTP: "HTTP",
+    views.McpTransport.SSE: "SSE",
 }
 
 
@@ -55,16 +57,16 @@ def _parse_pairs(text: str, sep: str, label: str) -> tuple[tuple[str, str], ...]
     return tuple(pairs)
 
 
-def _status_dot_and_label(status: Any, palette: Palette) -> ft.Container:
-    state = str(status.state)
-    if state == "connected":
+def _status_dot_and_label(status: views.McpServerOutput, palette: Palette) -> ft.Container:
+    state = status.state
+    if state == views.McpServerState.CONNECTED:
         count = len(status.tools)
         color = palette.green
         label = f"Connected · {count} tool{'s' if count != 1 else ''}"
-    elif state == "error":
+    elif state == views.McpServerState.ERROR:
         color = palette.red
         label = "Error"
-    elif state == "connecting":
+    elif state == views.McpServerState.CONNECTING:
         color = palette.yellow
         label = "Connecting"
     else:
@@ -90,7 +92,7 @@ def _status_dot_and_label(status: Any, palette: Palette) -> ft.Container:
 def McpPanel(
     palette: Palette,
     *,
-    servers: tuple[Any, ...] = (),
+    servers: tuple[views.McpServerOutput, ...] = (),
     transport_choices: tuple[str, ...] = _DEFAULT_TRANSPORTS,
     config_path: str = "",
     service_idle: bool = True,
@@ -233,9 +235,11 @@ def McpPanel(
             set_status(("Timeout must be a number", True))
             return
 
-        selected_transport = transport if transport in transport_choices else "stdio"
+        selected_transport = (
+            transport if transport in transport_choices else views.McpTransport.STDIO
+        )
         try:
-            if selected_transport == "stdio":
+            if selected_transport == views.McpTransport.STDIO:
                 command = draft_value("command").strip()
                 if not command:
                     raise ValueError(f"stdio MCP server '{name}' requires command")
@@ -248,7 +252,7 @@ def McpPanel(
                 env = _parse_pairs(draft_value("env"), "=", "Environment")
                 updated: dict[str, object] = {
                     "name": name,
-                    "transport": "stdio",
+                    "transport": views.McpTransport.STDIO,
                     "command": command,
                     "args": args,
                     "cwd": cwd_text or None,
@@ -473,7 +477,7 @@ def McpPanel(
             ),
         ]
 
-        if transport == "stdio":
+        if transport == views.McpTransport.STDIO:
             form_rows.extend(
                 [
                     ft.Row(
@@ -700,7 +704,7 @@ def McpPanel(
             args_text = " ".join(str(a) for a in st.args)
             target_text = (
                 f"{st.command} {args_text}".strip()
-                if st_transport == "stdio"
+                if st_transport == views.McpTransport.STDIO
                 else str(st.url)
             )
             if target_text:
@@ -721,7 +725,7 @@ def McpPanel(
                     )
                 )
             st_error = str(st.error)
-            if st_state == "error" and st_error:
+            if st_state == views.McpServerState.ERROR and st_error:
                 card_lines.append(
                     ft.Container(
                         content=ft.Text(
@@ -754,9 +758,9 @@ def McpPanel(
 
             left_accent = (
                 palette.red
-                if st_state == "error"
+                if st_state == views.McpServerState.ERROR
                 else palette.green
-                if st_state == "connected"
+                if st_state == views.McpServerState.CONNECTED
                 else None
             )
             body.append(

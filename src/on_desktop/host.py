@@ -44,6 +44,7 @@ from .formatting import (
 )
 from .restore import RestoredSessionOutput
 from .state.transcript import (
+    StreamKind,
     Transcript,
     TranscriptStream,
     add_note,
@@ -60,7 +61,9 @@ from .state.ui_state import (
     Page,
     ProjectItem,
     SessionTab,
+    SettingsPanel,
     Suggestion,
+    SuggestionMode,
     Suggestions,
     UiState,
 )
@@ -228,8 +231,8 @@ class DesktopHost:
         self._startup_warnings: list[str] = [warning for warning in startup_warnings if warning]
 
         self._closing = False
-        self._page: Page = "chat"
-        self._settings_panel = ""
+        self._page: Page = Page.CHAT
+        self._settings_panel: SettingsPanel | str = ""
         self._sidebar_open = False
         self._fullscreen = False
         self._sandbox_installing = False
@@ -310,7 +313,7 @@ class DesktopHost:
         # high-frequency stream updates into the Settings page. Returning
         # to chat resyncs the active transcript in close_page/switch_session.
         if (
-            self._page == "chat"
+            self._page == Page.CHAT
             and entry.session.session_id == self._active_id
             and self._set_transcript is not None
         ):
@@ -560,7 +563,7 @@ class DesktopHost:
         )
 
     def _on_engine_change(self, domain: str) -> None:
-        if domain == "memories":
+        if domain == views.SettingsDomain.MEMORIES:
             self._invalidate_memory_cache()
 
     def _invalidate_memory_cache(self) -> None:
@@ -572,7 +575,7 @@ class DesktopHost:
         projects: Sequence[ProjectItem],
     ) -> tuple[tuple[MemoryRow, ...], tuple[str, ...]]:
         """Project memories when needed; reuse cache during hot chat refreshes."""
-        if self._memory_cache_dirty or self._page == "settings":
+        if self._memory_cache_dirty or self._page == Page.SETTINGS:
             memories = self._memory_rows()
             memory_projects = tuple(
                 dict.fromkeys(
@@ -661,7 +664,7 @@ class DesktopHost:
 
     def _push_live_progress(self, **changes: object) -> None:
         """Push chat activity/usage only while the chat page is visible."""
-        if self._page == "chat":
+        if self._page == Page.CHAT:
             self._push(**changes)
 
     def _refresh(self) -> None:
@@ -680,7 +683,11 @@ class DesktopHost:
         work_seconds = (
             entry.work_finished_seconds if entry.work_finished_seconds is not None else elapsed
         )
-        running = [item for item in entry.activity_running_tools.values() if item[0] != "subagent"]
+        running = [
+            item
+            for item in entry.activity_running_tools.values()
+            if item[0] != views.ToolName.SUBAGENT
+        ]
         return ActivitySnapshot(
             active=True,
             elapsed_seconds=elapsed,
@@ -724,10 +731,10 @@ class DesktopHost:
         if entry.session.session_id == self._active_id:
             self._push_live_progress(activity=self._activity_snapshot(entry))
 
-    def _text(self, entry: _SessionEntry, kind: str, delta: str) -> None:
+    def _text(self, entry: _SessionEntry, kind: StreamKind, delta: str) -> None:
         if entry.activity_started is not None:
             phase_changed = False
-            if kind == "answer" and delta.strip():
+            if kind == StreamKind.ANSWER and delta.strip():
                 # Freeze the process timer as soon as answer prose starts
                 # streaming; if a tool call follows, _on_tool resumes it.
                 if entry.work_finished_seconds is None:
@@ -737,18 +744,18 @@ class DesktopHost:
                     phase_changed = True
                 if (
                     not entry.activity_waiting
-                    and entry.activity_phase is not ActivityPhase.RESPONDING
+                    and entry.activity_phase != ActivityPhase.RESPONDING
                 ):
                     entry.activity_phase = ActivityPhase.RESPONDING
                     entry.activity_phase_detail = ""
                     phase_changed = True
-            elif kind == "thinking" and delta:
+            elif kind == StreamKind.THINKING and delta:
                 if entry.work_finished_seconds is not None:
                     entry.work_finished_seconds = None
                     phase_changed = True
                 if (
                     not entry.activity_waiting
-                    and entry.activity_phase is not ActivityPhase.THINKING
+                    and entry.activity_phase != ActivityPhase.THINKING
                 ):
                     entry.activity_phase = ActivityPhase.THINKING
                     entry.activity_phase_detail = ""
@@ -781,9 +788,9 @@ class DesktopHost:
         """Route one typed session event to the per-kind UI handlers."""
         match event:
             case events.TextDeltaSessionEvent(text=text):
-                self._text(entry, "answer", text)
+                self._text(entry, StreamKind.ANSWER, text)
             case events.ThinkingDeltaSessionEvent(text=text):
-                self._text(entry, "thinking", text)
+                self._text(entry, StreamKind.THINKING, text)
             case events.ToolCallSessionEvent(name=name, args=args, tool_call_id=call_id):
                 self._on_tool(entry, name, args, call_id, event.correlation_id)
             case events.ToolStreamSessionEvent(name=name, arguments=arguments):
@@ -879,7 +886,7 @@ class DesktopHost:
             entry.activity_stream_path = ""
             entry.activity_stream_chars = 0
             key = correlation_id or tool_call_id or name
-            if name == "subagent":
+            if name == views.ToolName.SUBAGENT:
                 entry.activity_agent_calls += 1
                 entry.activity_agents.add(key)
             else:
@@ -891,7 +898,7 @@ class DesktopHost:
             entry,
             phase=(
                 ActivityPhase.RUNNING_AGENTS
-                if name == "subagent"
+                if name == views.ToolName.SUBAGENT
                 else ActivityPhase.RUNNING_TOOLS
             ),
             waiting=False,
@@ -924,7 +931,7 @@ class DesktopHost:
         entry.activity_stream_path = ""
         entry.activity_stream_chars = 0
         key = correlation_id or tool_call_id or name
-        if name == "subagent":
+        if name == views.ToolName.SUBAGENT:
             entry.activity_agents.discard(key)
         else:
             entry.activity_running_tools.pop(key, None)
@@ -1112,7 +1119,7 @@ class DesktopHost:
         if self._suggestions is not None and self._suggestions.items:
             self.pick_suggestion(self._suggestions.items[self._highlight].value)
             return
-        if self._page != "chat":
+        if self._page != Page.CHAT:
             self.close_page()
         entry = self.active
         if not entry.session.status().workspace_available:
@@ -1199,7 +1206,7 @@ class DesktopHost:
             if not self.engine.projects():
                 await self.pick_workspace()
                 return
-            if self._page != "chat":
+            if self._page != Page.CHAT:
                 self.close_page()
             await self._discard_drafts()
             self._active_id = ""
@@ -1210,7 +1217,7 @@ class DesktopHost:
                 self._set_transcript(lambda _t: Transcript([]))
             self._refresh()
             return
-        if self._page != "chat":
+        if self._page != Page.CHAT:
             self.close_page()
         target = Path(workspace).expanduser()
         if not target.is_dir():
@@ -1233,7 +1240,7 @@ class DesktopHost:
         """Open a fresh draft session in ``workspace`` and remember it."""
         if self._closing:
             return
-        if self._page != "chat":
+        if self._page != Page.CHAT:
             self.close_page()
         if await self._open_session(workspace):
             try:
@@ -1536,7 +1543,7 @@ class DesktopHost:
             await self._discard_drafts(keep=session.session_id)
             if self._set_transcript is not None:
                 self._set_transcript(lambda _t: entry.transcript)
-            self._page = "chat"
+            self._page = Page.CHAT
             self._seed_composer("")
             return True
         except Exception as exc:  # noqa: BLE001 - keep existing sessions usable
@@ -1570,7 +1577,7 @@ class DesktopHost:
         if session_id == self._active_id:
             # Clicking the highlighted sidebar row from Settings should
             # return to the conversation, not behave as a dead click.
-            if self._page != "chat":
+            if self._page != Page.CHAT:
                 self.close_page()
             return
         previous = self._entries.get(self._active_id)
@@ -1580,7 +1587,7 @@ class DesktopHost:
         entry.unseen = False
         entry.last_active_at = time.time()
         self._active_id = session_id
-        self._page = "chat"
+        self._page = Page.CHAT
         self._suggestions = None
         self._render_dropdown()
         self._seed_composer("")
@@ -1856,7 +1863,7 @@ class DesktopHost:
     def open_settings(self, *, panel: str = "") -> None:
         if self._closing:
             return
-        self._page = "settings"
+        self._page = Page.SETTINGS
         if self._suggestions is not None:
             self._suggestions = None
             self._render_dropdown()
@@ -1865,9 +1872,9 @@ class DesktopHost:
         self._refresh()
 
     def close_page(self) -> None:
-        if self._page == "chat":
+        if self._page == Page.CHAT:
             return
-        self._page = "chat"
+        self._page = Page.CHAT
         self._settings_panel = ""
         self._refresh()
         if self._active_id in self._entries and self._set_transcript is not None:
@@ -1878,7 +1885,7 @@ class DesktopHost:
         self.page.run_task(self._focus_composer)
 
     def fill_composer(self, prompt: str) -> None:
-        if self._page != "chat":
+        if self._page != Page.CHAT:
             self.close_page()
         # Remount the input with the prompt as its seed; autofocus focuses it.
         self._seed_composer(prompt)
@@ -1890,7 +1897,7 @@ class DesktopHost:
         the seed), so IME composition is never disturbed. Suggestions render as
         a separate list, not by patching the field.
         """
-        if self._page != "chat":
+        if self._page != Page.CHAT:
             return
         self._composer_text = text
         self._suggestions = self._compute_suggestions(text)
@@ -1925,12 +1932,12 @@ class DesktopHost:
                 for info in infos
                 if needle in info.name.lower() and (info.executable or info.children)
             ]
-            return Suggestions("command", token, tuple(items)) if items else None
+            return Suggestions(SuggestionMode.COMMAND, token, tuple(items)) if items else None
         if token.startswith("@"):
             items = tuple(Suggestion(path, path) for path in self.session.suggest_files(token[1:]))[
                 :8
             ]
-            return Suggestions("file", token, items) if items else None
+            return Suggestions(SuggestionMode.FILE, token, items) if items else None
         return None
 
     def pick_suggestion(self, value: str) -> None:
@@ -1944,7 +1951,7 @@ class DesktopHost:
         current = self._composer_text
         token = suggestions.token
         head = current[: len(current) - len(token)] if current.endswith(token) else current
-        if suggestions.mode == "command":
+        if suggestions.mode == SuggestionMode.COMMAND:
             completed = f"{head}/{item.value}"
             if not item.executable:
                 completed += "/"
@@ -1953,7 +1960,7 @@ class DesktopHost:
         self._suggestions = None
         self._render_dropdown()
         self.fill_composer(completed)
-        if suggestions.mode == "command" and not item.executable:
+        if suggestions.mode == SuggestionMode.COMMAND and not item.executable:
             self.on_composer_change(completed)
 
     def toggle_sidebar(self) -> None:
@@ -1983,7 +1990,7 @@ class DesktopHost:
             if 0 <= index < len(ids):
                 self.switch_session(ids[index])
             return
-        if self._page != "chat" or self._suggestions is None or not self._suggestions.items:
+        if self._page != Page.CHAT or self._suggestions is None or not self._suggestions.items:
             return
         key = e.key.lower().replace(" ", "")
         count = len(self._suggestions.items)

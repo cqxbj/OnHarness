@@ -145,3 +145,33 @@ def test_skill_roots_skips_project_root_when_workspace_resolve_raises_oserror(
     roots = skills.skill_roots(ws, user_skills_dir=user_skills)
     assert roots == [(user_skills, skills.SKILL_SCOPE_USER)]
 
+
+def test_confined_fs_typed_errors_replace_message_matching(tmp_path: Path) -> None:
+    """Oversized reads raise FileTooLargeError; symlink rejections raise SymlinkPathError."""
+    from on_core._internal.primitives.confined_fs import (
+        FileTooLargeError,
+        SymlinkPathError,
+        read_confined_bytes,
+    )
+    from on_core._internal.state import skills
+
+    root = tmp_path / "root"
+    root.mkdir()
+    big = root / "big.txt"
+    big.write_bytes(b"x" * 32)
+    with pytest.raises(FileTooLargeError):
+        read_confined_bytes(root, big, max_bytes=16)
+
+    user_skills = tmp_path / "skills"
+    skill_dir = user_skills / "demo"
+    skill_dir.mkdir(parents=True)
+    outside = tmp_path / "outside.md"
+    outside.write_text("---\nname: demo\ndescription: d\n---\nbody\n", encoding="utf-8")
+    link = skill_dir / "SKILL.md"
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform")
+    with pytest.raises(SymlinkPathError):
+        skills.delete_skill("demo", scope="user", directory=user_skills)
+

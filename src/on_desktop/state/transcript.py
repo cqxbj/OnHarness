@@ -19,12 +19,20 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from enum import StrEnum
+
+from on_core import views
 
 STREAM_INTERVAL_SECONDS = 0.05
 
+
+class StreamKind(StrEnum):
+    THINKING = "thinking"
+    ANSWER = "answer"
+
 # Tools that change workspace content get their own card in the transcript so
 # the edit itself stays readable; every other tool folds into a run summary.
-CONTENT_TOOLS = frozenset({"write", "edit"})
+CONTENT_TOOLS = frozenset({views.ToolName.WRITE, views.ToolName.EDIT})
 
 
 # ---------------------------------------------------------------------------
@@ -123,7 +131,7 @@ def add_note(t: Transcript, text: str) -> Transcript:
     return replace(t, items=items, next_id=t.next_id + 1)
 
 
-def _stream(t: Transcript, kind: str, delta: str) -> Transcript:
+def _stream(t: Transcript, kind: StreamKind, delta: str) -> Transcript:
     """Append a thinking/answer delta to the open reply, or open a new one."""
     if not delta:
         return t
@@ -136,19 +144,19 @@ def _stream(t: Transcript, kind: str, delta: str) -> Transcript:
         body=[],
         live=Segment(
             t.next_id + 1,
-            thinking=delta if kind == "thinking" else "",
-            answer=delta if kind == "answer" else "",
+            thinking=delta if kind == StreamKind.THINKING else "",
+            answer=delta if kind == StreamKind.ANSWER else "",
         ),
     )
     return replace(t, items=[*t.items, item], next_id=t.next_id + 2, active_start=_turn_start(t))
 
 
 def add_thinking(t: Transcript, delta: str) -> Transcript:
-    return _stream(t, "thinking", delta)
+    return _stream(t, StreamKind.THINKING, delta)
 
 
 def add_answer(t: Transcript, delta: str) -> Transcript:
-    return _stream(t, "answer", delta)
+    return _stream(t, StreamKind.ANSWER, delta)
 
 
 def _fold(items: list[Item], start: int) -> tuple[list[Item], int | None]:
@@ -288,10 +296,10 @@ class TranscriptStream:
         set_transcript: Callable[[Callable[[Transcript], Transcript]], None],
     ) -> None:
         self._set = set_transcript
-        self._pending: list[tuple[str, str]] = []
+        self._pending: list[tuple[StreamKind, str]] = []
         self._flusher: asyncio.Task | None = None
 
-    def emit_text(self, kind: str, delta: str) -> None:
+    def emit_text(self, kind: StreamKind, delta: str) -> None:
         if not delta:
             return
         self._pending.append((kind, delta))

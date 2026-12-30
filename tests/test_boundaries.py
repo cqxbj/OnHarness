@@ -153,3 +153,23 @@ def test_permissions_and_skills_stay_decoupled() -> None:
     skills_path = SRC / "on_core" / "_internal" / "state" / "skills.py"
     for mod in _imported_modules(skills_path):
         assert "tools" not in mod.split("."), mod
+
+
+def test_public_view_enums_are_single_source_str_enums() -> None:
+    """View enums are native StrEnums and shared identically across core."""
+    import json
+
+    from on_core import views
+    from on_core._internal.state import constants, memory, skills, types
+
+    assert views.ApprovalMode.PLAN == "plan"
+    assert str(views.ApprovalMode.PLAN) == "plan"
+    assert json.dumps({"m": views.ApprovalMode.BUILD}) == '{"m": "build"}'
+    assert types.ApprovalMode is views.ApprovalMode
+    assert types.ToolPermission is views.PermissionAction
+    assert memory.MemoryScope is views.MemoryScope
+    assert memory.MemoryKind is views.MemoryKind
+    assert memory.MemorySource is views.MemorySource
+    assert skills.SKILL_SCOPE_USER is views.SkillScope.USER
+    assert skills.SKILL_SCOPE_PROJECT is views.SkillScope.PROJECT
+    assert constants.EFFORT_CHOICES == tuple(views.ReasoningEffort)

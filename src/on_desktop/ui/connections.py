@@ -14,6 +14,8 @@ from typing import Any
 
 import flet as ft
 
+from on_core import views
+
 from ..formatting import format_context_window
 from .theme import (
     MONO_FONT,
@@ -40,9 +42,9 @@ from .widgets import (
 def build_connection_dialog(
     palette: Palette,
     *,
-    presets: tuple[Any, ...],
-    existing: Any | None = None,
-    default_provider: str = "custom",
+    presets: tuple[views.ProviderPresetOutput, ...],
+    existing: views.ConnectionOutput | None = None,
+    default_provider: str = views.ProviderId.CUSTOM,
     initial_set_default: bool = False,
     context_window_max: int = 1_000_000,  # noqa: ARG001 - kept for caller compatibility
     on_save: Callable[[dict[str, object], str | None, bool], tuple[str, bool]],
@@ -50,7 +52,7 @@ def build_connection_dialog(
 ) -> ft.AlertDialog:
     """Build a clean, minimalist modal ``AlertDialog`` to add or edit a connection."""
     preset_by_provider = {str(item.provider): item for item in presets}
-    first_provider = str(presets[0].provider) if presets else "custom"
+    first_provider = str(presets[0].provider) if presets else views.ProviderId.CUSTOM
 
     def _preset_base(provider_id: str) -> str:
         preset = preset_by_provider.get(provider_id)
@@ -63,7 +65,7 @@ def build_connection_dialog(
         return provider_id.title() or "Custom"
 
     def _base_hint(provider_id: str) -> str:
-        if provider_id == "openai":
+        if provider_id == views.ProviderId.OPENAI:
             return "OpenAI default (https://api.openai.com/v1)"
         return "https://api.example.com/v1"
 
@@ -74,27 +76,31 @@ def build_connection_dialog(
 
     existing_base = str(existing.base_url).strip() if is_edit else ""
     start_provider = (
-        str(existing.provider or "custom")
+        str(existing.provider or views.ProviderId.CUSTOM)
         if is_edit
         else (default_provider if default_provider in preset_by_provider else first_provider)
     )
     if start_provider not in preset_by_provider:
-        start_provider = "custom" if "custom" in preset_by_provider else first_provider
+        start_provider = (
+            views.ProviderId.CUSTOM
+            if views.ProviderId.CUSTOM in preset_by_provider
+            else first_provider
+        )
     # Preset providers are strictly fixed to their default URLs; if an existing
     # connection stores a non-default URL, open it in editable "custom" so the
     # saved endpoint is never silently overwritten or hidden under a preset tab.
     if (
         is_edit
-        and start_provider != "custom"
-        and "custom" in preset_by_provider
+        and start_provider != views.ProviderId.CUSTOM
+        and views.ProviderId.CUSTOM in preset_by_provider
         and existing_base
         and existing_base.rstrip("/") != _preset_base(start_provider).rstrip("/")
     ):
-        start_provider = "custom"
+        start_provider = views.ProviderId.CUSTOM
 
     start_base = (
         existing_base
-        if (is_edit and start_provider == "custom")
+        if (is_edit and start_provider == views.ProviderId.CUSTOM)
         else _preset_base(start_provider)
     )
 
@@ -127,7 +133,7 @@ def build_connection_dialog(
         start_base,
         hint=_base_hint(start_provider),
         mono=True,
-        read_only=(start_provider != "custom"),
+        read_only=(start_provider != views.ProviderId.CUSTOM),
     )
     key_field = compact_input(
         palette,
@@ -207,7 +213,7 @@ def build_connection_dialog(
 
     def _sync_provider() -> None:
         pid = str(state["provider"])
-        base_locked = pid != "custom"
+        base_locked = pid != views.ProviderId.CUSTOM
         badge_host.content = provider_badge(pid, palette, size=28)
         base_hint_label.value = "Preset · read-only" if base_locked else ""
         base_hint_label.visible = base_locked
@@ -240,7 +246,7 @@ def build_connection_dialog(
         error_text.visible = False
         base_field.value = (
             existing_base
-            if (is_edit and pid == "custom" and existing_base)
+            if (is_edit and pid == views.ProviderId.CUSTOM and existing_base)
             else _preset_base(pid)
         )
         _sync_provider()
@@ -258,7 +264,9 @@ def build_connection_dialog(
         pid = str(state["provider"])
         name = (name_field.value or "").strip()
         base_url = (
-            _preset_base(pid) if pid != "custom" else (base_field.value or "").strip()
+            _preset_base(pid)
+            if pid != views.ProviderId.CUSTOM
+            else (base_field.value or "").strip()
         )
         api_key = (key_field.value or "").strip()
 

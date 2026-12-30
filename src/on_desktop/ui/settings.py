@@ -17,7 +17,10 @@ from typing import Any
 
 import flet as ft
 
+from on_core import views
+
 from ..config import DesktopConfig
+from ..state.ui_state import MemoryRow, SettingsPanel
 from .connections import ConnectionsPanel
 from .mcp import McpPanel
 from .memory import MemoryPanel
@@ -39,13 +42,13 @@ from .theme import (
 from .widgets import empty_status as _no_status
 from .widgets import setting_switch
 
-_PRIMARY_TABS: tuple[tuple[str, str, ft.IconData], ...] = (
-    ("general", "General", ft.Icons.TUNE),
-    ("connection", "Connection", ft.Icons.KEY),
-    ("runtime", "Runtime", ft.Icons.MEMORY),
-    ("skills", "Skills", ft.Icons.EXTENSION),
-    ("memory", "Memory", ft.Icons.PSYCHOLOGY_ALT_OUTLINED),
-    ("mcp", "MCP", ft.Icons.HUB),
+_PRIMARY_TABS: tuple[tuple[SettingsPanel, str, ft.IconData], ...] = (
+    (SettingsPanel.GENERAL, "General", ft.Icons.TUNE),
+    (SettingsPanel.CONNECTION, "Connection", ft.Icons.KEY),
+    (SettingsPanel.RUNTIME, "Runtime", ft.Icons.MEMORY),
+    (SettingsPanel.SKILLS, "Skills", ft.Icons.EXTENSION),
+    (SettingsPanel.MEMORY, "Memory", ft.Icons.PSYCHOLOGY_ALT_OUTLINED),
+    (SettingsPanel.MCP, "MCP", ft.Icons.HUB),
 )
 
 
@@ -227,39 +230,39 @@ def SettingsView(
     desktop: DesktopConfig,
     compact_at_percent_max: int = 90,
     context_window_max: int = 1_000_000,
-    mcp_transport_choices: tuple[str, ...] = ("stdio", "streamable_http", "sse"),
+    mcp_transport_choices: tuple[str, ...] = tuple(views.McpTransport),
     on_appearance: Callable[[DesktopConfig], None],
     on_chat_options: Callable[[DesktopConfig], None],
     on_save_context: Callable[[dict[str, object]], None],
-    skills: tuple[Any, ...],
+    skills: tuple[views.SkillOutput, ...],
     user_skills_path: str,
     config_dir: str,
     on_open_config_folder: Callable[[], None],
     on_open_skills_folder: Callable[[], None] | None = None,
     on_refresh_skills: Callable[[], tuple[str, bool]] | None = None,
-    memories: tuple[Any, ...] = (),
+    memories: tuple[MemoryRow, ...] = (),
     memory_projects: tuple[str, ...] = (),
     on_save_memory: Callable[[dict[str, object], str | None], tuple[str, bool]] | None = None,
     on_delete_memory: Callable[[str], tuple[str, bool]] | None = None,
     on_refresh_memories: Callable[[], tuple[str, bool]] | None = None,
-    capabilities: Any | None = None,
-    connections: tuple[Any, ...] = (),
+    capabilities: views.SettingsCapabilitiesOutput | None = None,
+    connections: tuple[views.ConnectionOutput, ...] = (),
     initial_panel: str = "",
-    provider_presets: tuple[Any, ...] = (),
+    provider_presets: tuple[views.ProviderPresetOutput, ...] = (),
     on_save_connection: Callable[[dict[str, object], str | None, bool], tuple[str, bool]]
     | None = None,
     on_delete_connection: Callable[[str], tuple[str, bool]] | None = None,
     on_set_default_connection: Callable[[str], tuple[str, bool]] | None = None,
     on_pick_default_model: Callable[[str], None] | None = None,
-    mcp_servers: tuple[Any, ...] = (),
+    mcp_servers: tuple[views.McpServerOutput, ...] = (),
     mcp_config_path: str = "",
     on_save_mcp_server: Callable[[dict[str, object], str | None], Awaitable[tuple[str, bool]]]
     | None = None,
     on_set_mcp_server_enabled: Callable[[str, bool], Awaitable[tuple[str, bool]]] | None = None,
     on_delete_mcp_server: Callable[[str], Awaitable[tuple[str, bool]]] | None = None,
     on_reload_mcp: Callable[[], Awaitable[tuple[str, bool]]] | None = None,
-    permissions: Any | None = None,
-    sandbox: Any | None = None,
+    permissions: views.PermissionsOutput | None = None,
+    sandbox: views.SandboxStatusOutput | None = None,
     sandbox_installing: bool = False,
     sandbox_install_message: str = "",
     on_install_sandbox: Callable[[], None] | None = None,
@@ -271,7 +274,8 @@ def SettingsView(
     # Local form state: toggles, active settings panel, and per-section status lines.
     # First run: land on the form that unblocks chatting.
     panel, set_panel = ft.use_state(
-        initial_panel or ("general" if connections else "connection")
+        initial_panel
+        or (SettingsPanel.GENERAL if connections else SettingsPanel.CONNECTION)
     )
 
     def _sync_initial_panel() -> None:
@@ -783,11 +787,11 @@ def SettingsView(
                 ft.Container(width=1, height=16, bgcolor=palette.border_strong),
                 _settings_tab(
                     palette,
-                    tab_id="permissions",
+                    tab_id=SettingsPanel.PERMISSIONS,
                     label="Permissions",
                     icon=ft.Icons.SHIELD_OUTLINED,
-                    active=panel == "permissions",
-                    on_select=lambda: set_panel("permissions"),
+                    active=panel == SettingsPanel.PERMISSIONS,
+                    on_select=lambda: set_panel(SettingsPanel.PERMISSIONS),
                     badge="Advanced",
                 ),
             ],
@@ -799,8 +803,8 @@ def SettingsView(
     )
     service_idle = bool(capabilities.mcp_servers) if capabilities is not None else True
     panel_cards: dict[str, list[ft.Control]] = {
-        "general": [config_card, appearance_card, conversation_card],
-        "connection": [
+        SettingsPanel.GENERAL: [config_card, appearance_card, conversation_card],
+        SettingsPanel.CONNECTION: [
             ConnectionsPanel(
                 palette,
                 connections=connections,
@@ -812,8 +816,8 @@ def SettingsView(
                 on_pick_default_model=on_pick_default_model,
             )
         ],
-        "runtime": [context_card],
-        "permissions": [
+        SettingsPanel.RUNTIME: [context_card],
+        SettingsPanel.PERMISSIONS: [
             PermissionsPanel(
                 palette,
                 permissions=permissions,
@@ -828,7 +832,7 @@ def SettingsView(
                 on_validate_rule=on_validate_shell_permission_rule,
             )
         ],
-        "skills": [
+        SettingsPanel.SKILLS: [
             SkillsPanel(
                 palette,
                 skills=skills,
@@ -838,7 +842,7 @@ def SettingsView(
                 status=skills_status,
             )
         ],
-        "memory": [
+        SettingsPanel.MEMORY: [
             MemoryPanel(
                 palette,
                 memories=memories,
@@ -848,7 +852,7 @@ def SettingsView(
                 on_refresh=on_refresh_memories,
             )
         ],
-        "mcp": [
+        SettingsPanel.MCP: [
             McpPanel(
                 palette,
                 servers=mcp_servers,

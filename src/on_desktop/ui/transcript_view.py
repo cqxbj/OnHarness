@@ -12,6 +12,8 @@ from typing import Any
 
 import flet as ft
 
+from on_core import views
+
 from ..formatting import (
     activity_headline,
     activity_phase_label,
@@ -21,6 +23,7 @@ from ..formatting import (
     tool_summary,
 )
 from ..state.transcript import (
+    CONTENT_TOOLS,
     AssistantItem,
     Item,
     NoteItem,
@@ -54,55 +57,55 @@ GAP_TURN = 28
 
 def _tool_visual(name: str, palette: Palette) -> tuple[ft.IconData, str, str]:
     """Return ``(icon, fg, bg)`` tuned to each tool category (pure flat)."""
-    if name == "shell":
+    if name == views.ToolName.SHELL:
         return (
             ft.Icons.TERMINAL_ROUNDED,
             palette.yellow,
             ft.Colors.with_opacity(0.13, palette.yellow),
         )
-    if name in ("write", "edit"):
+    if name in CONTENT_TOOLS:
         return (
             ft.Icons.EDIT_NOTE_ROUNDED,
             palette.accent,
             palette.accent_soft,
         )
-    if name in ("read", "list"):
+    if name == views.ToolName.READ:
         return (
             ft.Icons.DESCRIPTION_OUTLINED,
             palette.text_secondary,
             palette.surface_hover if not palette.is_dark else palette.surface_raised,
         )
-    if name in ("glob", "grep"):
+    if name in (views.ToolName.GLOB, views.ToolName.GREP):
         return (
             ft.Icons.SEARCH_ROUNDED,
             palette.text_secondary,
             palette.surface_hover if not palette.is_dark else palette.surface_raised,
         )
-    if name in ("web_search", "web_fetch"):
+    if name in (views.ToolName.WEB_SEARCH, views.ToolName.WEB_FETCH):
         return (
             ft.Icons.PUBLIC_ROUNDED,
             palette.accent,
             palette.accent_soft,
         )
-    if name in ("mcp_list", "mcp_call"):
+    if name in (views.ToolName.MCP_LIST, views.ToolName.MCP_CALL):
         return (
             ft.Icons.HUB_ROUNDED,
             palette.accent,
             palette.accent_soft,
         )
-    if name == "skill":
+    if name == views.ToolName.SKILL:
         return (
             ft.Icons.AUTO_AWESOME_ROUNDED,
             palette.accent,
             palette.accent_soft,
         )
-    if name == "subagent":
+    if name == views.ToolName.SUBAGENT:
         return (
             ft.Icons.ACCOUNT_TREE_ROUNDED,
             palette.accent,
             palette.accent_soft,
         )
-    if name == "checklist":
+    if name == views.ToolName.CHECKLIST:
         return (
             ft.Icons.CHECKLIST_ROUNDED,
             palette.accent,
@@ -451,17 +454,17 @@ def _change_preview(
     inset: bool = True,
 ) -> ft.Control | None:
     """Change preview for write/edit cards."""
-    if call.name == "write":
+    if call.name == views.ToolName.WRITE:
         removed = ""
         added = str(call.args.get("content") or "")
-    elif call.name == "edit":
+    elif call.name == views.ToolName.EDIT:
         removed = str(call.args.get("oldString") or "")
         added = str(call.args.get("newString") or "")
     else:
         return None
     if not removed and not added:
         return None
-    if call.name == "edit":
+    if call.name == views.ToolName.EDIT:
         panes = _edit_pair_panes(removed, added, palette, preview_chars)
     else:
         # A write is all additions: one full-width pane reads better than an
@@ -574,7 +577,7 @@ def ToolCallView(call: ToolCall, palette: Palette, preview_chars: int, divided: 
             content=ft.Icon(tool_icon, size=13, color=icon_fg),
         )
     ]
-    if call.name == "subagent":
+    if call.name == views.ToolName.SUBAGENT:
         description = str(call.args.get("description") or "Delegated task")
         agent = str(call.args.get("agent") or "explore")
         header.extend(
@@ -692,7 +695,11 @@ def _group_mix(calls: list[ToolCall]) -> str:
     """First-seen tool mix for a collapsed run: ``read ×2 · grep · shell``."""
     counts: dict[str, int] = {}
     for call in calls:
-        label = str(call.args.get("agent") or "agent") if call.name == "subagent" else call.name
+        label = (
+            str(call.args.get("agent") or "agent")
+            if call.name == views.ToolName.SUBAGENT
+            else call.name
+        )
         counts[label] = counts.get(label, 0) + 1
     return " · ".join(
         f"{label} ×{count}" if count > 1 else label for label, count in counts.items()
@@ -701,7 +708,7 @@ def _group_mix(calls: list[ToolCall]) -> str:
 
 def _tool_detail_title(call: ToolCall, palette: Palette) -> ft.Row:
     tool_icon, icon_fg, icon_bg = _tool_visual(call.name, palette)
-    if call.name == "subagent":
+    if call.name == views.ToolName.SUBAGENT:
         title = str(call.args.get("description") or "Delegated task")
         subtitle = f"{call.args.get('agent') or 'explore'} · delegated task"
     else:
@@ -952,13 +959,13 @@ def _process_summary(
     if active:
         if running:
             if len(running) > 1:
-                subagents_only = all(c.name == "subagent" for c in running)
+                subagents_only = all(c.name == views.ToolName.SUBAGENT for c in running)
                 live = (
                     f"{len(running)} agents running"
                     if subagents_only
                     else f"Running {len(running)} tools"
                 )
-            elif running[0].name == "subagent":
+            elif running[0].name == views.ToolName.SUBAGENT:
                 live = f"Running {running[0].args.get('agent') or 'agent'}"
             else:
                 live = f"Running {running[0].name}"

@@ -1893,3 +1893,84 @@ async def test_oversized_surrogate_tool_output_falls_back_without_empty_spill(
     assert "output too long" in result
     assert not outputs_dir.exists() or list(outputs_dir.iterdir()) == []
 
+
+def test_checklist_tracker_resets_via_revision_flag_not_output_text() -> None:
+    """ChecklistCheckpointTracker resets on checklist_updated=True without parsing text."""
+    from on_core._internal.state.checklist import (
+        CHECKLIST_CHECKPOINT_REPLY_THRESHOLD,
+        ChecklistCheckpointTracker,
+        ChecklistItemInternal,
+    )
+
+    tracker = ChecklistCheckpointTracker()
+    items = (ChecklistItemInternal("step 1", views.ChecklistStatus.IN_PROGRESS),)
+    non_checklist = [{"id": "c1", "function": {"name": views.ToolName.READ}}]
+
+    assert tracker.observe(non_checklist, items, checklist_updated=False) is None
+    # Updating checklist (even with identical items) resets the counter.
+    assert tracker.observe(non_checklist, items, checklist_updated=True) is None
+    for _ in range(CHECKLIST_CHECKPOINT_REPLY_THRESHOLD - 1):
+        assert tracker.observe(non_checklist, items, checklist_updated=False) is None
+    notice = tracker.observe(non_checklist, items, checklist_updated=False)
+    assert notice is not None and "CHECKLIST CHECKPOINT" in notice
+
+
+async def test_tool_result_session_event_sets_is_error_flag(tmp_path: Path) -> None:
+    """ToolResultSessionEvent.is_error accurately flags failed vs succeeded calls."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "hello.txt").write_text("hi\n", encoding="utf-8")
+
+    async with Engine(data_dir=tmp_path / "data_err") as engine:
+        engine.save_connection(views.ConnectionInput(name="c", api_key="k", default_model="m"))
+        session = engine.create_session(ws)
+        runtime = session._session_orchestrator
+        runtime.llm_client = FakeLLM(
+            [
+                (
+                    {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "ok1",
+                                "type": "function",
+                                "function": {
+                                    "name": views.ToolName.READ,
+                                    "arguments": json.dumps({"path": str(ws / "hello.txt")}),
+                                },
+                            },
+                            {
+                                "id": "bad1",
+                                "type": "function",
+                                "function": {
+                                    "name": views.ToolName.READ,
+                                    "arguments": json.dumps({"path": str(ws / "missing.txt")}),
+                                },
+                            },
+                        ],
+                    },
+                    {"prompt_tokens": 50, "completion_tokens": 10},
+                    "tool_calls",
+                ),
+                (
+                    {"role": "assistant", "content": "done"},
+                    {"prompt_tokens": 80, "completion_tokens": 5},
+                    "stop",
+                ),
+            ]
+        )
+        seen: list[events.ToolResultSessionEvent] = []
+        await session.start(
+            on_event=lambda e: seen.append(e)
+            if isinstance(e, events.ToolResultSessionEvent)
+            else None
+        )
+        try:
+            assert await session.submit("check") == "done"
+        finally:
+            await session.close()
+
+    by_id = {e.tool_call_id: e.is_error for e in seen}
+    assert by_id == {"ok1": False, "bad1": True}
+

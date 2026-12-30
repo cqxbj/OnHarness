@@ -9,7 +9,18 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from on_core import views
+
+from .state.transcript import CONTENT_TOOLS
 from .state.ui_state import ActivityPhase, ActivitySnapshot
+
+
+def format_sandbox_backend(backend: str) -> str:
+    """Return display label for an active shell sandbox backend."""
+    raw = backend.strip()
+    if not raw:
+        return ""
+    return "MXC" if raw.lower() == views.SandboxBackend.MXC else raw.title()
 
 
 def preview(text: str, limit: int) -> str:
@@ -66,57 +77,60 @@ def _line_count(text: str) -> int:
 
 def tool_summary(name: str, args: dict[str, Any]) -> str:
     """Tool-aware one-line summary for a tool card header."""
-    if name == "mcp_call":
+    if name == views.ToolName.MCP_CALL:
         server = str(args.get("server") or "")
         tool = str(args.get("tool") or "")
         label = f"{server} / {tool}" if server and tool else server or tool
         raw_args = args.get("arguments")
         formatted = format_args(raw_args) if isinstance(raw_args, dict) and raw_args else ""
         return f"{label} · {formatted}" if (label and formatted) else label or format_args(args)
-    if name == "mcp_list":
+    if name == views.ToolName.MCP_LIST:
         parts = [f"{k}={args[k]}" for k in ("server", "tool", "query") if args.get(k)]
         return " · ".join(parts) if parts else "all servers"
     path = args.get("path")
     path_text = _short_path(str(path)) if path else ""
-    if name in ("read", "list"):
+    if name == views.ToolName.READ:
         offset = args.get("offset")
         if isinstance(offset, int) and offset > 1:
             return f"{path_text} · from line {offset}"
         return path_text or "."
-    if name == "write":
+    if name == views.ToolName.WRITE:
         lines = _line_count(str(args.get("content") or ""))
         return f"{path_text} · {lines} line{'s' if lines != 1 else ''}"
-    if name == "edit":
+    if name == views.ToolName.EDIT:
         removed = _line_count(str(args.get("oldString") or ""))
         added = _line_count(str(args.get("newString") or ""))
         return f"{path_text} · −{removed} +{added}"
-    if name in ("glob", "grep"):
+    if name in (views.ToolName.GLOB, views.ToolName.GREP):
         pattern = truncate(str(args.get("pattern") or ""), 42)
         return f'"{pattern}" · {path_text}'
-    if name == "shell":
+    if name == views.ToolName.SHELL:
         return truncate(str(args.get("command") or ""), 72)
-    if name == "skill":
+    if name == views.ToolName.SKILL:
         bundled = args.get("file")
         skill_name = str(args.get("name") or "")
         return f"{skill_name} · {bundled}" if bundled else skill_name
-    if name == "subagent":
+    if name == views.ToolName.SUBAGENT:
         return truncate(str(args.get("description") or "Delegated task"), 60)
-    if name == "ask_user":
+    if name == views.ToolName.ASK_USER:
         return truncate(str(args.get("question") or "Question"), 72)
-    if name == "checklist":
+    if name == views.ToolName.CHECKLIST:
         raw = args.get("items")
         if isinstance(raw, list):
             total = len(raw)
             if total == 0:
                 return "clear list"
             completed = sum(
-                1 for item in raw if isinstance(item, dict) and item.get("status") == "completed"
+                1
+                for item in raw
+                if isinstance(item, dict) and item.get("status") == views.ChecklistStatus.COMPLETED
             )
             active = next(
                 (
                     str(item.get("content") or "")
                     for item in raw
-                    if isinstance(item, dict) and item.get("status") == "in_progress"
+                    if isinstance(item, dict)
+                    and item.get("status") == views.ChecklistStatus.IN_PROGRESS
                 ),
                 "",
             )
@@ -237,16 +251,16 @@ def partial_tool_path(raw_args: str) -> str:
 
 def tool_target(name: str, args: dict[str, Any]) -> str:
     """Short human target for a running tool (path, command, task)."""
-    if name == "subagent":
+    if name == views.ToolName.SUBAGENT:
         return truncate(str(args.get("description") or "Delegated task"), 34)
-    if name == "shell":
+    if name == views.ToolName.SHELL:
         return truncate(str(args.get("command") or ""), 34)
-    if name in ("glob", "grep"):
+    if name in (views.ToolName.GLOB, views.ToolName.GREP):
         pattern = str(args.get("pattern") or "")
         path = args.get("path")
         path_text = _short_path(str(path), 30) if path else ""
         return truncate(f"{pattern} · {path_text}" if path_text else pattern, 34)
-    if name == "skill":
+    if name == views.ToolName.SKILL:
         return str(args.get("name") or "")
     path = args.get("path")
     return _short_path(str(path), 34) if path else ""
@@ -296,23 +310,23 @@ def activity_phase_label(activity: ActivitySnapshot) -> str:
 def activity_headline(activity: ActivitySnapshot) -> tuple[str, str]:
     """Short ``(label, detail)`` pair for the live work indicator."""
     if activity.waiting:
-        if activity.phase is ActivityPhase.AWAITING_ANSWER:
+        if activity.phase == ActivityPhase.AWAITING_ANSWER:
             return "Waiting for your answer", ""
-        if activity.phase is ActivityPhase.AWAITING_CONFIRM:
+        if activity.phase == ActivityPhase.AWAITING_CONFIRM:
             return "Waiting for approval", activity.phase_detail
         return "Waiting for approval", ""
     if activity.stream_tool:
         tool = activity.stream_tool
         path = activity.stream_path
-        if tool == "write":
+        if tool == views.ToolName.WRITE:
             label = f"Writing {path or 'file'}"
-        elif tool == "edit":
+        elif tool == views.ToolName.EDIT:
             label = f"Editing {path or 'file'}"
         else:
             label = f"Preparing {tool}" + (f" {path}" if path else "")
         detail = (
             format_bytes(activity.stream_chars)
-            if tool in ("write", "edit") and activity.stream_chars
+            if tool in CONTENT_TOOLS and activity.stream_chars
             else ""
         )
         return label, detail

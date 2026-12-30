@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 import flet as ft
 
-from ..state.ui_state import Suggestions
+from ..state.ui_state import SuggestionMode, Suggestions
 from .theme import (
     MONO_FONT,
     SIDEBAR_WIDTH,
@@ -42,7 +42,7 @@ def build_autocomplete_dropdown(
         right = right_frame + 24
     lines = min(8, max(1, composer_text.count("\n") + 1))
     bottom = 152 + (lines - 1) * 21
-    is_command = suggestions.mode == "command"
+    is_command = suggestions.mode == SuggestionMode.COMMAND
     mode_icon = ft.Icons.TERMINAL_ROUNDED if is_command else ft.Icons.INSERT_DRIVE_FILE_OUTLINED
     header = ft.Container(
         content=ft.Row(

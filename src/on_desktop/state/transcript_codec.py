@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from enum import StrEnum
 from typing import cast
 
 from .transcript import (
@@ -25,6 +26,14 @@ __all__ = [
 ]
 
 TRANSCRIPT_VERSION = 1
+
+
+class _ItemKind(StrEnum):
+    USER = "user"
+    NOTE = "note"
+    ASSISTANT = "assistant"
+    SEGMENT = "segment"
+    TOOL_GROUP = "tool_group"
 
 
 class TranscriptCodecError(ValueError):
@@ -73,7 +82,7 @@ def decode_transcript(data: object) -> Transcript:
 
 def _encode_item(item: Item) -> dict[str, object]:
     if isinstance(item, (UserItem, NoteItem)):
-        kind = "user" if isinstance(item, UserItem) else "note"
+        kind = _ItemKind.USER if isinstance(item, UserItem) else _ItemKind.NOTE
         return {"kind": kind, "id": item.id, "text": item.text}
     if isinstance(item, AssistantItem):
         if item.live is not None:
@@ -85,7 +94,7 @@ def _encode_item(item: Item) -> dict[str, object]:
                     raise TranscriptCodecError("cannot persist an unfinished segment")
                 body.append(
                     {
-                        "kind": "segment",
+                        "kind": _ItemKind.SEGMENT,
                         "id": part.id,
                         "thinking": part.thinking,
                         "answer": part.answer,
@@ -108,11 +117,11 @@ def _encode_item(item: Item) -> dict[str, object]:
                             "is_error": bool(call.is_error),
                         }
                     )
-                body.append({"kind": "tool_group", "calls": calls})
+                body.append({"kind": _ItemKind.TOOL_GROUP, "calls": calls})
             else:
                 raise TranscriptCodecError(f"unknown body part: {type(part).__name__}")
         encoded: dict[str, object] = {
-            "kind": "assistant",
+            "kind": _ItemKind.ASSISTANT,
             "id": item.id,
             "loop": bool(item.loop),
             "body": body,
@@ -135,14 +144,14 @@ def _decode_item(value: object, where: str) -> tuple[Item, set[int]]:
     kind = value.get("kind")
     item_id = _positive_int(value.get("id"), f"{where}.id")
 
-    if kind in ("user", "note"):
+    if kind in (_ItemKind.USER, _ItemKind.NOTE):
         text = value.get("text")
         if not isinstance(text, str):
             raise TranscriptCodecError(f"{where}.text must be a string")
-        cls = UserItem if kind == "user" else NoteItem
+        cls = UserItem if kind == _ItemKind.USER else NoteItem
         return cls(item_id, text), {item_id}
 
-    if kind == "assistant":
+    if kind == _ItemKind.ASSISTANT:
         if value.get("live") is not None:
             raise TranscriptCodecError(f"{where}.live must be null")
         loop = value.get("loop")
@@ -183,7 +192,7 @@ def _decode_body(value: object, where: str) -> tuple[Segment | ToolGroup, set[in
     if not isinstance(value, Mapping):
         raise TranscriptCodecError(f"{where} must be a JSON object")
     kind = value.get("kind")
-    if kind == "segment":
+    if kind == _ItemKind.SEGMENT:
         seg_id = _positive_int(value.get("id"), f"{where}.id")
         thinking = value.get("thinking")
         answer = value.get("answer")
@@ -193,7 +202,7 @@ def _decode_body(value: object, where: str) -> tuple[Segment | ToolGroup, set[in
             raise TranscriptCodecError(f"{where} segment text must be strings")
         return Segment(id=seg_id, thinking=thinking, answer=answer, done=True), {seg_id}
 
-    if kind == "tool_group":
+    if kind == _ItemKind.TOOL_GROUP:
         raw_calls = value.get("calls")
         if not isinstance(raw_calls, list) or not raw_calls:
             raise TranscriptCodecError(f"{where}.calls must be a non-empty list")

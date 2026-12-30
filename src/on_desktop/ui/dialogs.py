@@ -12,6 +12,8 @@ from pathlib import Path
 
 import flet as ft
 
+from on_core import views
+
 from .approval import approval_content, approval_title
 from .theme import Palette, mono_style
 
@@ -143,11 +145,16 @@ def build_approval_dialog(
 ) -> ft.AlertDialog:
     """Build the tool confirmation modal (Deny / Allow once)."""
     actions: list[ft.Control] = [
-        _outlined_button(palette, "Deny", lambda _e: on_decision("deny"), subtle=True),
+        _outlined_button(
+            palette,
+            "Deny",
+            lambda _e: on_decision(views.ConfirmDecision.DENY),
+            subtle=True,
+        ),
         _filled_button(
             palette,
             "Allow once",
-            lambda _e: on_decision("allow_once"),
+            lambda _e: on_decision(views.ConfirmDecision.ALLOW_ONCE),
         ),
     ]
     return _modal_dialog(
@@ -156,7 +163,7 @@ def build_approval_dialog(
         title_bottom=8,
         content=approval_content(palette, name, args, workspace, path_args=path_args),
         actions=actions,
-        on_dismiss=lambda _e: on_decision("deny"),
+        on_dismiss=lambda _e: on_decision(views.ConfirmDecision.DENY),
     )
 
 
