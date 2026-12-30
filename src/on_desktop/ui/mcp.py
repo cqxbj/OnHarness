@@ -17,7 +17,7 @@ from .settings_kit import (
     empty_state,
     form_field,
     form_section,
-    leading_tile,
+    leading_icon,
     list_divider,
     panel_header,
     path_line,
@@ -26,6 +26,8 @@ from .settings_kit import (
     text_field,
 )
 from .theme import (
+    DISPLAY_FONT,
+    DISPLAY_FONT_FALLBACK,
     HOVER_ANIM,
     Palette,
     mono_style,
@@ -554,9 +556,11 @@ def McpPanel(
                             [
                                 ft.Text(
                                     "Advanced options",
-                                    size=palette.fs(12),
+                                    size=palette.fs(12.5),
                                     weight=ft.FontWeight.W_600,
-                                    color=palette.text_secondary,
+                                    color=palette.text,
+                                    font_family=DISPLAY_FONT,
+                                    font_family_fallback=DISPLAY_FONT_FALLBACK,
                                 ),
                                 ft.Text(
                                     advanced_summary,
@@ -664,9 +668,11 @@ def McpPanel(
             palette,
             header=ft.Text(
                 f"Edit {editing_target}" if editing_target else "Add MCP server",
-                size=palette.fs(14),
+                size=palette.fs(14.5),
                 weight=ft.FontWeight.W_600,
                 color=palette.text,
+                font_family=DISPLAY_FONT,
+                font_family_fallback=DISPLAY_FONT_FALLBACK,
                 style=ft.TextStyle(letter_spacing=-0.2),
             ),
             body=[
@@ -701,7 +707,7 @@ def McpPanel(
         rows: list[ft.Control] = []
         for index, st in enumerate(servers):
             if index:
-                rows.append(list_divider(palette, indent=60))
+                rows.append(list_divider(palette, indent=52))
             srv_name = str(st.name)
             st_transport = str(st.transport)
             st_state = str(st.state)
@@ -833,7 +839,7 @@ def McpPanel(
                 ft.Container(
                     content=ft.Row(
                         [
-                            leading_tile(palette, transport_icon),
+                            leading_icon(palette, transport_icon),
                             ft.Column(
                                 card_lines,
                                 spacing=5,

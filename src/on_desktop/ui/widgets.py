@@ -178,16 +178,10 @@ _BRAND_STAR_PATH = (
 
 @functools.lru_cache(maxsize=4)
 def _brand_star_svg_bytes(*, is_dark: bool) -> bytes:
-    top, bottom = ("#b49bff", "#8b66ff") if is_dark else ("#7c5aff", "#613df0")
+    fill = "#a78bfa" if is_dark else "#613df0"
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
-        "<defs>"
-        '<linearGradient id="g" x1="0" y1="0" x2="0" y2="1">'
-        f'<stop offset="0%" stop-color="{top}"/>'
-        f'<stop offset="100%" stop-color="{bottom}"/>'
-        "</linearGradient>"
-        "</defs>"
-        f'<path fill="url(#g)" d="{_BRAND_STAR_PATH}"/>'
+        f'<path fill="{fill}" d="{_BRAND_STAR_PATH}"/>'
         "</svg>"
     )
     return svg.encode("utf-8")
@@ -199,38 +193,20 @@ def brand_mark(
     size: int = 26,
     variant: str = "solid",
 ) -> ft.Container:
-    """Single-star OnHarness emblem matching the app icon geometry and gradient."""
+    """Single-star OnHarness emblem matching the app icon geometry."""
     radius = round(size * 0.27)
     if variant == "solid":
         bg = palette.surface
-        gradient = (
-            None
-            if palette.is_dark
-            else ft.LinearGradient(
-                begin=ft.Alignment.TOP_CENTER,
-                end=ft.Alignment.BOTTOM_CENTER,
-                colors=["#ffffff", "#f6f4ff"],
-            )
-        )
         border = ft.Border.all(1, palette.border)
-        shadow = ft.BoxShadow(
-            blur_radius=4,
-            color=palette.shadow,
-            offset=ft.Offset(0, 1),
-        )
     else:
         bg = palette.accent_soft
-        gradient = None
         border = None
-        shadow = None
     return ft.Container(
         width=size,
         height=size,
         border_radius=radius,
         bgcolor=bg,
-        gradient=gradient,
         border=border,
-        shadow=shadow,
         alignment=ft.Alignment.CENTER,
         content=ft.Image(
             data="brand-mark-star",
@@ -329,10 +305,13 @@ def action_button(
     """Flat hairline button; ``data`` carries the label for lookups."""
     if disabled:
         fg = palette.text_tertiary
-        bg = palette.surface_raised
+        bg = ft.Colors.TRANSPARENT
+    elif primary:
+        fg = palette.accent_text
+        bg = palette.accent
     else:
-        fg = palette.accent_text if primary else palette.text_secondary
-        bg = palette.accent if primary else palette.surface_raised
+        fg = palette.text_secondary
+        bg = ft.Colors.TRANSPARENT
     controls: list[ft.Control] = []
     if icon is not None:
         controls.append(ft.Icon(icon, size=14.5, color=fg))
@@ -353,6 +332,11 @@ def action_button(
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
         bgcolor=bg,
+        border=(
+            None
+            if primary
+            else ft.Border.all(1, palette.border)
+        ),
         border_radius=RADIUS_CONTROL,
         padding=ft.Padding.symmetric(horizontal=13, vertical=7),
         animate=HOVER_ANIM,

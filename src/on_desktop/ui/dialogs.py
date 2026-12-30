@@ -15,7 +15,7 @@ import flet as ft
 from on_core import contracts
 
 from .approval import approval_content, approval_title
-from .theme import Palette, mono_style
+from .theme import DISPLAY_FONT, DISPLAY_FONT_FALLBACK, Palette, mono_style
 
 
 def _outlined_button(
@@ -34,10 +34,10 @@ def _outlined_button(
         disabled=disabled,
         style=ft.ButtonStyle(
             color=palette.text_secondary if subtle else palette.text,
-            bgcolor=palette.code_bg if subtle else palette.surface,
-            side=ft.BorderSide(1, palette.border_strong),
+            bgcolor="transparent" if subtle else palette.surface,
+            side=ft.BorderSide(1, palette.border if subtle else palette.border_strong),
             shape=ft.RoundedRectangleBorder(radius=radius),
-            padding=padding or ft.Padding.symmetric(horizontal=18, vertical=11),
+            padding=padding or ft.Padding.symmetric(horizontal=16, vertical=9),
             text_style=ft.TextStyle(size=palette.fs(text_size), weight=ft.FontWeight.W_500),
         ),
         on_click=on_click,
@@ -58,7 +58,7 @@ def _filled_button(
         style=ft.ButtonStyle(
             elevation=0,
             shape=ft.RoundedRectangleBorder(radius=9),
-            padding=ft.Padding.symmetric(horizontal=20, vertical=11),
+            padding=ft.Padding.symmetric(horizontal=18, vertical=9),
             text_style=ft.TextStyle(size=palette.fs(12.5), weight=ft.FontWeight.W_600),
         ),
         on_click=on_click,
@@ -73,14 +73,17 @@ def _modal_dialog(
     actions: list[ft.Control],
     on_dismiss: Callable[[object], None],
     title_bottom: float = 6,
+    scrollable: bool = False,
 ) -> ft.AlertDialog:
     title_control = (
         ft.Text(
             title,
             color=palette.text,
-            size=palette.fs(17),
-            weight=ft.FontWeight.W_700,
-            style=ft.TextStyle(letter_spacing=-0.3),
+            size=palette.fs(16.5),
+            weight=ft.FontWeight.W_600,
+            font_family=DISPLAY_FONT,
+            font_family_fallback=DISPLAY_FONT_FALLBACK,
+            style=ft.TextStyle(letter_spacing=-0.2),
         )
         if isinstance(title, str)
         else title
@@ -88,16 +91,17 @@ def _modal_dialog(
     return ft.AlertDialog(
         modal=True,
         bgcolor=palette.surface,
-        elevation=4,
-        shape=ft.RoundedRectangleBorder(radius=14, side=ft.BorderSide(1, palette.border_strong)),
-        title_padding=ft.Padding.only(left=22, right=22, top=20, bottom=title_bottom),
-        content_padding=ft.Padding.symmetric(horizontal=22, vertical=8),
-        actions_padding=ft.Padding.only(left=22, right=22, top=14, bottom=18),
+        elevation=0,
+        shape=ft.RoundedRectangleBorder(radius=12, side=ft.BorderSide(1, palette.border)),
+        title_padding=ft.Padding.only(left=20, right=20, top=18, bottom=title_bottom),
+        content_padding=ft.Padding.symmetric(horizontal=20, vertical=6),
+        actions_padding=ft.Padding.only(left=20, right=20, top=12, bottom=16),
         title=title_control,
         content=content,
         actions=actions,
         actions_alignment=ft.MainAxisAlignment.END,
         on_dismiss=on_dismiss,
+        scrollable=scrollable,
     )
 
 
@@ -183,7 +187,7 @@ def build_ask_user_dialog(
     on_answer: Callable[[dict[str, object]], None],
     on_dismiss: Callable[[dict[str, object]], None] | None = None,
 ) -> ft.AlertDialog:
-    """Build the ask_user modal: option cards, optional free text, and default."""
+    """Build the ask_user modal: tidy full-width options and optional free text."""
 
     def answer_option(label: str) -> None:
         on_answer({"answer": label, "selected_option": label, "timed_out": False})
@@ -201,21 +205,12 @@ def build_ask_user_dialog(
     children: list[ft.Control] = [
         ft.Text(
             question,
-            size=palette.fs(13.5),
+            size=palette.fs(14),
             color=palette.text,
             selectable=True,
-            style=ft.TextStyle(height=1.45),
+            style=ft.TextStyle(height=1.5),
         )
     ]
-    if default_if_no_answer:
-        children.append(
-            ft.Text(
-                f"If unanswered, continues with: {default_if_no_answer}",
-                size=palette.fs(11.5),
-                color=palette.text_tertiary,
-                style=ft.TextStyle(height=1.4),
-            )
-        )
     if options:
         option_controls: list[ft.Control] = []
         for option in options:
@@ -233,40 +228,69 @@ def build_ask_user_dialog(
                 option_body.append(
                     ft.Text(
                         detail,
-                        size=palette.fs(11.5),
+                        size=palette.fs(12),
                         color=palette.text_secondary,
-                        style=ft.TextStyle(height=1.4),
+                        style=ft.TextStyle(height=1.45),
                     )
                 )
             option_controls.append(
                 ft.Container(
-                    content=ft.Column(option_body, spacing=3, tight=True),
-                    bgcolor=palette.code_bg,
-                    border=ft.Border.all(1, palette.border_strong),
-                    border_radius=9,
-                    padding=ft.Padding.symmetric(horizontal=14, vertical=11),
+                    content=ft.Row(
+                        [
+                            ft.Column(option_body, spacing=2, tight=True, expand=True),
+                            ft.Icon(
+                                ft.Icons.CHEVRON_RIGHT_ROUNDED,
+                                size=16,
+                                color=palette.text_tertiary,
+                            ),
+                        ],
+                        spacing=10,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    bgcolor=palette.surface,
+                    border=ft.Border.all(1, palette.border),
+                    border_radius=8,
+                    padding=ft.Padding.symmetric(horizontal=13, vertical=11),
                     ink=True,
                     on_click=lambda _e, value=label: answer_option(value),
                 )
             )
-        children.append(ft.Column(option_controls, spacing=8, tight=True))
+        children.append(
+            ft.Column(
+                option_controls,
+                spacing=8,
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            )
+        )
 
     field: ft.TextField | None = None
     if allow_free_text or not options:
         field = ft.TextField(
-            hint_text="Type your answer…",
+            hint_text=("Type your own answer…" if options else "Type your answer…"),
+            hint_style=ft.TextStyle(size=palette.fs(12.5), color=palette.text_tertiary),
             autofocus=not options,
             dense=True,
-            bgcolor=palette.code_bg,
+            bgcolor=palette.surface,
             border_color=palette.border,
             focused_border_color=palette.accent,
             border_radius=8,
-            text_size=palette.fs(13),
+            text_size=palette.fs(12.5),
             color=palette.text,
             cursor_color=palette.accent,
             content_padding=ft.Padding.symmetric(horizontal=12, vertical=10),
         )
         children.append(field)
+
+    if default_if_no_answer:
+        children.append(
+            ft.Text(
+                f"If unanswered: {default_if_no_answer}",
+                size=palette.fs(11.5),
+                color=palette.text_tertiary,
+                style=ft.TextStyle(height=1.4),
+            )
+        )
 
     def submit(_event: object = None) -> None:
         text = str(field.value or "").strip() if field is not None else ""
@@ -284,8 +308,13 @@ def build_ask_user_dialog(
         actions.append(_filled_button(palette, "Send", submit))
 
     body = ft.Container(
-        width=520,
-        content=ft.Column(children, spacing=12, tight=True, scroll=ft.ScrollMode.AUTO),
+        width=500,
+        content=ft.Column(
+            children,
+            spacing=12,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        ),
     )
     timeout_handler = on_dismiss if on_dismiss is not None else on_answer
     return _modal_dialog(
@@ -294,6 +323,7 @@ def build_ask_user_dialog(
         content=body,
         actions=actions,
         on_dismiss=lambda _e: timeout_handler(timeout_answer()),
+        scrollable=True,
     )
 
 
@@ -339,7 +369,6 @@ def build_remove_project_dialog(
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                     bgcolor=palette.code_bg,
-                    border=ft.Border.all(1, palette.border),
                     border_radius=8,
                     padding=ft.Padding.symmetric(horizontal=11, vertical=9),
                 ),
@@ -408,7 +437,6 @@ def build_workspace_confirm_dialog(
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                     bgcolor=palette.code_bg,
-                    border=ft.Border.all(1, palette.border),
                     border_radius=8,
                     padding=ft.Padding.symmetric(horizontal=11, vertical=9),
                 ),
@@ -475,7 +503,6 @@ def build_new_project_dialog(
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
         bgcolor=palette.code_bg,
-        border=ft.Border.all(1, palette.border),
         border_radius=8,
         padding=ft.Padding.symmetric(horizontal=11, vertical=9),
         tooltip=initial_tooltip,
@@ -503,13 +530,14 @@ def build_new_project_dialog(
 
     name_field = ft.TextField(
         hint_text="my-project",
+        hint_style=ft.TextStyle(size=palette.fs(12.5), color=palette.text_tertiary),
         autofocus=True,
         dense=True,
-        bgcolor=palette.code_bg,
+        bgcolor=palette.surface,
         border_color=palette.border,
         focused_border_color=palette.accent,
         border_radius=8,
-        text_size=palette.fs(13),
+        text_size=palette.fs(12.5),
         color=palette.text,
         cursor_color=palette.accent,
         content_padding=ft.Padding.symmetric(horizontal=12, vertical=10),
@@ -520,10 +548,9 @@ def build_new_project_dialog(
     def field_label(text: str) -> ft.Text:
         return ft.Text(
             text,
-            size=palette.fs(10.5),
+            size=palette.fs(12),
             weight=ft.FontWeight.W_600,
-            color=palette.text_tertiary,
-            style=ft.TextStyle(letter_spacing=0.8),
+            color=palette.text_secondary,
         )
 
     browse_btn = _outlined_button(
@@ -548,13 +575,13 @@ def build_new_project_dialog(
                     style=ft.TextStyle(height=1.45),
                 ),
                 ft.Column(
-                    [field_label("PROJECT NAME"), name_field],
-                    spacing=6,
+                    [field_label("Project name"), name_field],
+                    spacing=5,
                     tight=True,
                 ),
                 ft.Column(
                     [
-                        field_label("LOCATION"),
+                        field_label("Location"),
                         ft.Row(
                             [location_box, browse_btn],
                             spacing=8,

@@ -9,6 +9,8 @@ import flet as ft
 from .sidebar import SidebarToggleButton, _use_hover
 from .theme import (
     DEFAULT_CONTENT_WIDTH,
+    DISPLAY_FONT,
+    DISPLAY_FONT_FALLBACK,
     HOVER_ANIM,
     RADIUS_CONTROL,
     Palette,
@@ -186,10 +188,12 @@ def TopBarView(
             [
                 ft.Text(
                     title,
-                    size=palette.fs(14.5),
+                    size=palette.fs(15),
                     weight=ft.FontWeight.W_600,
                     color=palette.text,
-                    style=ft.TextStyle(letter_spacing=-0.3),
+                    font_family=DISPLAY_FONT,
+                    font_family_fallback=DISPLAY_FONT_FALLBACK,
+                    style=ft.TextStyle(letter_spacing=-0.25),
                     max_lines=1,
                     overflow=ft.TextOverflow.ELLIPSIS,
                 ),
@@ -226,10 +230,12 @@ def TopBarView(
         chat_title_controls: list[ft.Control] = [
             ft.Text(
                 title,
-                size=palette.fs(14.5),
+                size=palette.fs(15),
                 weight=ft.FontWeight.W_600,
                 color=palette.text,
-                style=ft.TextStyle(letter_spacing=-0.3),
+                font_family=DISPLAY_FONT,
+                font_family_fallback=DISPLAY_FONT_FALLBACK,
+                style=ft.TextStyle(letter_spacing=-0.25),
                 max_lines=1,
                 overflow=ft.TextOverflow.ELLIPSIS,
                 expand=True,
@@ -284,6 +290,7 @@ def TopBarView(
         height=44,
         padding=ft.Padding.symmetric(horizontal=12),
         bgcolor=palette.bg,
+        border=ft.Border.only(bottom=ft.BorderSide(1, palette.border)),
         content=ft.Row(
             controls=bar_controls,
             spacing=0,

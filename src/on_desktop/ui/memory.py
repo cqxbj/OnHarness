@@ -20,7 +20,7 @@ from .settings_kit import (
     collection_card,
     empty_state,
     form_field,
-    leading_tile,
+    leading_icon,
     list_divider,
     panel_header,
     status_line,
@@ -28,6 +28,8 @@ from .settings_kit import (
     text_field,
 )
 from .theme import (
+    DISPLAY_FONT,
+    DISPLAY_FONT_FALLBACK,
     HOVER_ANIM,
     RADIUS_CONTROL,
     Palette,
@@ -471,7 +473,7 @@ def MemoryPanel(
         panel_header(
             palette,
             title="Memory",
-            meta=count_label,
+            meta=(count_label if total else ""),
             description="Notes remembered across sessions. Avoid secrets.",
             actions=header_actions,
             notice=header_notice,
@@ -654,9 +656,11 @@ def MemoryPanel(
             palette,
             header=ft.Text(
                 title,
-                size=palette.fs(14),
+                size=palette.fs(14.5),
                 weight=ft.FontWeight.W_600,
                 color=palette.text,
+                font_family=DISPLAY_FONT,
+                font_family_fallback=DISPLAY_FONT_FALLBACK,
                 style=ft.TextStyle(letter_spacing=-0.2),
             ),
             body=form_controls,
@@ -727,7 +731,7 @@ def MemoryPanel(
         list_rows: list[ft.Control] = []
         for index, item in enumerate(visible):
             if index:
-                list_rows.append(list_divider(palette, indent=60))
+                list_rows.append(list_divider(palette, indent=52))
             memory_id = str(item.id)
             content = str(item.content)
             kind = str(item.kind or contracts.MemoryKind.FACT)
@@ -867,7 +871,7 @@ def MemoryPanel(
                     data=f"memory-card-{memory_id}",
                     content=ft.Row(
                         [
-                            leading_tile(
+                            leading_icon(
                                 palette,
                                 _KIND_ICONS.get(kind, ft.Icons.BOOKMARK_OUTLINE),
                             ),

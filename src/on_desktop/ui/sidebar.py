@@ -14,6 +14,8 @@ import flet as ft
 from ..formatting import format_age
 from ..state.ui_state import ProjectItem, SessionTab
 from .theme import (
+    DISPLAY_FONT,
+    DISPLAY_FONT_FALLBACK,
     HOVER_ANIM,
     MONO_FONT,
     RADIUS_CONTROL,
@@ -21,7 +23,7 @@ from .theme import (
     Palette,
     mono_style,
 )
-from .widgets import brand_mark, kbd_badge
+from .widgets import kbd_badge
 
 
 def _hover_on(event: object) -> bool:
@@ -555,11 +557,10 @@ def _ProjectsHeader(
         [
             ft.Container(
                 content=ft.Text(
-                    "PROJECTS",
-                    size=palette.fs(9.5),
+                    "Projects",
+                    size=palette.fs(11.5),
                     weight=ft.FontWeight.W_600,
                     color=palette.text_tertiary,
-                    style=ft.TextStyle(letter_spacing=0.9),
                 ),
                 padding=ft.Padding.only(left=6),
                 expand=True,
@@ -578,13 +579,17 @@ def _brand_header(
     """Compact logo + app name row, with the collapse button."""
     return ft.Row(
         [
-            brand_mark(palette, size=26, variant="solid"),
-            ft.Text(
-                "OnHarness",
-                size=palette.fs(15),
-                weight=ft.FontWeight.W_700,
-                color=palette.text,
-                style=ft.TextStyle(letter_spacing=-0.35),
+            ft.Container(
+                content=ft.Text(
+                    "OnHarness",
+                    size=palette.fs(16),
+                    weight=ft.FontWeight.W_700,
+                    color=palette.text,
+                    font_family=DISPLAY_FONT,
+                    font_family_fallback=DISPLAY_FONT_FALLBACK,
+                    style=ft.TextStyle(letter_spacing=-0.3),
+                ),
+                padding=ft.Padding.only(left=4),
                 expand=True,
             ),
             *(

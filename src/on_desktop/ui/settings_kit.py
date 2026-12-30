@@ -19,6 +19,8 @@ from collections.abc import Callable, Sequence
 import flet as ft
 
 from .theme import (
+    DISPLAY_FONT,
+    DISPLAY_FONT_FALLBACK,
     MONO_FONT,
     RADIUS_CARD,
     RADIUS_CONTROL,
@@ -57,9 +59,11 @@ def panel_header(
     title_row: list[ft.Control] = [
         ft.Text(
             title,
-            size=palette.fs(22),
+            size=palette.fs(24),
             weight=ft.FontWeight.W_600,
             color=palette.text,
+            font_family=DISPLAY_FONT,
+            font_family_fallback=DISPLAY_FONT_FALLBACK,
             style=ft.TextStyle(letter_spacing=-0.5),
         )
     ]
@@ -67,9 +71,7 @@ def panel_header(
         title_row.append(
             ft.Text(
                 meta,
-                size=palette.fs(11.5),
-                weight=ft.FontWeight.W_500,
-                color=palette.text_tertiary,
+                style=mono_style(palette, size=11, color=palette.text_tertiary),
             )
         )
     left: list[ft.Control] = [
@@ -142,25 +144,19 @@ def collection_header(
     title_row.append(
         ft.Text(
             title,
-            size=palette.fs(12.5),
+            size=palette.fs(13),
             weight=ft.FontWeight.W_600,
             color=palette.text,
+            font_family=DISPLAY_FONT,
+            font_family_fallback=DISPLAY_FONT_FALLBACK,
             style=ft.TextStyle(letter_spacing=-0.05),
         )
     )
     if meta:
         title_row.append(
-            ft.Container(
-                content=ft.Text(
-                    meta,
-                    size=palette.fs(10.5),
-                    weight=ft.FontWeight.W_600,
-                    color=palette.text_secondary,
-                ),
-                bgcolor=palette.surface,
-                border=ft.Border.all(1, palette.border),
-                border_radius=999,
-                padding=ft.Padding.symmetric(horizontal=7, vertical=1.5),
+            ft.Text(
+                meta,
+                style=mono_style(palette, size=11, color=palette.text_tertiary),
             )
         )
     text_controls: list[ft.Control] = [
@@ -199,10 +195,9 @@ def card_shell(
     body: Sequence[ft.Control],
     spacing: int = 14,
     body_padding: ft.Padding | None = None,
-    tinted_header: bool = True,
     header_padding: ft.Padding | None = None,
 ) -> ft.Container:
-    """Card with a category header band, a hairline, and a body."""
+    """Flat card: a quiet header row, hairline, and body on the same surface."""
     return ft.Container(
         bgcolor=palette.surface,
         border=ft.Border.all(1, palette.border),
@@ -212,9 +207,8 @@ def card_shell(
             [
                 ft.Container(
                     content=header,
-                    bgcolor=band_bg(palette) if tinted_header else None,
                     padding=header_padding
-                    or ft.Padding.symmetric(horizontal=20, vertical=14),
+                    or ft.Padding.symmetric(horizontal=20, vertical=16),
                 ),
                 ft.Container(height=1, bgcolor=palette.border),
                 ft.Container(
@@ -280,6 +274,8 @@ def section_card(
                     size=palette.fs(15),
                     weight=ft.FontWeight.W_600,
                     color=palette.text,
+                    font_family=DISPLAY_FONT,
+                    font_family_fallback=DISPLAY_FONT_FALLBACK,
                     style=ft.TextStyle(letter_spacing=-0.2),
                 ),
                 *(
@@ -329,6 +325,8 @@ def form_section(palette: Palette, title: str) -> ft.Row:
                 size=palette.fs(12.5),
                 weight=ft.FontWeight.W_600,
                 color=palette.text,
+                font_family=DISPLAY_FONT,
+                font_family_fallback=DISPLAY_FONT_FALLBACK,
                 style=ft.TextStyle(letter_spacing=-0.05),
             ),
             ft.Container(height=1, bgcolor=palette.border, expand=True),
@@ -350,8 +348,7 @@ def collection_card(
         blocks.append(
             ft.Container(
                 content=header,
-                bgcolor=band_bg(palette),
-                padding=ft.Padding.symmetric(horizontal=16, vertical=11),
+                padding=ft.Padding.symmetric(horizontal=16, vertical=13),
             )
         )
         blocks.append(ft.Container(height=1, bgcolor=palette.border))
@@ -416,9 +413,7 @@ def form_field(
         label_row.append(
             ft.Text(
                 hint,
-                size=palette.fs(11),
-                weight=ft.FontWeight.W_400,
-                color=palette.text_tertiary,
+                style=mono_style(palette, size=10.5, color=palette.text_tertiary),
             )
         )
     rows: list[ft.Control] = [
@@ -563,16 +558,23 @@ def path_line(
     return ft.Row(
         [
             ft.Icon(icon, size=13, color=palette.text_tertiary),
-            ft.Text(
-                path,
-                size=palette.fs(11),
-                color=palette.text_tertiary,
-                font_family=MONO_FONT,
-                style=mono_style(palette, size=11, color=palette.text_tertiary),
-                selectable=True,
-                max_lines=1,
-                overflow=ft.TextOverflow.ELLIPSIS,
+            ft.Container(
                 expand=True,
+                content=ft.SelectionArea(
+                    content=ft.Text(
+                        path,
+                        size=palette.fs(11),
+                        color=palette.text_tertiary,
+                        font_family=MONO_FONT,
+                        style=mono_style(
+                            palette,
+                            size=11,
+                            color=palette.text_tertiary,
+                        ),
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                ),
             ),
         ],
         spacing=6,
@@ -590,19 +592,14 @@ def empty_state(
 ) -> ft.Container:
     """Centered, quiet empty state for an empty settings list."""
     children: list[ft.Control] = [
-        ft.Container(
-            width=44,
-            height=44,
-            border_radius=12,
-            bgcolor=band_bg(palette),
-            alignment=ft.Alignment.CENTER,
-            content=ft.Icon(icon, size=20, color=palette.text_tertiary),
-        ),
+        ft.Icon(icon, size=26, color=palette.accent),
         ft.Text(
             title,
-            size=palette.fs(13.5),
+            size=palette.fs(14),
             weight=ft.FontWeight.W_600,
             color=palette.text,
+            font_family=DISPLAY_FONT,
+            font_family_fallback=DISPLAY_FONT_FALLBACK,
         ),
         ft.Container(
             width=400,
@@ -633,33 +630,19 @@ def empty_state(
     )
 
 
-def leading_tile(
+def leading_icon(
     palette: Palette,
     icon: ft.IconData,
     *,
     tone: str | None = None,
-    size: float = 32,
+    size: float = 19,
 ) -> ft.Container:
-    """Consistent leading visual anchor for list rows.
-
-    Neutral by default; ``tone`` adds a semantic color tint (used for live
-    server state and pinned items).
-    """
+    """Flat theme-colored glyph that anchors each list row without a tile."""
     return ft.Container(
-        width=size,
-        height=size,
-        border_radius=round(size * 0.28),
-        bgcolor=(
-            ft.Colors.with_opacity(0.12, tone)
-            if tone is not None
-            else palette.accent_soft
-        ),
+        width=24,
+        height=24,
         alignment=ft.Alignment.CENTER,
-        content=ft.Icon(
-            icon,
-            size=round(size * 0.5, 1),
-            color=tone or palette.accent,
-        ),
+        content=ft.Icon(icon, size=size, color=tone or palette.accent),
     )
 
 
@@ -674,13 +657,16 @@ def subtle_tag(
     return ft.Container(
         content=ft.Text(
             text,
-            size=palette.fs(10.5),
-            weight=ft.FontWeight.W_600,
-            color=color or palette.text_secondary,
+            style=mono_style(
+                palette,
+                size=10,
+                color=color or palette.text_secondary,
+                weight=ft.FontWeight.W_600,
+            ),
         ),
         bgcolor=bgcolor or well_bg(palette),
         border_radius=RADIUS_CONTROL - 2,
-        padding=ft.Padding.symmetric(horizontal=7, vertical=2),
+        padding=ft.Padding.symmetric(horizontal=7, vertical=2.5),
     )
 
 

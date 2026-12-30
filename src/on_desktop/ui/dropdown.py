@@ -48,18 +48,16 @@ def build_autocomplete_dropdown(
         content=ft.Row(
             [
                 ft.Text(
-                    "COMMANDS" if is_command else "WORKSPACE FILES",
-                    size=palette.fs(9.5),
+                    "Commands" if is_command else "Workspace files",
+                    size=palette.fs(11.5),
                     weight=ft.FontWeight.W_600,
                     color=palette.text_tertiary,
-                    style=ft.TextStyle(letter_spacing=1.0),
                     expand=True,
                 ),
                 ft.Text(
                     "↑↓ navigate · ↵ select",
-                    size=palette.fs(9.5),
                     font_family=MONO_FONT,
-                    style=mono_style(palette, size=9.5, color=palette.text_tertiary),
+                    style=mono_style(palette, size=10, color=palette.text_tertiary),
                 ),
             ],
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -116,12 +114,6 @@ def build_autocomplete_dropdown(
             ft.Container(
                 content=ft.Row(
                     [
-                        ft.Container(
-                            width=2.5,
-                            height=14,
-                            border_radius=2,
-                            bgcolor=(palette.accent if selected else "transparent"),
-                        ),
                         ft.Icon(
                             mode_icon,
                             size=14,
@@ -132,8 +124,8 @@ def build_autocomplete_dropdown(
                     spacing=8,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-                padding=ft.Padding.only(left=6, right=10, top=7, bottom=7),
-                border_radius=7,
+                padding=ft.Padding.only(left=8, right=10, top=7, bottom=7),
+                border_radius=8,
                 ink=True,
                 bgcolor=palette.accent_soft if selected else None,
                 on_click=lambda _e, v=item.value: on_pick(v),
@@ -160,9 +152,9 @@ def build_autocomplete_dropdown(
         left=left,
         right=right,
         bottom=bottom,
-        bgcolor=palette.surface_raised if palette.is_dark else palette.surface,
-        border=ft.Border.all(1, palette.border_strong),
-        border_radius=10,
+        bgcolor=palette.surface,
+        border=ft.Border.all(1, palette.border),
+        border_radius=12,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         shadow=popover_shadow(palette),
     )

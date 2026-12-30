@@ -37,6 +37,8 @@ from .settings_kit import (
 from .skills import SkillsPanel
 from .theme import (
     DEFAULT_CONTENT_WIDTH,
+    DISPLAY_FONT,
+    DISPLAY_FONT_FALLBACK,
     FONT_SIZE_CHOICES,
     HOVER_ANIM,
     RADIUS_CONTROL,
@@ -169,6 +171,9 @@ def _nav_rail(
                     size=palette.fs(11),
                     weight=ft.FontWeight.W_600,
                     color=palette.text_tertiary,
+                    font_family=DISPLAY_FONT,
+                    font_family_fallback=DISPLAY_FONT_FALLBACK,
+                    style=ft.TextStyle(letter_spacing=0.3),
                 ),
                 padding=ft.Padding.only(left=10, top=2, bottom=5),
             )
@@ -510,18 +515,18 @@ def SettingsView(
             ft.Row(
                 [
                     ft.Container(
-                        content=ft.Text(
-                            config_dir or "~/.on-harness",
-                            style=mono_style(
-                                palette,
-                                size=11.5,
-                                color=palette.text_secondary,
+                        content=ft.SelectionArea(
+                            content=ft.Text(
+                                config_dir or "~/.on-harness",
+                                style=mono_style(
+                                    palette,
+                                    size=11.5,
+                                    color=palette.text_secondary,
+                                ),
+                                max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS,
+                                tooltip=config_dir or "~/.on-harness",
                             ),
-                            selectable=True,
-                            max_lines=1,
-                            overflow=ft.TextOverflow.ELLIPSIS,
-                            tooltip=config_dir or "~/.on-harness",
-                            expand=True,
                         ),
                         bgcolor=band_bg(palette),
                         border_radius=8,

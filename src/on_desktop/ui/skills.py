@@ -13,7 +13,7 @@ from .settings_kit import (
     collection_card,
     collection_header,
     empty_state,
-    leading_tile,
+    leading_icon,
     list_divider,
     panel_header,
     path_line,
@@ -37,7 +37,7 @@ def _skill_row(
         data=f"skill-card-{skill.name}",
         content=ft.Row(
             [
-                leading_tile(palette, ft.Icons.AUTO_STORIES_OUTLINED),
+                leading_icon(palette, ft.Icons.AUTO_STORIES_OUTLINED),
                 ft.Column(
                     [
                         ft.Text(
@@ -79,7 +79,7 @@ def _skill_section(
     rows: list[ft.Control] = []
     for index, skill in enumerate(skills):
         if index:
-            rows.append(list_divider(palette, indent=60))
+            rows.append(list_divider(palette, indent=52))
         rows.append(_skill_row(skill, palette))
     return collection_card(
         palette,

@@ -46,7 +46,7 @@ def TasksTrigger(
         ),
         ft.Text(
             "Tasks",
-            size=palette.fs(11.5),
+            size=palette.fs(12.5),
             weight=ft.FontWeight.W_600,
             color=palette.text,
         ),
@@ -117,7 +117,9 @@ def TasksPanel(
     """Expanded read-only running-tasks card overlaid above the composer."""
     clock = now if now > 0 else int(time.time())
     rows: list[ft.Control] = []
-    for item in tasks:
+    for index, item in enumerate(tasks):
+        if index:
+            rows.append(ft.Divider(height=1, thickness=1, color=palette.border))
         elapsed = format_elapsed(max(0, clock - float(item.started_at)))
         rows.append(
             ft.Row(
@@ -193,7 +195,7 @@ def TasksPanel(
         ),
         ft.Text(
             "Tasks",
-            size=palette.fs(11.5),
+            size=palette.fs(12.5),
             weight=ft.FontWeight.W_600,
             color=palette.text,
         ),
@@ -228,13 +230,23 @@ def TasksPanel(
             )
         )
     list_height = 220 if len(rows) > 4 else None
+    if not rows:
+        rows.append(
+            ft.Text(
+                "No background tasks running.",
+                size=palette.fs(12),
+                color=palette.text_secondary,
+                style=ft.TextStyle(height=1.45),
+                expand=True,
+            )
+        )
     return ft.Container(
         data="tasks-panel",
-        width=min(380, content_width),
-        bgcolor=palette.surface_raised if palette.is_dark else palette.surface,
-        border=ft.Border.all(1, palette.border_strong),
+        width=min(370, content_width),
+        bgcolor=palette.surface,
+        border=ft.Border.all(1, palette.border),
         border_radius=12,
-        padding=ft.Padding.symmetric(horizontal=12, vertical=9),
+        padding=ft.Padding.symmetric(horizontal=12, vertical=10),
         shadow=popover_shadow(palette),
         content=ft.Column(
             [
@@ -246,7 +258,7 @@ def TasksPanel(
                 ft.Divider(height=1, thickness=1, color=palette.border),
                 ft.Column(
                     rows,
-                    spacing=8,
+                    spacing=7,
                     tight=True,
                     scroll=ft.ScrollMode.AUTO,
                     height=list_height,

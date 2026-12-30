@@ -800,31 +800,35 @@ def _work_chip(
         pct_texts.append(
             ft.Text(
                 pct_text,
-                size=palette.fs(11.5),
-                weight=ft.FontWeight.W_600,
-                color=pct_color,
+                style=mono_style(
+                    palette,
+                    size=11,
+                    weight=ft.FontWeight.W_600,
+                    color=pct_color,
+                ),
                 width=30,
                 max_lines=1,
             )
         )
     waiting = False
     if not activity.active:
+        if readout is None:
+            # No usage yet (fresh draft): keep the strip silent rather than
+            # showing a bare glyph that reads like a stray refresh button.
+            return ft.Container(width=0, height=0)
         # A usage-pie glyph ties the idle chip to context capacity/percentage.
         glyph: ft.Control = ft.Icon(
             ft.Icons.DATA_USAGE_ROUNDED,
             size=14,
             color=pct_color,
         )
-        bg = palette.surface_raised
-        border = ft.Border.all(1, palette.border)
+        bg = "transparent"
+        border = None
     else:
         glyph = _work_status_glyph(palette, activity)
         waiting = activity.waiting
         bg = ft.Colors.with_opacity(0.14, palette.yellow) if waiting else palette.accent_soft
-        border = ft.Border.all(
-            1,
-            ft.Colors.with_opacity(0.28, palette.yellow if waiting else palette.accent),
-        )
+        border = None
     icon_box = ft.Container(
         content=glyph,
         width=16,
@@ -1330,6 +1334,13 @@ def ComposerView(
     effective_tasks_expanded = (
         tasks_expanded if on_toggle_tasks is not None else local_tasks_expanded
     )
+    composer_hovered, set_composer_hovered = ft.use_state(False)
+
+    def on_composer_hover(event: object) -> None:
+        value = getattr(event, "data", None)
+        hovered = value if isinstance(value, bool) else str(value).lower() == "true"
+        if hovered != composer_hovered:
+            set_composer_hovered(hovered)
 
     def toggle_checklist() -> None:
         if on_toggle_checklist is not None:
@@ -1458,14 +1469,14 @@ def ComposerView(
                     size=16,
                     color=palette.accent_text,
                 ),
-                width=30,
-                height=30,
+                width=32,
+                height=32,
                 bgcolor=palette.red if busy else palette.accent,
                 # Stop stays clickable while busy, even with no model configured.
                 disabled=not ((configured and has_workspace) or busy),
                 tooltip="Stop" if busy else "Send · Enter",
                 style=ft.ButtonStyle(
-                    shape=ft.RoundedRectangleBorder(radius=10),
+                    shape=ft.RoundedRectangleBorder(radius=9),
                     padding=0,
                     elevation=0,
                 ),
@@ -1512,9 +1523,12 @@ def ComposerView(
         bgcolor=palette.surface,
         border=ft.Border.all(
             1,
-            palette.accent if busy else palette.border_strong,
+            palette.accent
+            if busy
+            else (palette.border_strong if composer_hovered else palette.border),
         ),
         border_radius=RADIUS_CARD,
+        on_hover=on_composer_hover,
         animate=HOVER_ANIM,
         # STRETCH: under loose width constraints the multiline TextField
         # shrink-wraps to its intrinsic width, so the editable area stays

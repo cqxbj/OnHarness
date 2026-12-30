@@ -23,6 +23,8 @@ from .settings_kit import (
     well_bg,
 )
 from .theme import (
+    DISPLAY_FONT,
+    DISPLAY_FONT_FALLBACK,
     RADIUS_CONTROL,
     Palette,
     mono_style,
@@ -229,8 +231,7 @@ def _sandbox_tile(
         key=f"sandbox-tile-{spec.key}",
         expand=True,
         bgcolor=well_bg(palette),
-        border=ft.Border.all(1, palette.border),
-        border_radius=10,
+        border_radius=9,
         padding=ft.Padding.symmetric(horizontal=13, vertical=11),
         opacity=1.0 if active else 0.6,
         content=ft.Column(
@@ -284,10 +285,12 @@ def _sandbox_card(
                 ft.Icon(ft.Icons.SHIELD_OUTLINED, size=17, color=palette.accent),
                 ft.Text(
                     "Shell sandbox",
-                    size=palette.fs(14),
+                    size=palette.fs(14.5),
                     weight=ft.FontWeight.W_600,
                     color=palette.text,
-                    style=ft.TextStyle(letter_spacing=-0.15),
+                    font_family=DISPLAY_FONT,
+                    font_family_fallback=DISPLAY_FONT_FALLBACK,
+                    style=ft.TextStyle(letter_spacing=-0.2),
                 ),
                 subtle_tag(palette, badge, color=badge_fg, bgcolor=badge_bg),
             ],
@@ -633,10 +636,12 @@ def PermissionsPanel(
                             ft.Icon(ft.Icons.TERMINAL_ROUNDED, size=17, color=palette.accent),
                             ft.Text(
                                 "Shell rules",
-                                size=palette.fs(14),
+                                size=palette.fs(14.5),
                                 weight=ft.FontWeight.W_600,
                                 color=palette.text,
-                                style=ft.TextStyle(letter_spacing=-0.15),
+                                font_family=DISPLAY_FONT,
+                                font_family_fallback=DISPLAY_FONT_FALLBACK,
+                                style=ft.TextStyle(letter_spacing=-0.2),
                             ),
                             _status_badge(palette, is_default=is_default, dirty=dirty),
                         ],
@@ -647,6 +652,9 @@ def PermissionsPanel(
                     ft.Text(
                         config_path,
                         style=mono_style(palette, size=10.5, color=palette.text_tertiary),
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                        tooltip=config_path,
                     ),
                 ],
                 spacing=2,

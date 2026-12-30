@@ -21,6 +21,8 @@ from on_core import contracts
 
 from ..formatting import format_context_window
 from .theme import (
+    DISPLAY_FONT,
+    DISPLAY_FONT_FALLBACK,
     MONO_FONT,
     RADIUS_CONTROL,
     Palette,
@@ -384,7 +386,7 @@ def build_model_picker_dialog(
         text_style=mono_style(palette, size=11, color=palette.text),
         filled=True,
         fill_color=(palette.code_bg if palette.is_dark else palette.surface_hover),
-        border_radius=6,
+        border_radius=7,
         border_color=palette.accent,
         border_width=1,
         focused_border_color=palette.accent,
@@ -467,7 +469,7 @@ def build_model_picker_dialog(
                 data="picker-context-custom",
                 height=24,
                 bgcolor=chip_bg,
-                border_radius=6,
+                border_radius=7,
                 padding=ft.Padding.only(left=7, right=6),
                 alignment=ft.Alignment.CENTER,
                 tooltip=(
@@ -594,7 +596,7 @@ def build_model_picker_dialog(
             data="picker-context-toggle",
             height=24,
             bgcolor=chip_bg,
-            border_radius=6,
+            border_radius=7,
             padding=ft.Padding.only(left=7, right=4),
             alignment=ft.Alignment.CENTER,
             content=ft.Row(
@@ -897,8 +899,9 @@ def build_model_picker_dialog(
             str(item.id).casefold() == raw_query.casefold() for item in models
         )
 
-        tabs_host.visible = show_tabs
-        if show_tabs:
+        tabs_visible = show_tabs and len(connections) > 1
+        tabs_host.visible = tabs_visible
+        if tabs_visible:
             tabs_host.content = pill_tabs(
                 palette,
                 selected_conn,
@@ -917,7 +920,7 @@ def build_model_picker_dialog(
         list_body: ft.Control
         if loading and not models:
             list_body = ft.Container(
-                height=list_height,
+                height=160,
                 alignment=ft.Alignment.CENTER,
                 content=ft.Row(
                     [
@@ -966,13 +969,13 @@ def build_model_picker_dialog(
                     )
                 )
             list_body = ft.Container(
-                height=list_height,
+                height=min(list_height, 80 + len(err_items) * 58),
                 content=ft.Column(err_items, spacing=6, scroll=ft.ScrollMode.AUTO),
             )
         elif not filtered:
             if raw_query:
                 list_body = ft.Container(
-                    height=list_height,
+                    height=76,
                     alignment=ft.Alignment.TOP_CENTER,
                     content=ft.Column(
                         [
@@ -989,7 +992,7 @@ def build_model_picker_dialog(
                 )
             else:
                 list_body = ft.Container(
-                    height=list_height,
+                    height=150,
                     alignment=ft.Alignment.CENTER,
                     content=ft.Text(
                         "No models returned. Type a model ID above.",
@@ -1091,7 +1094,7 @@ def build_model_picker_dialog(
                     )
                 )
             list_body = ft.Container(
-                height=list_height,
+                height=min(list_height, max(96, len(rows) * 50 + 12)),
                 content=ft.Column(rows, spacing=1, scroll=ft.ScrollMode.AUTO),
             )
 
@@ -1264,9 +1267,11 @@ def build_model_picker_dialog(
                 [
                     ft.Text(
                         title,
-                        size=palette.fs(14),
+                        size=palette.fs(16.5),
                         weight=ft.FontWeight.W_600,
                         color=palette.text,
+                        font_family=DISPLAY_FONT,
+                        font_family_fallback=DISPLAY_FONT_FALLBACK,
                         style=ft.TextStyle(letter_spacing=-0.2),
                     ),
                     subtitle_text,
@@ -1287,28 +1292,31 @@ def build_model_picker_dialog(
 
     cancel_btn = ft.Container(
         data="Cancel",
-        height=28,
-        padding=ft.Padding.symmetric(horizontal=10),
+        height=30,
+        padding=ft.Padding.symmetric(horizontal=12),
+        border=ft.Border.all(1, palette.border),
+        border_radius=8,
         alignment=ft.Alignment.CENTER,
+        ink=True,
         on_click=lambda _e: _close(),
         content=ft.Text(
             "Cancel",
-            size=palette.fs(11.5),
+            size=palette.fs(12),
             weight=ft.FontWeight.W_500,
             color=palette.text_secondary,
         ),
     )
     apply_btn = ft.Container(
         data=confirm_label,
-        height=28,
+        height=30,
         bgcolor=palette.accent,
-        border_radius=7,
-        padding=ft.Padding.symmetric(horizontal=14),
+        border_radius=8,
+        padding=ft.Padding.symmetric(horizontal=16),
         alignment=ft.Alignment.CENTER,
         on_click=_apply,
         content=ft.Text(
             confirm_label,
-            size=palette.fs(11.5),
+            size=palette.fs(12),
             weight=ft.FontWeight.W_600,
             color=palette.accent_text,
         ),
@@ -1343,10 +1351,14 @@ def build_model_picker_dialog(
 
     dialog = ft.AlertDialog(
         modal=False,
-        bgcolor=(palette.surface if palette.is_dark else palette.surface_raised),
-        shape=ft.RoundedRectangleBorder(radius=14),
+        bgcolor=palette.surface,
+        elevation=0,
+        shape=ft.RoundedRectangleBorder(
+            radius=12,
+            side=ft.BorderSide(1, palette.border),
+        ),
         actions_padding=0,
-        content_padding=ft.Padding.only(left=16, right=16, top=12, bottom=12),
+        content_padding=ft.Padding.only(left=18, right=18, top=16, bottom=14),
         content=ft.Container(
             width=520,
             content=ft.Column(

@@ -18,10 +18,10 @@ from on_core import contracts
 from ..formatting import format_tool_args, format_workspace
 from ..state.transcript import CONTENT_TOOLS
 from .theme import MONO_FONT, Palette, mono_style
-from .widgets import tag
 
 _DIALOG_WIDTH = 760
 _DIALOG_HEIGHT = 440
+_COMPACT_DIALOG_HEIGHT = 170
 _MAX_PREVIEW_BYTES = 1_000_000
 _DIFF_ROW_LIMIT = 80
 # SequenceMatcher is quadratic on some inputs: keep it to bounded previews.
@@ -158,46 +158,30 @@ def _read_text(path: Path | None) -> str | None:
         return None
 
 
-def _warning(text: str, color: str, palette: Palette) -> ft.Container:
-    return ft.Container(
-        content=ft.Row(
-            [
-                ft.Container(width=3, bgcolor=color),
-                ft.Container(
-                    content=ft.Row(
-                        [
-                            ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, size=16, color=color),
-                            ft.Text(
-                                text,
-                                size=palette.fs(11.5),
-                                color=palette.text,
-                                style=ft.TextStyle(height=1.48),
-                                expand=True,
-                            ),
-                        ],
-                        spacing=9,
-                        vertical_alignment=ft.CrossAxisAlignment.START,
-                    ),
-                    padding=ft.Padding.symmetric(horizontal=12, vertical=9),
-                    expand=True,
-                ),
-            ],
-            spacing=0,
-            vertical_alignment=ft.CrossAxisAlignment.STRETCH,
-        ),
-        bgcolor=ft.Colors.with_opacity(0.09, color),
-        border_radius=ft.BorderRadius.only(top_right=7, bottom_right=7),
-        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+def _warning(text: str, color: str, palette: Palette) -> ft.Row:
+    return ft.Row(
+        [
+            ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, size=15, color=color),
+            ft.Text(
+                text,
+                size=palette.fs(11.5),
+                color=palette.text_secondary,
+                style=ft.TextStyle(height=1.45),
+                expand=True,
+            ),
+        ],
+        spacing=8,
+        vertical_alignment=ft.CrossAxisAlignment.START,
     )
 
 
-def _label(text: str, palette: Palette) -> ft.Text:
+def _label(text: str, palette: Palette, *, upper: bool = False) -> ft.Text:
     return ft.Text(
-        text.upper(),
-        size=palette.fs(10),
+        text.upper() if upper else text,
+        size=palette.fs(10.5 if upper else 11.5),
         weight=ft.FontWeight.W_600,
-        color=palette.text_tertiary,
-        style=ft.TextStyle(letter_spacing=0.9),
+        color=palette.text_secondary,
+        style=ft.TextStyle(letter_spacing=0.6) if upper else None,
     )
 
 
@@ -429,17 +413,16 @@ def _side_by_side(
         content=ft.Row(
             [
                 ft.Container(
-                    content=_label(left_label, palette),
+                    content=_label(left_label, palette, upper=True),
                     expand=True,
                 ),
                 ft.Container(
-                    content=_label(right_label, palette),
+                    content=_label(right_label, palette, upper=True),
                     expand=True,
                 ),
             ],
             spacing=8,
         ),
-        bgcolor=palette.surface_raised,
         border=ft.Border.only(bottom=ft.BorderSide(1, palette.border)),
         padding=ft.Padding.symmetric(horizontal=12, vertical=7),
     )
@@ -464,51 +447,26 @@ def _side_by_side(
     )
 
 
-def _header(palette: Palette, name: str, args: dict[str, object]) -> ft.Container:
+def _header(palette: Palette, name: str, args: dict[str, object]) -> ft.Row:
     tint = palette.yellow if name == contracts.ToolName.SHELL else palette.accent
-    tint_bg = (
-        ft.Colors.with_opacity(0.13, tint)
-        if name == contracts.ToolName.SHELL
-        else palette.accent_soft
-    )
-    return ft.Container(
-        content=ft.Row(
-            [
-                ft.Container(
-                    width=36,
-                    height=36,
-                    bgcolor=tint_bg,
-                    border_radius=8,
-                    alignment=ft.Alignment.CENTER,
-                    content=ft.Icon(_icon(name), size=18, color=tint),
-                ),
-                ft.Column(
-                    [
-                        ft.Text(
-                            _description(name, args),
-                            size=palette.fs(12.5),
-                            weight=ft.FontWeight.W_500,
-                            color=palette.text,
-                        ),
-                        ft.Text(
-                            f"{name} tool",
-                            size=palette.fs(11),
-                            font_family=MONO_FONT,
-                            style=mono_style(palette, size=11, color=palette.text_tertiary),
-                        ),
-                    ],
-                    spacing=2,
-                    tight=True,
-                    expand=True,
-                ),
-                tag(name, tint, tint_bg, palette=palette),
-            ],
-            spacing=12,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        bgcolor=palette.surface_raised,
-        border_radius=9,
-        padding=ft.Padding.all(12),
+    return ft.Row(
+        [
+            ft.Icon(_icon(name), size=18, color=tint),
+            ft.Text(
+                _description(name, args),
+                size=palette.fs(13),
+                weight=ft.FontWeight.W_500,
+                color=palette.text,
+                style=ft.TextStyle(height=1.4),
+                expand=True,
+            ),
+            ft.Text(
+                name,
+                style=mono_style(palette, size=11, color=palette.text_tertiary),
+            ),
+        ],
+        spacing=9,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
 
@@ -689,12 +647,13 @@ def approval_content(
             _section("Raw arguments", _code_block(format_tool_args(args), palette), palette)
         )
 
+    height = _DIALOG_HEIGHT if name in CONTENT_TOOLS else _COMPACT_DIALOG_HEIGHT
     return ft.Container(
         width=_DIALOG_WIDTH,
-        height=_DIALOG_HEIGHT,
+        height=height,
         content=ft.Column(
             sections,
-            spacing=14,
+            spacing=12,
             tight=True,
             scroll=ft.ScrollMode.AUTO,
         ),

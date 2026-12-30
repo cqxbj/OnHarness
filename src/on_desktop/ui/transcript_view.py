@@ -39,6 +39,8 @@ from .sidebar import _hover_on, _use_hover
 from .tasks_panel import TasksPanel
 from .theme import (
     DEFAULT_CONTENT_WIDTH,
+    DISPLAY_FONT,
+    DISPLAY_FONT_FALLBACK,
     HOVER_ANIM,
     MONO_FALLBACK,
     MONO_FONT,
@@ -532,9 +534,9 @@ def _tool_status(call: ToolCall, palette: Palette) -> ft.Row:
 def _detail_label(text: str, palette: Palette) -> ft.Text:
     return ft.Text(
         text,
-        size=palette.fs(11),
+        size=palette.fs(11.5),
         weight=ft.FontWeight.W_600,
-        color=palette.text_tertiary,
+        color=palette.text_secondary,
     )
 
 
@@ -556,8 +558,7 @@ def _detail_block(
             selectable=True,
         ),
         bgcolor=palette.code_bg,
-        border=ft.Border.all(1, palette.border),
-        border_radius=RADIUS_CONTROL,
+        border_radius=8,
         padding=ft.Padding.symmetric(horizontal=12, vertical=10),
     )
 
@@ -565,15 +566,13 @@ def _detail_block(
 @ft.component
 def ToolCallView(call: ToolCall, palette: Palette, preview_chars: int, divided: bool):
     hovered, hover = _use_hover()
-    tool_icon, icon_fg, icon_bg = _tool_visual(call.name, palette)
+    tool_icon, icon_fg, _icon_bg = _tool_visual(call.name, palette)
     header: list[ft.Control] = [
         ft.Container(
-            width=24,
-            height=24,
-            border_radius=6,
-            bgcolor=icon_bg,
+            width=20,
+            height=20,
             alignment=ft.Alignment.CENTER,
-            content=ft.Icon(tool_icon, size=13, color=icon_fg),
+            content=ft.Icon(tool_icon, size=15, color=icon_fg),
         )
     ]
     if call.name == contracts.ToolName.SUBAGENT:
@@ -650,8 +649,8 @@ def ToolCallView(call: ToolCall, palette: Palette, preview_chars: int, divided: 
             else "transparent",
             on_hover=hover,
             on_click=lambda _e: _open_tool_detail(call, palette),
-            padding=ft.Padding.symmetric(horizontal=4, vertical=3.5),
-            border_radius=8,
+            padding=ft.Padding.symmetric(horizontal=6, vertical=4),
+            border_radius=7,
             animate=HOVER_ANIM,
             ink=True,
             tooltip="View tool details",
@@ -678,12 +677,12 @@ def ToolCallView(call: ToolCall, palette: Palette, preview_chars: int, divided: 
                 bgcolor=ft.Colors.with_opacity(0.09, palette.red),
                 border_radius=7,
                 padding=ft.Padding.symmetric(horizontal=10, vertical=7),
-                margin=ft.Margin.only(left=34, top=2),
+                margin=ft.Margin.only(left=30, top=2),
             )
         )
     return ft.Container(
         content=ft.Column(body, spacing=8, tight=True),
-        padding=ft.Padding.symmetric(horizontal=10, vertical=7),
+        padding=ft.Padding.symmetric(horizontal=8, vertical=5),
         border=(
             ft.Border.only(top=ft.BorderSide(width=1, color=palette.border)) if divided else None
         ),
@@ -706,7 +705,7 @@ def _group_mix(calls: list[ToolCall]) -> str:
 
 
 def _tool_detail_title(call: ToolCall, palette: Palette) -> ft.Row:
-    tool_icon, icon_fg, icon_bg = _tool_visual(call.name, palette)
+    tool_icon, icon_fg, _icon_bg = _tool_visual(call.name, palette)
     if call.name == contracts.ToolName.SUBAGENT:
         title = str(call.args.get("description") or "Delegated task")
         subtitle = f"{call.args.get('agent') or 'explore'} · delegated task"
@@ -716,20 +715,20 @@ def _tool_detail_title(call: ToolCall, palette: Palette) -> ft.Row:
     return ft.Row(
         [
             ft.Container(
-                width=30,
-                height=30,
-                border_radius=8,
-                bgcolor=icon_bg,
+                width=24,
+                height=24,
                 alignment=ft.Alignment.CENTER,
-                content=ft.Icon(tool_icon, size=16, color=icon_fg),
+                content=ft.Icon(tool_icon, size=18, color=icon_fg),
             ),
             ft.Column(
                 [
                     ft.Text(
                         title,
-                        size=palette.fs(16),
-                        weight=ft.FontWeight.W_700,
+                        size=palette.fs(16.5),
+                        weight=ft.FontWeight.W_600,
                         color=palette.text,
+                        font_family=DISPLAY_FONT,
+                        font_family_fallback=DISPLAY_FONT_FALLBACK,
                         max_lines=1,
                         overflow=ft.TextOverflow.ELLIPSIS,
                         style=ft.TextStyle(letter_spacing=-0.2),
@@ -833,26 +832,19 @@ def _open_tool_detail(call: ToolCall, palette: Palette) -> None:
 def ToolGroupView(group: ToolGroup, palette: Palette, preview_chars: int):
     if not group.calls:
         return ft.Container()
-    card_bg = palette.surface if palette.is_dark else palette.surface_raised
-    cards: list[ft.Control] = [
-        ft.Container(
-            content=ToolCallView(
-                call,
-                palette,
-                preview_chars,
-                False,
-                key=call.id or f"call{index}",  # pyright: ignore[reportCallIssue]
-            ),
-            bgcolor=card_bg,
-            border=ft.Border.all(1, palette.border),
-            border_radius=RADIUS_CARD,
-            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+    rows: list[ft.Control] = [
+        ToolCallView(
+            call,
+            palette,
+            preview_chars,
+            index > 0,
+            key=call.id or f"call{index}",  # pyright: ignore[reportCallIssue]
         )
         for index, call in enumerate(group.calls)
     ]
-    if len(cards) == 1:
-        return cards[0]
-    return ft.Column(cards, spacing=8, tight=True)
+    if len(rows) == 1:
+        return rows[0]
+    return ft.Column(rows, spacing=0, tight=True)
 
 
 def _split_turn(
@@ -1012,24 +1004,10 @@ def _duration_pill(
         if waiting
         else (palette.accent if active else palette.text_tertiary)
     )
-    bg = (
-        ft.Colors.with_opacity(0.12, palette.yellow)
-        if waiting
-        else (
-            palette.accent_soft
-            if active
-            else (
-                palette.surface_raised if palette.is_dark else palette.code_bg
-            )
-        )
-    )
     return ft.Container(
         data="work-fold-duration",
         content=ft.Text(
             format_elapsed(seconds),
-            size=palette.fs(11),
-            weight=ft.FontWeight.W_500,
-            font_family=MONO_FONT,
             style=mono_style(
                 palette,
                 size=11,
@@ -1037,9 +1015,7 @@ def _duration_pill(
                 color=fg,
             ),
         ),
-        bgcolor=bg,
-        border_radius=5,
-        padding=ft.Padding.symmetric(horizontal=6, vertical=1.5),
+        padding=ft.Padding.symmetric(horizontal=2),
     )
 
 
@@ -1347,7 +1323,7 @@ def WorkFoldView(
                             content=ft.Icon(
                                 ft.Icons.EXPAND_LESS,
                                 size=15,
-                                color=palette.accent,
+                                color=(palette.text if rail_active else palette.text_secondary),
                             ),
                         ),
                         ft.Text(
@@ -1482,6 +1458,17 @@ def AssistantTurnView(
             )
         )
     if answer_segment is not None:
+        if body:
+            # Flat hairline separating the work thread (thinking + tools) from
+            # the final answer so the two parts read apart at a glance.
+            body.append(
+                ft.Container(
+                    data="work-answer-divider",
+                    height=1,
+                    bgcolor=palette.border,
+                    margin=ft.Margin.only(top=2, bottom=2),
+                )
+            )
         body.append(
             SegmentView(
                 answer_segment,
@@ -1500,7 +1487,9 @@ def AssistantTurnView(
                         size=palette.fs(12.5),
                         weight=ft.FontWeight.W_600,
                         color=palette.text_secondary,
-                        style=ft.TextStyle(letter_spacing=-0.15),
+                        font_family=DISPLAY_FONT,
+                        font_family_fallback=DISPLAY_FONT_FALLBACK,
+                        style=ft.TextStyle(letter_spacing=-0.1),
                     ),
                     *body,
                 ],
@@ -1541,9 +1530,8 @@ def _pending_user_message(text: str, palette: Palette) -> ft.Control:
                     tight=True,
                 ),
                 bgcolor=palette.accent_soft,
-                border=ft.Border.all(1, ft.Colors.with_opacity(0.22, palette.accent)),
                 border_radius=RADIUS_CARD,
-                padding=ft.Padding.symmetric(horizontal=15, vertical=10),
+                padding=ft.Padding.symmetric(horizontal=14, vertical=10),
                 max_width=600,
                 opacity=0.72,
                 tooltip="Queued for the next turn",
@@ -1568,9 +1556,8 @@ def ItemView(item: UserItem | NoteItem, palette: Palette):
                         selectable=True,
                     ),
                     bgcolor=palette.accent_soft,
-                    border=ft.Border.all(1, ft.Colors.with_opacity(0.22, palette.accent)),
                     border_radius=RADIUS_CARD,
-                    padding=ft.Padding.symmetric(horizontal=15, vertical=10),
+                    padding=ft.Padding.symmetric(horizontal=14, vertical=10),
                     max_width=600,
                 )
             ],
@@ -1581,23 +1568,16 @@ def ItemView(item: UserItem | NoteItem, palette: Palette):
     # a flat left-accented strip; short notices stay a borderless tonal pill.
     if "\n" in item.text or len(item.text) > 100:
         return ft.Container(
-            content=ft.Row(
-                [
-                    ft.Container(width=2.5, bgcolor=palette.border_strong),
-                    ft.Container(
-                        content=ft.Text(
-                            item.text,
-                            size=palette.fs(12),
-                            color=palette.text_secondary,
-                            style=ft.TextStyle(height=1.55),
-                            selectable=True,
-                        ),
-                        padding=ft.Padding.symmetric(horizontal=14, vertical=10),
-                        expand=True,
-                    ),
-                ],
-                spacing=0,
-                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+            content=ft.Container(
+                content=ft.Text(
+                    item.text,
+                    size=palette.fs(12),
+                    color=palette.text_secondary,
+                    style=ft.TextStyle(height=1.55),
+                    selectable=True,
+                ),
+                border=ft.Border.only(left=ft.BorderSide(2.5, palette.border_strong)),
+                padding=ft.Padding.symmetric(horizontal=14, vertical=10),
             ),
             bgcolor=palette.surface_raised,
             border=ft.Border.all(1, palette.border),
@@ -1688,7 +1668,9 @@ def EmptyStateView(
                                 size=palette.fs(22),
                                 weight=ft.FontWeight.W_600,
                                 color=palette.text,
-                                style=ft.TextStyle(letter_spacing=-0.35, height=1.2),
+                                font_family=DISPLAY_FONT,
+                                font_family_fallback=DISPLAY_FONT_FALLBACK,
+                                style=ft.TextStyle(letter_spacing=-0.3, height=1.2),
                             ),
                         ],
                         spacing=12,
@@ -1754,7 +1736,9 @@ def EmptyStateView(
                                 size=palette.fs(22),
                                 weight=ft.FontWeight.W_600,
                                 color=palette.text,
-                                style=ft.TextStyle(letter_spacing=-0.35, height=1.2),
+                                font_family=DISPLAY_FONT,
+                                font_family_fallback=DISPLAY_FONT_FALLBACK,
+                                style=ft.TextStyle(letter_spacing=-0.3, height=1.2),
                             ),
                         ],
                         spacing=12,
@@ -1788,11 +1772,13 @@ def EmptyStateView(
         padding=ft.Padding.symmetric(horizontal=24, vertical=32),
         content=ft.Text(
             BRAND_TAGLINE,
-            size=palette.fs(25),
+            size=palette.fs(26),
             weight=ft.FontWeight.W_600,
             color=palette.text,
             text_align=ft.TextAlign.CENTER,
-            style=ft.TextStyle(letter_spacing=-0.35, height=1.2),
+            font_family=DISPLAY_FONT,
+            font_family_fallback=DISPLAY_FONT_FALLBACK,
+            style=ft.TextStyle(letter_spacing=-0.3, height=1.2),
         ),
     )
 

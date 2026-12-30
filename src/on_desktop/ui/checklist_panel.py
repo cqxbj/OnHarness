@@ -65,7 +65,7 @@ def ChecklistTrigger(
         ),
         ft.Text(
             "Checklist",
-            size=palette.fs(11.5),
+            size=palette.fs(12.5),
             weight=ft.FontWeight.W_600,
             color=palette.text,
         ),
@@ -139,7 +139,7 @@ def ChecklistPanel(
     )
     all_done = total > 0 and completed == total
     rows: list[ft.Control] = []
-    line_height = round(17 * palette.font_scale)
+    line_height = round(18 * palette.font_scale)
     estimated_height = 0
     for index, item in enumerate(checklist):
         content = item.content
@@ -171,29 +171,40 @@ def ChecklistPanel(
             text_color = palette.text_secondary
             decoration = None
             weight = ft.FontWeight.W_400
-        wrapped_lines = max(1, (len(content) + 37) // 38)
-        estimated_height += wrapped_lines * line_height + (6 if index else 0)
+        wrapped_lines = max(1, (len(content) + 36) // 37)
+        estimated_height += wrapped_lines * line_height + 10 + (3 if index else 0)
         rows.append(
-            ft.Row(
-                [
-                    ft.Container(
-                        content=icon,
-                        padding=ft.Padding.only(top=1.5),
-                    ),
-                    ft.Text(
-                        content,
-                        size=palette.fs(12),
-                        color=text_color,
-                        weight=weight,
-                        style=(
-                            ft.TextStyle(decoration=decoration) if decoration is not None else None
+            ft.Container(
+                content=ft.Row(
+                    [
+                        ft.Container(
+                            content=icon,
+                            padding=ft.Padding.only(top=1),
                         ),
-                        expand=True,
-                    ),
-                ],
-                spacing=8,
-                tight=True,
-                vertical_alignment=ft.CrossAxisAlignment.START,
+                        ft.Text(
+                            content,
+                            size=palette.fs(12.5),
+                            color=text_color,
+                            weight=weight,
+                            style=(
+                                ft.TextStyle(decoration=decoration, height=1.4)
+                                if decoration is not None
+                                else ft.TextStyle(height=1.4)
+                            ),
+                            expand=True,
+                        ),
+                    ],
+                    spacing=8,
+                    tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.START,
+                ),
+                bgcolor=(
+                    palette.accent_soft
+                    if status == contracts.ChecklistStatus.IN_PROGRESS
+                    else None
+                ),
+                border_radius=7,
+                padding=ft.Padding.symmetric(horizontal=8, vertical=5),
             )
         )
     header_controls: list[ft.Control] = [
@@ -204,7 +215,7 @@ def ChecklistPanel(
         ),
         ft.Text(
             "Checklist",
-            size=palette.fs(11.5),
+            size=palette.fs(12.5),
             weight=ft.FontWeight.W_600,
             color=palette.text,
         ),
@@ -239,13 +250,21 @@ def ChecklistPanel(
             )
         )
     list_height = 220 if estimated_height > 220 else None
+    if not rows:
+        rows.append(
+            ft.Text(
+                "No steps yet.",
+                size=palette.fs(12),
+                color=palette.text_secondary,
+            )
+        )
     return ft.Container(
         data="checklist-panel",
-        width=min(380, content_width),
-        bgcolor=palette.surface_raised if palette.is_dark else palette.surface,
-        border=ft.Border.all(1, palette.border_strong),
+        width=min(370, content_width),
+        bgcolor=palette.surface,
+        border=ft.Border.all(1, palette.border),
         border_radius=12,
-        padding=ft.Padding.symmetric(horizontal=12, vertical=9),
+        padding=ft.Padding.symmetric(horizontal=12, vertical=10),
         shadow=popover_shadow(palette),
         content=ft.Column(
             [
@@ -257,7 +276,7 @@ def ChecklistPanel(
                 ft.Divider(height=1, thickness=1, color=palette.border),
                 ft.Column(
                     rows,
-                    spacing=6,
+                    spacing=3,
                     tight=True,
                     scroll=ft.ScrollMode.AUTO,
                     height=list_height,

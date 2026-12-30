@@ -29,6 +29,8 @@ from .settings_kit import (
     text_field,
 )
 from .theme import (
+    DISPLAY_FONT,
+    DISPLAY_FONT_FALLBACK,
     MONO_FONT,
     Palette,
     mono_style,
@@ -309,9 +311,11 @@ def build_connection_dialog(
                     badge_host,
                     ft.Text(
                         f"Edit {existing_name}" if existing_name else "Add connection",
-                        size=palette.fs(15),
+                        size=palette.fs(15.5),
                         weight=ft.FontWeight.W_600,
                         color=palette.text,
+                        font_family=DISPLAY_FONT,
+                        font_family_fallback=DISPLAY_FONT_FALLBACK,
                         style=ft.TextStyle(letter_spacing=-0.2),
                     ),
                 ],
@@ -350,6 +354,7 @@ def build_connection_dialog(
         data="Cancel",
         height=30,
         padding=ft.Padding.symmetric(horizontal=13),
+        border=ft.Border.all(1, palette.border),
         border_radius=8,
         alignment=ft.Alignment.CENTER,
         ink=True,
@@ -390,12 +395,13 @@ def build_connection_dialog(
     dialog = ft.AlertDialog(
         modal=False,
         bgcolor=palette.surface,
+        elevation=0,
         shape=ft.RoundedRectangleBorder(
-            radius=14,
-            side=ft.BorderSide(1, palette.border_strong),
+            radius=12,
+            side=ft.BorderSide(1, palette.border),
         ),
         actions_padding=0,
-        content_padding=ft.Padding.all(22),
+        content_padding=ft.Padding.all(20),
         content=ft.Container(
             width=480,
             content=ft.Column(
@@ -551,7 +557,7 @@ def ConnectionsPanel(
         rows: list[ft.Control] = []
         for index, item in enumerate(connections):
             if index:
-                rows.append(list_divider(palette, indent=60))
+                rows.append(list_divider(palette, indent=52))
             item_name = str(item.name)
             item_provider = str(item.provider or "custom")
             is_default = bool(item.is_default)
@@ -580,7 +586,12 @@ def ConnectionsPanel(
 
             header_left = ft.Row(
                 [
-                    provider_badge(item_provider, palette, size=32),
+                    ft.Container(
+                        width=24,
+                        height=24,
+                        alignment=ft.Alignment.CENTER,
+                        content=provider_logo(item_provider, palette, size=20),
+                    ),
                     ft.Column(
                         [
                             ft.Row(
@@ -800,7 +811,7 @@ def ConnectionsPanel(
                                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                             ),
                             ft.Container(
-                                padding=ft.Padding.only(left=44),
+                                padding=ft.Padding.only(left=36),
                                 content=ft.Row(
                                     [model_group],
                                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
