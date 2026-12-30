@@ -10,6 +10,8 @@ import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from on_core.views import ToolName
+
 from ..actions.tools import Tool
 from ..primitives import persistence as _persistence
 from ..primitives.persistence import ROOT_NOT_OBJECT_ERROR, load_json_mapping, write_json
@@ -28,7 +30,7 @@ from .permissions import (
 
 # A lightweight placeholder tool descriptor used for shell rule preview.
 _PREVIEW_SHELL_TOOL = Tool(
-    name="shell",
+    name=ToolName.SHELL,
     description="preview",
     parameters={},
     capability=ToolCapability.EXEC,

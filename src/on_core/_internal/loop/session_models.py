@@ -18,7 +18,7 @@ from ..input.messages import (
     user_message,
 )
 from ..state.checklist import ChecklistItemInternal, parse_checklist_items
-from ..state.types import ChatMessage, ToolCall
+from ..state.types import ChatMessage, MessageRole, ToolCall
 
 __all__ = [
     "ARCHIVE_VERSION",
@@ -137,7 +137,7 @@ def decode_archive(raw: Mapping[str, object]) -> SessionArchive:
     if not isinstance(raw_messages, list) or not raw_messages:
         raise SessionArchiveError("messages must be a non-empty list")
     messages = tuple(_decode_message(item, index) for index, item in enumerate(raw_messages))
-    if messages[0].get("role") != "system":
+    if messages[0].get("role") != MessageRole.SYSTEM:
         raise SessionArchiveError("messages[0] must be the system prompt")
     _validate_message_sequence(messages)
 
@@ -179,12 +179,12 @@ def _decode_message(value: object, index: int) -> ChatMessage:
     role = value.get("role")
     content = value.get("content")
 
-    if role in ("system", "user"):
+    if role in (MessageRole.SYSTEM, MessageRole.USER):
         if not isinstance(content, str):
             raise SessionArchiveError(f"{where}.content must be a string")
-        return system_message(content) if role == "system" else user_message(content)
+        return system_message(content) if role == MessageRole.SYSTEM else user_message(content)
 
-    if role == "assistant":
+    if role == MessageRole.ASSISTANT:
         if content is not None and not isinstance(content, str):
             raise SessionArchiveError(f"{where}.content must be a string or null")
         raw_calls = value.get("tool_calls")
@@ -201,7 +201,7 @@ def _decode_message(value: object, index: int) -> ChatMessage:
             raise SessionArchiveError(f"{where}.reasoning_content must be a string")
         return assistant_message(content, tool_calls=calls, reasoning_content=reasoning)
 
-    if role == "tool":
+    if role == MessageRole.TOOL:
         call_id = value.get("tool_call_id")
         if call_id is not None and not isinstance(call_id, str):
             raise SessionArchiveError(f"{where}.tool_call_id must be a string or null")
@@ -237,9 +237,9 @@ def _validate_message_sequence(messages: tuple[ChatMessage, ...]) -> None:
     for index, message in enumerate(messages[1:], start=1):
         role = message.get("role")
         where = f"messages[{index}]"
-        if role == "system":
+        if role == MessageRole.SYSTEM:
             raise SessionArchiveError(f"{where}: system prompt may only appear at index 0")
-        if role == "tool":
+        if role == MessageRole.TOOL:
             if not pending:
                 raise SessionArchiveError(f"{where}: tool result has no preceding tool call")
             try:
@@ -252,7 +252,7 @@ def _validate_message_sequence(messages: tuple[ChatMessage, ...]) -> None:
 
         if pending:
             raise SessionArchiveError(f"{where}: assistant tool calls have no matching results")
-        if role == "assistant":
+        if role == MessageRole.ASSISTANT:
             calls = message.get("tool_calls") or []
             pending = [call.get("id") for call in calls]
 

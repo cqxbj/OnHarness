@@ -15,7 +15,7 @@ import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Literal
+from enum import StrEnum
 
 __all__ = [
     "TaskCancelStatus",
@@ -25,8 +25,18 @@ __all__ = [
     "TaskStatus",
 ]
 
-TaskStatus = Literal["running", "done", "failed", "cancelled"]
-TaskCancelStatus = Literal["cancelled", "finished", "missing"]
+
+class TaskStatus(StrEnum):
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class TaskCancelStatus(StrEnum):
+    CANCELLED = "cancelled"
+    FINISHED = "finished"
+    MISSING = "missing"
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,7 +68,7 @@ class _TaskEntry:
     kind: str
     label: str
     started_at: float
-    status: TaskStatus = "running"
+    status: TaskStatus = TaskStatus.RUNNING
     output: str = ""
     finished_at: float = 0.0
     delivered: bool = False
@@ -216,11 +226,11 @@ class TaskRegistry:
         if entry is not None:
             self._mark_cancelled(entry, current=None)
             self._emit_change()
-            return "cancelled", _to_result(entry)
+            return TaskCancelStatus.CANCELLED, _to_result(entry)
         finished = self._undelivered.get(task_id)
         if finished is not None:
-            return "finished", _to_result(finished)
-        return "missing", None
+            return TaskCancelStatus.FINISHED, _to_result(finished)
+        return TaskCancelStatus.MISSING, None
 
     def cancel_all_nowait(self) -> None:
         """Synchronously cancel all running tasks and drop undelivered results."""
@@ -261,7 +271,7 @@ class TaskRegistry:
     def _mark_cancelled(
         self, entry: _TaskEntry, *, current: asyncio.Task[object] | None
     ) -> None:
-        entry.status = "cancelled"
+        entry.status = TaskStatus.CANCELLED
         entry.output = "Cancelled."
         entry.finished_at = time.time()
         entry.delivered = True
@@ -288,19 +298,19 @@ class TaskRegistry:
         try:
             try:
                 output = await runner()
-                status: TaskStatus = "done"
+                status: TaskStatus = TaskStatus.DONE
             except asyncio.CancelledError:
                 output = "Cancelled."
-                status = "cancelled"
+                status = TaskStatus.CANCELLED
             except Exception as exc:  # noqa: BLE001 - normalized to failed task
                 output = str(exc) or type(exc).__name__
-                status = "failed"
+                status = TaskStatus.FAILED
         finally:
             await _run_cleanup(entry)
         self._finish(entry, status, output)
 
     def _finish(self, entry: _TaskEntry, status: TaskStatus, output: str) -> None:
-        if entry.status != "running":
+        if entry.status != TaskStatus.RUNNING:
             return
         entry.status = status
         entry.output = output

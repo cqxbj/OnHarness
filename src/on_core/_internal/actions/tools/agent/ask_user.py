@@ -6,10 +6,12 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from on_core.views import ToolName
+
 from ....state.types import ToolCapability
 from .._base import SessionToolView, Tool, ToolMode
 
-ASK_USER_TOOL_NAME = "ask_user"
+ASK_USER_TOOL_NAME = ToolName.ASK_USER
 
 
 @dataclass(frozen=True, slots=True)

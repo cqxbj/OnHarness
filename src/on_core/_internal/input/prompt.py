@@ -7,6 +7,8 @@ from pathlib import Path
 from string import Template
 from typing import TYPE_CHECKING
 
+from on_core.views import ChecklistStatus
+
 from ..state.checklist import ChecklistItemInternal
 from .messages import Messages, format_context_capacity
 
@@ -246,7 +248,7 @@ def render_agent_status(
     if agent.description:
         lines.append(f"description: {agent.description}")
     if checklist:
-        completed = sum(1 for item in checklist if item.status == "completed")
+        completed = sum(1 for item in checklist if item.status == ChecklistStatus.COMPLETED)
         lines.append(f"checklist ({completed}/{len(checklist)} completed):")
         lines.extend(
             f"{index}. [{item.status}] {item.content}"

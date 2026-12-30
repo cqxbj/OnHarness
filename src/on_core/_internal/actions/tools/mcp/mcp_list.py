@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from on_core.views import ToolName
+
 from ....state.types import ToolCapability
 from .._base import SessionToolView, Tool, ToolMode
 
-MCP_LIST_TOOL_NAME = "mcp_list"
+MCP_LIST_TOOL_NAME = ToolName.MCP_LIST
 
 
 def _clean(value: str | None) -> str | None:

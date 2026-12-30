@@ -31,7 +31,9 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from ..state.types import ApprovalMode, ToolCapability, ToolPermission
+from on_core.views import ToolName
+
+from ..state.types import ApprovalMode, PermissionStage, ToolCapability, ToolPermission
 
 CONFIG_ACTIONS: tuple[ToolPermission, ...] = (
     ToolPermission.DENY,
@@ -401,7 +403,7 @@ def decide_permission(
             ToolPermission.DENY,
             f"tool '{tool.name}' is disabled for this session",
             "feature.web_disabled",
-            stage="feature_gate",
+            stage=PermissionStage.FEATURE_GATE,
         )
 
     # Step 2: read-only tools always run after feature checks.
@@ -410,7 +412,7 @@ def decide_permission(
             ToolPermission.ALLOW,
             "read-only tool",
             "default.read",
-            stage="mode_default",
+            stage=PermissionStage.MODE_DEFAULT,
         )
 
     # Step 3: plan mode is strictly read-only.
@@ -419,7 +421,7 @@ def decide_permission(
             ToolPermission.DENY,
             f"tool '{tool.name}' is not available in plan mode. Switch to build to make changes.",
             "mode.plan_readonly",
-            stage="mode_gate",
+            stage=PermissionStage.MODE_GATE,
         )
 
     # Step 4: non-READ tools require an active OS shell sandbox (fail-closed).
@@ -432,7 +434,7 @@ def decide_permission(
                 f"({detail}). Only plan mode is available."
             ),
             "sandbox.required",
-            stage="sandbox_gate",
+            stage=PermissionStage.SANDBOX_GATE,
         )
 
     # Step 5: file write tools are workspace-only.
@@ -443,7 +445,7 @@ def decide_permission(
                 ToolPermission.DENY,
                 f"target path '{invalid_arg}' is missing or invalid",
                 "workspace.invalid_target",
-                stage="workspace_gate",
+                stage=PermissionStage.WORKSPACE_GATE,
             )
         workspace_root = _resolve_workspace_root(workspace, resolved=workspace_is_resolved)
         if workspace_root is None:
@@ -451,7 +453,7 @@ def decide_permission(
                 ToolPermission.DENY,
                 "workspace path is invalid or unavailable",
                 "workspace.invalid_target",
-                stage="workspace_gate",
+                stage=PermissionStage.WORKSPACE_GATE,
             )
         if not all(path.is_relative_to(workspace_root) for path in file_paths):
             return PermissionDecision(
@@ -461,18 +463,18 @@ def decide_permission(
                     f"({workspace_root}). Use shell if you must modify files outside."
                 ),
                 "workspace.outside",
-                stage="workspace_gate",
+                stage=PermissionStage.WORKSPACE_GATE,
             )
 
     # Step 6: shell rules & build defaults.
-    if tool.name == "shell":
+    if tool.name == ToolName.SHELL:
         raw_cmd = args.get("command")
         if not isinstance(raw_cmd, str) or not raw_cmd.strip():
             return PermissionDecision(
                 ToolPermission.DENY,
                 "shell command is missing",
                 "default.shell_missing_command",
-                stage="mode_default",
+                stage=PermissionStage.MODE_DEFAULT,
             )
         hit = _match_shell_rule(raw_cmd, shell_rules)
         if hit is not None:
@@ -481,13 +483,13 @@ def decide_permission(
                 action,
                 f"configured shell rule {action.value}: {hit.pattern}",
                 f"shell.{action.value}",
-                stage="rule",
+                stage=PermissionStage.RULE,
             )
         return PermissionDecision(
             ToolPermission.ALLOW,
             "allowed in build mode",
             "mode.build_allow",
-            stage="mode_default",
+            stage=PermissionStage.MODE_DEFAULT,
         )
 
     if tool.capability is ToolCapability.WRITE:
@@ -495,20 +497,20 @@ def decide_permission(
             ToolPermission.ALLOW,
             "write tool",
             "default.write",
-            stage="mode_default",
+            stage=PermissionStage.MODE_DEFAULT,
         )
 
-    if tool.name == "mcp_call":
+    if tool.name == ToolName.MCP_CALL:
         return PermissionDecision(
             ToolPermission.ALLOW,
             "enabled MCP server",
             "default.mcp_enabled",
-            stage="mode_default",
+            stage=PermissionStage.MODE_DEFAULT,
         )
 
     return PermissionDecision(
         ToolPermission.CONFIRM,
         "exec tool requires confirmation",
         "default.exec",
-        stage="mode_default",
+        stage=PermissionStage.MODE_DEFAULT,
     )

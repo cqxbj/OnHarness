@@ -22,6 +22,8 @@ from openai import (
 )
 from openai.types.chat import ChatCompletionChunk
 
+from on_core.views import ProviderId, ReasoningEffort
+
 from ...version import DISPLAY_VERSION
 from ..primitives.persistence import sanitize_utf8_text, sanitize_utf8_value
 from ..state.config import PROVIDER_CHOICES, ConnectionInternal, infer_provider_id
@@ -265,18 +267,20 @@ class _ProviderTransport:
 
 _DEFAULT_TRANSPORT = _ProviderTransport(send_effort_none=False)
 _PROVIDER_TRANSPORTS: dict[str, _ProviderTransport] = {
-    "opencode": _ProviderTransport(
+    ProviderId.OPENCODE: _ProviderTransport(
         build_headers=lambda: {
             "x-opencode-session": uuid.uuid4().hex,
         },
     ),
-    "deepseek": _ProviderTransport(
+    ProviderId.DEEPSEEK: _ProviderTransport(
         build_extra_body=lambda effort: {
-            "thinking": {"type": "disabled" if effort == "none" else "enabled"}
+            "thinking": {
+                "type": "disabled" if effort == ReasoningEffort.NONE else "enabled"
+            }
         },
     ),
-    "openai": _ProviderTransport(),
-    "custom": _DEFAULT_TRANSPORT,
+    ProviderId.OPENAI: _ProviderTransport(),
+    ProviderId.CUSTOM: _DEFAULT_TRANSPORT,
 }
 
 
@@ -561,7 +565,7 @@ async def fetch_connection_usage(
         if connection.provider in PROVIDER_CHOICES
         else infer_provider_id(connection.base_url)
     )
-    if provider_id != "opencode":
+    if provider_id != ProviderId.OPENCODE:
         return None
 
     api_key = connection.api_key.strip()
@@ -626,10 +630,12 @@ async def list_connection_models(
         response.raise_for_status()
         payload: object = response.json()
 
-    if provider_id == "opencode":
+    if provider_id == ProviderId.OPENCODE:
         models = parse_opencode_models(payload)
     else:
-        models = parse_openai_models(payload, filter_non_chat=(provider_id == "openai"))
+        models = parse_openai_models(
+            payload, filter_non_chat=(provider_id == ProviderId.OPENAI)
+        )
     _MODEL_CATALOG_CACHE[cache_key] = models
     return models
 
@@ -840,7 +846,7 @@ class LLMClient:
             if self._transport.build_extra_body is not None:
                 kwargs["extra_body"] = self._transport.build_extra_body(reasoning_effort)
             if self._supports_reasoning_effort and (
-                reasoning_effort != "none" or self._transport.send_effort_none
+                reasoning_effort != ReasoningEffort.NONE or self._transport.send_effort_none
             ):
                 kwargs["reasoning_effort"] = reasoning_effort
             if tools:

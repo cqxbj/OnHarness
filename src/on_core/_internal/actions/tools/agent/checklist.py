@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from on_core.views import ChecklistStatus
+
 from ....state.checklist import (
     CHECKLIST_MAX_CONTENT_CHARS,
     CHECKLIST_MAX_ITEMS,
@@ -50,7 +52,7 @@ CHECKLIST_TOOL = Tool(
                         },
                         "status": {
                             "type": "string",
-                            "enum": ["pending", "in_progress", "completed"],
+                            "enum": [s.value for s in ChecklistStatus],
                         },
                     },
                     "required": ["content", "status"],

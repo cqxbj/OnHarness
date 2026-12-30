@@ -6,6 +6,8 @@ import asyncio
 import threading
 from pathlib import Path
 
+from on_core.views import ToolName
+
 from ....state.constants import READ_DEFAULT_LIMIT
 from ....state.types import ToolCapability
 from .._base import MAX_OUTPUT_CHARS, Tool, ToolMode, absolute_path
@@ -184,8 +186,10 @@ def _read_directory(target: Path, offset: int, limit: int) -> str:
     return "\n".join(body)
 
 
+READ_TOOL_NAME = ToolName.READ
+
 READ_TOOL = Tool(
-    name="read",
+    name=READ_TOOL_NAME,
     description=(
         "Inspect a file (`line: content`) or list a directory (non-recursive; "
         "may read outside cwd). Prefer over shell cat/head/tail/ls."

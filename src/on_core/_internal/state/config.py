@@ -7,6 +7,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlparse
 
+from on_core.views import ProviderId
+
 from ..primitives.persistence import load_json_mapping, write_json
 from .constants import (
     COMPACT_PERCENT_DEFAULT,
@@ -28,28 +30,28 @@ class ProviderPresetInternal:
 
 PROVIDER_PRESETS: tuple[ProviderPresetInternal, ...] = (
     ProviderPresetInternal(
-        id="opencode",
+        id=ProviderId.OPENCODE,
         label="OpenCode Go",
         base_url="https://opencode.ai/inference/go/openai/v1",
         model_hint="deepseek-v4.1-flash",
         host_suffix="opencode.ai",
     ),
     ProviderPresetInternal(
-        id="deepseek",
+        id=ProviderId.DEEPSEEK,
         label="DeepSeek",
         base_url="https://api.deepseek.com",
         model_hint="deepseek-flash",
         host_suffix="deepseek.com",
     ),
     ProviderPresetInternal(
-        id="openai",
+        id=ProviderId.OPENAI,
         label="OpenAI",
         base_url="https://api.openai.com/v1",
         model_hint="gpt-5",
         host_suffix="openai.com",
     ),
     ProviderPresetInternal(
-        id="custom",
+        id=ProviderId.CUSTOM,
         label="Custom",
         base_url="",
         model_hint="model-name",
@@ -64,16 +66,16 @@ def infer_provider_id(base_url: str) -> str:
     """Infer a provider preset id from a base URL (empty defaults to OpenAI)."""
     url = base_url.strip()
     if not url:
-        return "openai"
+        return ProviderId.OPENAI
     try:
         host = (urlparse(url).hostname or "").lower()
     except ValueError:
-        return "custom"
+        return ProviderId.CUSTOM
     for preset in PROVIDER_PRESETS:
         suffix = preset.host_suffix
         if suffix and (host == suffix or host.endswith(f".{suffix}")):
             return preset.id
-    return "custom"
+    return ProviderId.CUSTOM
 
 
 def validate_context_window(value: object) -> int:
@@ -93,7 +95,7 @@ class ConnectionInternal:
     """One named OpenAI-compatible LLM endpoint with its own default model and window."""
 
     name: str
-    provider: str = "custom"
+    provider: str = ProviderId.CUSTOM
     base_url: str = ""
     api_key: str = ""
     default_model: str = ""

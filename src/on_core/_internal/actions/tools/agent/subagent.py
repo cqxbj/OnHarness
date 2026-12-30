@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from on_core.views import ToolName
+
 from ....state.types import DEFAULT_SUBAGENT_DESCRIPTIONS, ToolCapability
 from .._base import SessionToolView, Tool, ToolMode
 
 # Owned by the tool layer; other modules import this instead of defining a copy.
-SUBAGENT_TOOL_NAME = "subagent"
+SUBAGENT_TOOL_NAME = ToolName.SUBAGENT
 _SUBAGENT_MODES = (ToolMode.PARALLEL, ToolMode.BACKGROUND)
 
 _SUBAGENT_NAMES = tuple(DEFAULT_SUBAGENT_DESCRIPTIONS)

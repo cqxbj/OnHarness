@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import time
 
-from ....primitives.tasks import TaskResult
+from on_core.views import ToolName
+
+from ....primitives.tasks import TaskCancelStatus, TaskResult, TaskStatus
 from ....state.types import ToolCapability
 from .._base import SessionToolView, Tool, ToolMode
 
-MANAGE_TASKS_TOOL_NAME = "manage_tasks"
+MANAGE_TASKS_TOOL_NAME = ToolName.MANAGE_TASKS
 _LABEL_LIMIT = 100
 
 
@@ -36,7 +38,7 @@ def _format_task_list(items: tuple[TaskResult, ...]) -> str:
     for item in items:
         elapsed = _elapsed_seconds(item)
         label = _short_label(item.label)
-        if item.status == "running":
+        if item.status == TaskStatus.RUNNING:
             lines.append(f"- {item.id} [{item.kind}] running ({elapsed}s) — {label}")
         else:
             lines.append(
@@ -49,7 +51,7 @@ def _format_task_list(items: tuple[TaskResult, ...]) -> str:
 def _format_task_result(item: TaskResult) -> str:
     elapsed = _elapsed_seconds(item)
     label = _short_label(item.label)
-    if item.status == "running":
+    if item.status == TaskStatus.RUNNING:
         return (
             f"Background task {item.id} ({item.kind}) is still running "
             f"({elapsed}s): {label}\nIt will report automatically when finished."
@@ -86,14 +88,14 @@ async def manage_tasks(
 
     if cancel:
         outcome, result = registry.cancel(task_id)
-        if outcome == "cancelled" and result is not None:
+        if outcome == TaskCancelStatus.CANCELLED and result is not None:
             if view.on_task_claimed is not None:
                 view.on_task_claimed(task_id)
             return (
                 f"Cancelled background task {task_id} ({result.kind}): "
                 f"{_short_label(result.label)}."
             )
-        if outcome == "finished" and result is not None:
+        if outcome == TaskCancelStatus.FINISHED and result is not None:
             elapsed = _elapsed_seconds(result)
             return (
                 f"Background task {task_id} ({result.kind}) already finished with "
@@ -105,7 +107,7 @@ async def manage_tasks(
     result = registry.query(task_id)
     if result is None:
         return _missing_task_error(task_id)
-    if result.status != "running" and view.on_task_claimed is not None:
+    if result.status != TaskStatus.RUNNING and view.on_task_claimed is not None:
         view.on_task_claimed(task_id)
     return _format_task_result(result)
 

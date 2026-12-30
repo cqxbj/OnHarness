@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from on_core.views import ToolName
+
 from ....state.types import ToolCapability
 from .._base import Tool, ToolMode
 from ._fetch import fetch_page
@@ -46,8 +48,10 @@ async def fetch_web_page(
     return "\n".join(lines)
 
 
+WEB_FETCH_TOOL_NAME = ToolName.WEB_FETCH
+
 WEB_FETCH_TOOL = Tool(
-    name="web_fetch",
+    name=WEB_FETCH_TOOL_NAME,
     description=(
         "Fetch one public http(s) URL as bounded Markdown (no private hosts, "
         "JS, PDFs, or images)."

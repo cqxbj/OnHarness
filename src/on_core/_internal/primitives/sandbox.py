@@ -24,6 +24,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from on_core.views import SandboxBackend
+
 from . import _sandbox_linux as _linux
 from . import _sandbox_macos as _macos
 from . import _sandbox_windows as _windows
@@ -66,12 +68,16 @@ def _probe_platform() -> tuple[SandboxStatus, str | None]:
     # --- macOS: Seatbelt (/usr/bin/sandbox-exec) ---
     if sys.platform == "darwin":
         ok, reason, exe = _macos.probe_seatbelt()
-        return SandboxStatus(enabled=ok, backend="seatbelt" if ok else "", reason=reason), exe
+        return SandboxStatus(
+            enabled=ok, backend=SandboxBackend.SEATBELT if ok else "", reason=reason
+        ), exe
 
     # --- Linux: Bubblewrap (bwrap) ---
     if sys.platform.startswith("linux"):
         ok, reason, exe = _linux.probe_bwrap()
-        return SandboxStatus(enabled=ok, backend="bwrap" if ok else "", reason=reason), exe
+        return SandboxStatus(
+            enabled=ok, backend=SandboxBackend.BWRAP if ok else "", reason=reason
+        ), exe
 
     # --- Windows: MXC ProcessContainer (wxc-exec.exe) ---
     if sys.platform == "win32":
@@ -79,7 +85,7 @@ def _probe_platform() -> tuple[SandboxStatus, str | None]:
         return (
             SandboxStatus(
                 enabled=ok,
-                backend="mxc" if ok else "",
+                backend=SandboxBackend.MXC if ok else "",
                 reason=reason,
                 installable=installable,
             ),

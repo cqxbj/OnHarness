@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import IO, Literal, cast
+from typing import IO, cast
 
 import anyio
 import httpx2
@@ -21,18 +21,13 @@ from mcp.client.stdio import DEFAULT_INHERITED_ENV_VARS, stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared import exceptions as mcp_exceptions
 
+from on_core.views import McpServerState, McpTransport
+
 from ..primitives.persistence import ROOT_NOT_OBJECT_ERROR, load_json_mapping, write_json
 from ..primitives.shell_env import shell_environment
 from ..state.constants import format_tool_error
 
-McpTransport = Literal["stdio", "streamable_http", "sse"]
-McpServerState = Literal["disabled", "connecting", "connected", "error"]
-
-MCP_TRANSPORT_CHOICES: tuple[McpTransport, ...] = (
-    "stdio",
-    "streamable_http",
-    "sse",
-)
+MCP_TRANSPORT_CHOICES: tuple[McpTransport, ...] = tuple(McpTransport)
 MCP_TIMEOUT_DEFAULT = 60.0
 MCP_TIMEOUT_MAX = 600.0
 MCP_CONNECT_TIMEOUT_DEFAULT = 15.0
@@ -60,7 +55,7 @@ class McpServerInternal:
             raise ValueError("MCP server name must be a non-empty string")
         if self.transport not in MCP_TRANSPORT_CHOICES:
             raise ValueError(f"unknown MCP transport '{self.transport}'")
-        if self.transport == "stdio":
+        if self.transport == McpTransport.STDIO:
             if not self.command.strip():
                 raise ValueError(f"stdio MCP server '{self.name}' requires command")
         else:
@@ -139,17 +134,17 @@ def _parse_server(name: str, raw: object) -> McpServerInternal:
         if command and url:
             raise ValueError("specify either command or url, not both")
         if command:
-            transport: McpTransport = "stdio"
+            transport: McpTransport = McpTransport.STDIO
         elif url:
-            transport = "streamable_http"
+            transport = McpTransport.STREAMABLE_HTTP
         else:
             raise ValueError("requires command (stdio) or url (http/sse)")
-    elif raw_transport in ("http", "streamable_http", "streamable-http"):
-        transport = "streamable_http"
-    elif raw_transport == "stdio":
-        transport = "stdio"
-    elif raw_transport == "sse":
-        transport = "sse"
+    elif raw_transport in ("http", McpTransport.STREAMABLE_HTTP, "streamable-http"):
+        transport = McpTransport.STREAMABLE_HTTP
+    elif raw_transport == McpTransport.STDIO:
+        transport = McpTransport.STDIO
+    elif raw_transport == McpTransport.SSE:
+        transport = McpTransport.SSE
     else:
         raise ValueError(f"unsupported transport {raw_transport!r}")
 
@@ -244,15 +239,16 @@ def parse_mcp_server_spec(spec: Mapping[str, object]) -> McpServerInternal:
     if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)):
         raise ValueError("'timeout_s' must be a number")
 
+    is_stdio = transport == McpTransport.STDIO
     return McpServerInternal(
         name=str(spec.get("name", "")).strip(),
         transport=transport,
-        command=str(spec.get("command", "")).strip() if transport == "stdio" else "",
-        args=args if transport == "stdio" else (),
-        env=_parse_pairs(spec.get("env"), "env") if transport == "stdio" else (),
-        cwd=cwd if transport == "stdio" else None,
-        url=str(spec.get("url", "")).strip() if transport != "stdio" else "",
-        headers=(_parse_pairs(spec.get("headers"), "headers") if transport != "stdio" else ()),
+        command=str(spec.get("command", "")).strip() if is_stdio else "",
+        args=args if is_stdio else (),
+        env=_parse_pairs(spec.get("env"), "env") if is_stdio else (),
+        cwd=cwd if is_stdio else None,
+        url=str(spec.get("url", "")).strip() if not is_stdio else "",
+        headers=(_parse_pairs(spec.get("headers"), "headers") if not is_stdio else ()),
         enabled=bool(spec.get("enabled", False)),
         timeout_s=float(raw_timeout),
     )
@@ -283,7 +279,7 @@ def parse_mcp_config_mapping(
 def _serialize_mcp_server(cfg: McpServerInternal) -> dict[str, object]:
     """Serialize one validated MCP server into its ``mcpServers`` entry."""
     entry: dict[str, object] = {"transport": cfg.transport}
-    if cfg.transport == "stdio":
+    if cfg.transport == McpTransport.STDIO:
         entry["command"] = cfg.command
         if cfg.args:
             entry["args"] = list(cfg.args)
@@ -579,7 +575,9 @@ class _ServerConnection:
 
     def __init__(self, config: McpServerInternal) -> None:
         self.config = config
-        self.state: McpServerState = "disabled" if not config.enabled else "connecting"
+        self.state: McpServerState = (
+            McpServerState.DISABLED if not config.enabled else McpServerState.CONNECTING
+        )
         self.error = ""
         self.discovered: tuple[mcp_types.Tool, ...] = ()
         self._session: ClientSession | None = None
@@ -591,7 +589,7 @@ class _ServerConnection:
     def _is_alive(self) -> bool:
         return (
             self._session is not None
-            and self.state == "connected"
+            and self.state == McpServerState.CONNECTED
             and (self._owner_task is None or not self._owner_task.done())
         )
 
@@ -610,15 +608,15 @@ class _ServerConnection:
 
     async def connect(self) -> None:
         if not self.config.enabled:
-            self.state = "disabled"
+            self.state = McpServerState.DISABLED
             return
-        self.state = "connecting"
+        self.state = McpServerState.CONNECTING
         self.error = ""
         self._owner_task = asyncio.create_task(self._run())
         try:
             await asyncio.wait_for(self._ready.wait(), timeout=self.config.connect_timeout_s)
         except TimeoutError:
-            self.state = "error"
+            self.state = McpServerState.ERROR
             self.error = f"Timed out connecting after {self.config.connect_timeout_s:g}s"
             await self.close()
         except BaseException:
@@ -629,7 +627,7 @@ class _ServerConnection:
         errlog: IO[str] | None = None
         try:
             async with AsyncExitStack() as stack:
-                if self.config.transport == "stdio":
+                if self.config.transport == McpTransport.STDIO:
                     base_env = _build_stdio_env(await shell_environment(), self.config.env)
                     params = StdioServerParameters(
                         command=self.config.command,
@@ -643,7 +641,7 @@ class _ServerConnection:
                     read, write = await stack.enter_async_context(
                         stdio_client(params, errlog=errlog)
                     )
-                elif self.config.transport == "streamable_http":
+                elif self.config.transport == McpTransport.STREAMABLE_HTTP:
                     http_client = httpx2.AsyncClient(
                         headers=dict(self.config.headers) or None,
                         timeout=httpx2.Timeout(
@@ -689,13 +687,13 @@ class _ServerConnection:
 
                 self._session = session
                 self.discovered = tuple(sorted(discovered, key=lambda t: t.name))
-                self.state = "connected"
+                self.state = McpServerState.CONNECTED
                 self._ready.set()
                 await self._stop.wait()
         except asyncio.CancelledError:
             if not self._ready.is_set():
-                if self.state != "error":
-                    self.state = "error"
+                if self.state != McpServerState.ERROR:
+                    self.state = McpServerState.ERROR
                     self.error = "Connection cancelled"
                 self._ready.set()
             raise
@@ -918,7 +916,7 @@ class McpManager:
                             )
                             for t in conn.discovered
                         )
-                        if conn.state == "connected"
+                        if conn.state == McpServerState.CONNECTED
                         else ()
                     ),
                     error=conn.error,
@@ -929,7 +927,11 @@ class McpManager:
             McpServerStatus(
                 name=cfg.name,
                 transport=cfg.transport,
-                state="disabled" if not cfg.enabled else "connecting",
+                state=(
+                    McpServerState.DISABLED
+                    if not cfg.enabled
+                    else McpServerState.CONNECTING
+                ),
             )
             for cfg in self._configs
         )
@@ -949,14 +951,14 @@ class McpManager:
         connected = [
             self._connections[name]
             for name in sorted(self._connections)
-            if self._connections[name].state == "connected"
+            if self._connections[name].state == McpServerState.CONNECTED
         ]
         if not connected:
             return "No MCP servers are currently connected."
 
         if server is not None:
             target = self._connections.get(server)
-            if target is None or target.state != "connected":
+            if target is None or target.state != McpServerState.CONNECTED:
                 available = ", ".join(c.config.name for c in connected)
                 return (
                     f"Error: MCP server '{server}' is not connected. Connected servers: {available}"
@@ -1013,7 +1015,9 @@ class McpManager:
         """Invoke ``tool`` on connected MCP ``server`` and return text output."""
         conn = self._connections.get(server)
         if conn is None:
-            connected = sorted(n for n, c in self._connections.items() if c.state == "connected")
+            connected = sorted(
+                n for n, c in self._connections.items() if c.state == McpServerState.CONNECTED
+            )
             hint = f" Connected servers: {', '.join(connected)}" if connected else ""
             return f"Error: unknown MCP server '{server}'.{hint}"
         if not conn._is_alive() and not await conn.reconnect():
@@ -1043,7 +1047,7 @@ class McpManager:
 
         for name in sorted(connections):
             conn = connections[name]
-            if conn.state == "error" and conn.error:
+            if conn.state == McpServerState.ERROR and conn.error:
                 warnings.append(f"MCP server '{name}': {conn.error}")
 
         self._warnings = tuple(warnings)

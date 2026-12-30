@@ -11,6 +11,8 @@ from pathlib import Path
 
 import yaml
 
+from on_core.views import SkillScope
+
 from ..primitives import persistence as _persistence
 from ..primitives.confined_fs import (
     FileTooLargeError,
@@ -23,8 +25,8 @@ from ..primitives.persistence import write_text as _write_text
 from .constants import MAX_OUTPUT_CHARS, READ_DEFAULT_LIMIT
 
 SKILL_FILENAME = "SKILL.md"
-SKILL_SCOPE_USER = "user"
-SKILL_SCOPE_PROJECT = "project"
+SKILL_SCOPE_USER = SkillScope.USER
+SKILL_SCOPE_PROJECT = SkillScope.PROJECT
 PROJECT_SKILLS_PATH = Path(".on-harness") / "skills"
 SKILL_STRUCTURE_MAX_ENTRIES = 100
 SKILL_STRUCTURE_MAX_DEPTH = 4

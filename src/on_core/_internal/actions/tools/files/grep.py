@@ -10,6 +10,8 @@ import threading
 from collections.abc import Iterator
 from pathlib import Path
 
+from on_core.views import ToolName
+
 from ....state.types import ToolCapability
 from .._base import Tool, ToolMode, absolute_path
 from ._lines import (
@@ -301,8 +303,10 @@ async def run_grep(
     return text
 
 
+GREP_TOOL_NAME = ToolName.GREP
+
 GREP_TOOL = Tool(
-    name="grep",
+    name=GREP_TOOL_NAME,
     description=(
         "Search text inside files; returns `Line N: text` grouped by file. "
         "Prefer over shell grep/rg."

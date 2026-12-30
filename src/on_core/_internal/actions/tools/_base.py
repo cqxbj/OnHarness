@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
 from uuid import uuid4
@@ -20,7 +20,7 @@ _SAFE_TOKEN_RE = re.compile(r"[^A-Za-z0-9_-]+")
 ToolFunc = Callable[..., Awaitable[str]]
 
 
-class ToolMode(str, Enum):
+class ToolMode(StrEnum):
     """Execution mode for one tool call.
 
     A tool declares ``modes`` with its default first:

@@ -13,7 +13,6 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import fields, is_dataclass, replace
 from pathlib import Path
-from typing import Literal
 
 from . import _internal, events, views
 from . import version as _version
@@ -344,7 +343,7 @@ class Engine:
         )
         self._unsubscribe_memory_changes = _memory.subscribe_changes(
             paths.memories_dir,
-            lambda: self._emit_change("memories"),
+            lambda: self._emit_change(views.SettingsDomain.MEMORIES),
         )
         self._mcp = _mcp.McpManager(config_path=paths.mcp_path)
         self._hooks = _HookDispatcher()
@@ -355,7 +354,7 @@ class Engine:
             mcp_manager=self._mcp,
         )
         self._sessions: dict[str, Session] = {}
-        self._state: Literal["created", "running", "terminated"] = "created"
+        self._state: views.EngineState = views.EngineState.CREATED
         self._lifecycle_lock = asyncio.Lock()
         self._shutdown_complete = False
 
@@ -367,12 +366,12 @@ class Engine:
         previous = self._last_config
         self._last_config = updated
         if updated.compact_at_percent != previous.compact_at_percent:
-            self._emit_change("config")
+            self._emit_change(views.SettingsDomain.CONFIG)
         if (
             updated.connections != previous.connections
             or updated.default_connection != previous.default_connection
         ):
-            self._emit_change("connections")
+            self._emit_change(views.SettingsDomain.CONNECTIONS)
 
     def subscribe(self, listener: Callable[[views.SettingsDomain], None]) -> Callable[[], None]:
         """Subscribe to settings/domain change notifications.
@@ -400,9 +399,9 @@ class Engine:
                 pass
 
     def _require_running(self) -> None:
-        if self._state == "terminated":
+        if self._state == views.EngineState.TERMINATED:
             raise RuntimeError("Engine is terminated")
-        if self._state != "running":
+        if self._state != views.EngineState.RUNNING:
             raise RuntimeError("Engine is not running; await engine.start() first")
 
     def _mutation_scope_allows(self, scope: str) -> bool:
@@ -454,7 +453,7 @@ class Engine:
         Only supported on Windows; raises ``RuntimeError`` on other platforms.
         """
         sb = await asyncio.to_thread(_sandbox.install_windows_sandbox, on_progress=on_progress)
-        self._emit_change("permissions")
+        self._emit_change(views.SettingsDomain.PERMISSIONS)
         return views.SandboxStatusOutput(
             enabled=sb.enabled,
             backend=sb.backend,
@@ -512,9 +511,9 @@ class Engine:
             ``tuple[str, ...]`` of non-fatal startup warnings (empty when clean).
         """
         async with self._lifecycle_lock:
-            if self._state == "terminated":
+            if self._state == views.EngineState.TERMINATED:
                 raise RuntimeError("Engine is terminated")
-            if self._state == "running":
+            if self._state == views.EngineState.RUNNING:
                 return ()
             perm_warnings = _permissions_store.ensure_and_load_permissions(
                 self._paths.permissions_path
@@ -523,7 +522,7 @@ class Engine:
             sb = await asyncio.to_thread(_sandbox.sandbox_status)
             sb_warn = _sandbox.sandbox_warning(sb) if include_sandbox_warning else ""
             sandbox_warnings = (sb_warn,) if sb_warn else ()
-            if self._state == "terminated":
+            if self._state == views.EngineState.TERMINATED:
                 raise RuntimeError("Engine is terminated")
             try:
                 mcp_warnings = await self._mcp.start()
@@ -533,13 +532,13 @@ class Engine:
                 except Exception:  # noqa: BLE001 - best-effort startup rollback
                     pass
                 raise
-            if self._state == "terminated":
+            if self._state == views.EngineState.TERMINATED:
                 try:
                     await self._mcp.close()
                 except Exception:  # noqa: BLE001 - best-effort shutdown rollback
                     pass
                 raise RuntimeError("Engine is terminated")
-            self._state = "running"
+            self._state = views.EngineState.RUNNING
             return (*sandbox_warnings, *perm_warnings, *memory_warnings, *mcp_warnings)
 
     async def shutdown(self) -> None:
@@ -552,7 +551,7 @@ class Engine:
         :class:`Session` handles become inert closed tombstones and are
         detached from this engine; frontends should drop those references.
         """
-        self._state = "terminated"
+        self._state = views.EngineState.TERMINATED
         async with self._lifecycle_lock:
             if self._shutdown_complete:
                 return
@@ -1089,7 +1088,7 @@ class Engine:
             self._paths.permissions_path,
             _spec_mapping(shell_rules),  # type: ignore[arg-type]
         )
-        self._emit_change("permissions")
+        self._emit_change(views.SettingsDomain.PERMISSIONS)
 
     def reset_permissions(self) -> None:
         """Reset shell permission rules to built-in defaults.
@@ -1106,7 +1105,7 @@ class Engine:
         """
         self._ensure_mutation_allowed(_LIVE_RULES_SCOPE, "reset permissions")
         _permissions_store.reset_permissions_shell(self._paths.permissions_path)
-        self._emit_change("permissions")
+        self._emit_change(views.SettingsDomain.PERMISSIONS)
 
     def reload_permissions(self) -> tuple[str, ...]:
         """Re-read ``permissions.json`` from disk and return any warnings.
@@ -1123,7 +1122,7 @@ class Engine:
         """
         self._ensure_mutation_allowed(_LIVE_RULES_SCOPE, "reload permissions")
         warnings = _permissions_store.reload_permissions_file(self._paths.permissions_path)
-        self._emit_change("permissions")
+        self._emit_change(views.SettingsDomain.PERMISSIONS)
         return warnings
 
     def preview_shell_permission(
@@ -1245,7 +1244,7 @@ class Engine:
         """
         self._ensure_mutation_allowed(_LIVE_SKILLS_SCOPE, "reload skills")
         warnings = _skills.reload_skills(workspace, directory=self._paths.skills_dir)
-        self._emit_change("skills")
+        self._emit_change(views.SettingsDomain.SKILLS)
         return warnings
 
     def save_skill(
@@ -1281,7 +1280,7 @@ class Engine:
             workspace=workspace,
             directory=self._paths.skills_dir,
         )
-        self._emit_change("skills")
+        self._emit_change(views.SettingsDomain.SKILLS)
 
     def delete_skill(
         self,
@@ -1316,7 +1315,7 @@ class Engine:
             workspace=workspace,
             directory=self._paths.skills_dir,
         )
-        self._emit_change("skills")
+        self._emit_change(views.SettingsDomain.SKILLS)
 
     # -- memories --------------------------------------------------------
 
@@ -1389,7 +1388,7 @@ class Engine:
             self._paths.memories_dir,
             workspaces=self._memory_workspaces(workspace, workspaces),
         )
-        self._emit_change("memories")
+        self._emit_change(views.SettingsDomain.MEMORIES)
         return warnings
 
     def save_memory(
@@ -1540,7 +1539,7 @@ class Engine:
         warnings = await self._mcp.save_server_spec(
             _spec_mapping(server), existing_name=existing_name
         )
-        self._emit_change("mcp")
+        self._emit_change(views.SettingsDomain.MCP)
         return warnings
 
     async def set_mcp_server_enabled(self, server_name: str, enabled: bool) -> tuple[str, ...]:
@@ -1557,7 +1556,7 @@ class Engine:
         """
         self._ensure_mutation_allowed(_SERVICE_IDLE_SCOPE, "change MCP servers")
         warnings = await self._mcp.toggle_server(server_name, enabled)
-        self._emit_change("mcp")
+        self._emit_change(views.SettingsDomain.MCP)
         return warnings
 
     async def delete_mcp_server(self, server_name: str) -> tuple[str, ...]:
@@ -1574,7 +1573,7 @@ class Engine:
         """
         self._ensure_mutation_allowed(_SERVICE_IDLE_SCOPE, "change MCP servers")
         warnings = await self._mcp.delete_server(server_name)
-        self._emit_change("mcp")
+        self._emit_change(views.SettingsDomain.MCP)
         return warnings
 
     async def reload_mcp(self) -> tuple[str, ...]:
@@ -1590,13 +1589,13 @@ class Engine:
         """
         self._ensure_mutation_allowed(_SERVICE_IDLE_SCOPE, "reload MCP servers")
         warnings = await self._mcp.reload()
-        self._emit_change("mcp")
+        self._emit_change(views.SettingsDomain.MCP)
         return warnings
 
     # -- hooks -----------------------------------------------------------
 
     def _require_hook_mutable(self) -> None:
-        if self._state == "terminated":
+        if self._state == views.EngineState.TERMINATED:
             raise RuntimeError("Engine is terminated")
 
     def hook_events(self) -> tuple[views.HookEventOutput, ...]:

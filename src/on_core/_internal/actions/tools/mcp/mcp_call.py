@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from on_core.views import ToolName
+
 from ....state.types import ToolCapability
 from .._base import SessionToolView, Tool, ToolMode
 
-MCP_CALL_TOOL_NAME = "mcp_call"
+MCP_CALL_TOOL_NAME = ToolName.MCP_CALL
 _MCP_CALL_MODES = (ToolMode.SERIAL, ToolMode.PARALLEL)
 
 

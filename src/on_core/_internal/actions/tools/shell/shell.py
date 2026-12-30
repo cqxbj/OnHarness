@@ -7,6 +7,8 @@ paths are bound into the per-session tool function.
 
 from __future__ import annotations
 
+from on_core.views import ToolName
+
 from ....state.types import ToolCapability
 from .._base import SessionToolView, Tool, ToolMode, spill_file_path
 from ._executor import ShellResult, run_local_shell
@@ -146,7 +148,7 @@ async def run_shell(
     return formatted
 
 
-SHELL_TOOL_NAME = "shell"
+SHELL_TOOL_NAME = ToolName.SHELL
 
 SHELL_TOOL = Tool(
     name=SHELL_TOOL_NAME,

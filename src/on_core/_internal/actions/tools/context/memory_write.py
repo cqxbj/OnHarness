@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from on_core.views import MemoryWriteAction, ToolName
+
 from ....state import memory as _memory
 from ....state.constants import (
     MEMORY_CONTENT_MAX_CHARS,
@@ -12,7 +14,7 @@ from ....state.memory import MemoryKind, format_memory_entry
 from ....state.types import ToolCapability
 from .._base import SessionToolView, Tool, ToolMode
 
-MEMORY_WRITE_TOOL_NAME = "memory_write"
+MEMORY_WRITE_TOOL_NAME = ToolName.MEMORY_WRITE
 
 
 def _require_id(memory_id: object, action: str) -> str:
@@ -39,7 +41,7 @@ async def memory_write(
         raise ValueError("action must be a string")
     normalized_action = action.strip().lower()
 
-    if normalized_action == "create":
+    if normalized_action == MemoryWriteAction.CREATE:
         if id is not None:
             raise ValueError("id is only valid for update or delete")
         if content is None:
@@ -58,10 +60,10 @@ async def memory_write(
             return f"Created memory {format_memory_entry(entry)}"
         return f"Memory already exists {format_memory_entry(entry)}. No changes were made."
 
-    if normalized_action == "update":
+    if normalized_action == MemoryWriteAction.UPDATE:
         if scope is not None:
             raise ValueError("scope is only valid for create and cannot be changed")
-        memory_id = _require_id(id, "update")
+        memory_id = _require_id(id, MemoryWriteAction.UPDATE)
         spec = {}
         if content is not None:
             spec["content"] = content
@@ -74,10 +76,10 @@ async def memory_write(
         entry = _memory.update_agent(memory_dir, memory_id, spec, view.workspace)
         return f"Updated memory {format_memory_entry(entry)}"
 
-    if normalized_action == "delete":
+    if normalized_action == MemoryWriteAction.DELETE:
         if scope is not None or content is not None or kind is not None or tags is not None:
             raise ValueError("scope, content, kind, and tags are not valid for delete")
-        memory_id = _require_id(id, "delete")
+        memory_id = _require_id(id, MemoryWriteAction.DELETE)
         entry = _memory.delete_agent(memory_dir, memory_id, view.workspace)
         return f"Deleted memory {format_memory_entry(entry)}"
 
@@ -96,7 +98,7 @@ MEMORY_WRITE_TOOL = Tool(
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["create", "update", "delete"],
+                "enum": [a.value for a in MemoryWriteAction],
             },
             "scope": {
                 "type": "string",

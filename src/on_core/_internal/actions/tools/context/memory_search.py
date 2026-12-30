@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from on_core.views import ToolName
+
 from ....state import memory as _memory
 from ....state.constants import MEMORY_SEARCH_MAX_RESULTS
 from ....state.memory import format_memory_entry
 from ....state.types import ToolCapability
 from .._base import SessionToolView, Tool, ToolMode
 
-MEMORY_SEARCH_TOOL_NAME = "memory_search"
+MEMORY_SEARCH_TOOL_NAME = ToolName.MEMORY_SEARCH
 
 
 async def memory_search(

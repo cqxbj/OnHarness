@@ -16,6 +16,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from uuid import uuid4
 
+from on_core.views import ConfirmDecision
+
 from ...events import ToolCallSessionEvent, ToolResultSessionEvent
 from ..actions.tools import SessionToolView, Tool, ToolMode, spill_file_path
 from ..guards.hooks import HookDispatcher, PostToolUseHookEvent, PreToolUseHookEvent
@@ -29,7 +31,7 @@ from ..input.messages import Messages, append_tool_result
 from ..primitives.persistence import sanitize_utf8_text
 from ..primitives.sandbox import sandbox_status
 from ..state.constants import PARALLEL_TOOL_MAX, format_tool_error, is_tool_error
-from ..state.types import ApprovalMode, ToolCall, ToolPermission
+from ..state.types import ApprovalMode, PermissionStage, ToolCall, ToolPermission
 from . import session_store as store
 from .session_bridge import SessionBridge
 
@@ -324,7 +326,14 @@ async def process_one_tool_call(
     return tool_call_id, result
 
 
-_DIRECT_DENY_STAGES = frozenset({"feature_gate", "mode_gate", "sandbox_gate", "workspace_gate"})
+_DIRECT_DENY_STAGES = frozenset(
+    {
+        PermissionStage.FEATURE_GATE,
+        PermissionStage.MODE_GATE,
+        PermissionStage.SANDBOX_GATE,
+        PermissionStage.WORKSPACE_GATE,
+    }
+)
 
 
 def _format_deny(tool_name: str, decision: PermissionDecision) -> str:
@@ -379,7 +388,7 @@ async def authorize_tool_call(
             )
         except Exception as exc:
             return f"Error: {type(exc).__name__}: {exc}"
-        if user_choice is True or user_choice == "allow_once":
+        if user_choice is True or user_choice == ConfirmDecision.ALLOW_ONCE:
             latest = _decide_current_permission(
                 session, tool, tool_args, approval_mode=approval_mode
             )

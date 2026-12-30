@@ -185,9 +185,9 @@ class Session:
         return self._session_orchestrator.busy
 
     def _require_started(self) -> None:
-        if self._state == "closed":
+        if self._state == views.SessionState.CLOSED:
             raise RuntimeError("Session is closed")
-        if self._state != "started":
+        if self._state != views.SessionState.STARTED:
             raise RuntimeError("Session must be started before running turns")
 
     def _require_turn_ready(self) -> None:
@@ -196,7 +196,7 @@ class Session:
             raise RuntimeError("Session is busy; wait for the current operation to complete")
 
     def _require_mutable(self) -> None:
-        if self._state == "closed":
+        if self._state == views.SessionState.CLOSED:
             raise RuntimeError("Session is closed")
 
     # -- lifecycle -------------------------------------------------------
@@ -299,9 +299,9 @@ class Session:
             ``default_if_no_answer`` with ``timed_out: true``, local commands
             go to core.
         """
-        if self._state == "closed":
+        if self._state == views.SessionState.CLOSED:
             raise RuntimeError("Session is closed")
-        if self._state == "started":
+        if self._state == views.SessionState.STARTED:
             raise RuntimeError("Session is already started")
         confirm_adapter = _adapt_confirm(on_confirm)
         confirm_fallback = (
@@ -327,7 +327,7 @@ class Session:
 
     async def close(self) -> None:
         """Stop session hooks, detach the bridge, and release the provider client (idempotent)."""
-        if self._state == "closed":
+        if self._state == views.SessionState.CLOSED:
             return
         detach = self._detach
         self._detach = None
@@ -386,7 +386,7 @@ class Session:
             state=self._state,
             busy=self.busy,
             pending_inputs=self._session_orchestrator.pending_inputs,
-            settings_editable=self._state != "closed" and workspace_available,
+            settings_editable=self._state != views.SessionState.CLOSED and workspace_available,
             model_configured=self._session_orchestrator.model_configured,
             workspace_available=workspace_available,
         )

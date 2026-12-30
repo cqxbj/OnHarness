@@ -40,7 +40,7 @@ from ..input.prompt import COMPACTION_PROMPT, step_budget_notice
 from ..input.tool_schemas import build_tool_schemas
 from ..model.llm import LLMClient
 from ..state.checklist import ChecklistCheckpointTracker
-from ..state.types import ApprovalMode
+from ..state.types import ApprovalMode, FinishReason, MessageRole
 from .session_bridge import SessionBridge
 from .tool_dispatch import process_tool_calls
 
@@ -185,7 +185,7 @@ async def run_turn(
             # Only length/content_filter are truncations; all other replies
             # follow the normal store-and-continue path below.
             tool_calls = assistant_message.get("tool_calls") or []
-            if finish_reason in ("length", "content_filter"):
+            if finish_reason in (FinishReason.LENGTH, FinishReason.CONTENT_FILTER):
                 # Both reasons cut the reply short. The messages layer repairs
                 # the message before storing it; the returned text still shows
                 # what the model managed to produce.
@@ -194,7 +194,7 @@ async def run_turn(
 
                 # Reason-specific notice, appended to the returned answer only
                 # (never stored in history).
-                if finish_reason == "length":
+                if finish_reason == FinishReason.LENGTH:
                     detail = (
                         "Response was cut off by the provider's output "
                         "limit; the tool calls it was emitting were "
@@ -253,7 +253,7 @@ async def run_turn(
             notices = [notice for notice in (budget_notice, checklist_notice) if notice]
             if notices and messages.messages:
                 last_msg = messages.messages[-1]
-                if last_msg["role"] == "tool":
+                if last_msg["role"] == MessageRole.TOOL:
                     content = last_msg["content"]
                     appended = "\n\n".join(notices)
                     last_msg["content"] = f"{content}\n\n{appended}" if content else appended

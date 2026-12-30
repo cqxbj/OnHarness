@@ -6,6 +6,8 @@ import asyncio
 import atexit
 from concurrent.futures import ThreadPoolExecutor
 
+from on_core.views import ToolName
+
 from ....state.types import ToolCapability
 from .._base import Tool, ToolMode
 from ._search import MAX_RESULTS, SEARCH_TIMEOUT_SECONDS, search
@@ -45,8 +47,10 @@ async def run_web_search(query: str, max_results: int = WEB_SEARCH_DEFAULT_RESUL
         raise TimeoutError(f"web search timed out after {WEB_SEARCH_WALL_TIMEOUT_S:g}s") from exc
 
 
+WEB_SEARCH_TOOL_NAME = ToolName.WEB_SEARCH
+
 WEB_SEARCH_TOOL = Tool(
-    name="web_search",
+    name=WEB_SEARCH_TOOL_NAME,
     description=(
         "Search public web (title, URL, snippet; use web_fetch for full page). "
         "Cite source URLs."

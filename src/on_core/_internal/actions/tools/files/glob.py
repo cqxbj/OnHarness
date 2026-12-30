@@ -8,6 +8,8 @@ import os
 import threading
 from pathlib import Path
 
+from on_core.views import ToolName
+
 from ....state.types import ToolCapability
 from .._base import Tool, ToolMode, absolute_path
 
@@ -174,8 +176,10 @@ async def run_glob(
     return text
 
 
+GLOB_TOOL_NAME = ToolName.GLOB
+
 GLOB_TOOL = Tool(
-    name="glob",
+    name=GLOB_TOOL_NAME,
     description=(
         "Find files by name/path glob (files only; use grep for content). "
         "Prefer over shell find/ls."

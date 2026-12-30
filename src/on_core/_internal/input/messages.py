@@ -12,9 +12,13 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from on_core.views import ReasoningEffort
+
 from ..state.types import (
     AssistantMessage,
     ChatMessage,
+    FinishReason,
+    MessageRole,
     SystemMessage,
     ToolCall,
     ToolMessage,
@@ -177,7 +181,7 @@ def _is_agent_status_message(message: ChatMessage) -> bool:
     """Whether a message is the per-turn environment/policy metadata."""
     content = message.get("content")
     return (
-        message.get("role") == "user"
+        message.get("role") == MessageRole.USER
         and isinstance(content, str)
         and content.startswith(f"{AGENT_STATUS_HEADER}\n")
         and content.endswith(f"\n{AGENT_STATUS_FOOTER}")
@@ -511,14 +515,14 @@ async def summarize_messages(
     # pair together so compaction cannot drop the policy metadata.
     if _is_agent_status_message(messages[start]) and start > 0:
         previous = messages[start - 1]
-        if previous.get("role") == "user" and not _is_agent_status_message(previous):
+        if previous.get("role") == MessageRole.USER and not _is_agent_status_message(previous):
             start -= 1
 
-    if messages[start].get("role") == "tool":
-        while start > 0 and messages[start].get("role") == "tool":
+    if messages[start].get("role") == MessageRole.TOOL:
+        while start > 0 and messages[start].get("role") == MessageRole.TOOL:
             start -= 1
         head = messages[start]
-        if not (head["role"] == "assistant" and head.get("tool_calls")):
+        if not (head["role"] == MessageRole.ASSISTANT and head.get("tool_calls")):
             # Malformed history: summarize everything rather than orphan results.
             start = len(messages)
 
@@ -537,17 +541,17 @@ async def summarize_messages(
             # Utility request: no tools and no thinking. The prompt controls
             # length; a fixed max_tokens could silently truncate the summary.
             assistant_message, _, finish_reason = await client.chat(
-                "none",
+                ReasoningEffort.NONE,
                 [
-                    {"role": "system", "content": compaction_prompt},
+                    {"role": MessageRole.SYSTEM, "content": compaction_prompt},
                     {
-                        "role": "user",
+                        "role": MessageRole.USER,
                         "content": _summary_transcript(candidates, tool_char_limit=tool_limit),
                     },
                 ],
                 tools=None,
             )
-            if finish_reason in ("length", "content_filter"):
+            if finish_reason in (FinishReason.LENGTH, FinishReason.CONTENT_FILTER):
                 return CompactionInternal(error=f"incomplete summary ({finish_reason})")
             summary = (assistant_message.get("content") or "").strip()
             break
@@ -589,7 +593,7 @@ def _summary_transcript(
         if _is_agent_status_message(msg):
             continue
         item: dict[str, object] = {k: v for k, v in msg.items() if k != "reasoning_content"}
-        if item.get("role") == "tool" and isinstance(item.get("content"), str):
+        if item.get("role") == MessageRole.TOOL and isinstance(item.get("content"), str):
             item["content"] = _trim_tool_content(item["content"], tool_char_limit)
         slim.append(item)
     return json.dumps(slim, ensure_ascii=False, separators=(",", ":"))
@@ -606,7 +610,7 @@ def _is_summary_message(message: ChatMessage) -> bool:
     """Whether a message is the synthetic summary from an earlier compaction."""
     content = message.get("content")
     return (
-        message.get("role") == "user"
+        message.get("role") == MessageRole.USER
         and isinstance(content, str)
         and content.startswith(SUMMARY_HEADER)
     )

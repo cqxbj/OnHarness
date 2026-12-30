@@ -1,14 +1,20 @@
-"""Shared leaf data contracts used across layers (pure stdlib).
+"""Shared leaf data contracts used across layers (pure stdlib + on_core.views).
 
-Contains wire-level message TypedDicts and tool/approval enumerations so
+Contains wire-level message TypedDicts and Core-internal enumerations so
 ``model``, ``actions``, ``input``, ``guards``, and ``loop`` can all depend
-downward on ``state`` without cross-layer cycles.
+downward on ``state`` without cross-layer cycles. Cross-boundary contract enums
+live once in ``on_core.views`` and are re-exported here where convenient.
 """
 
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 from typing import Literal, NotRequired, TypedDict
+
+from on_core.views import ApprovalMode, PermissionAction
+
+# Internal alias keeping existing callers/tests working with one single enum.
+ToolPermission = PermissionAction
 
 # ---------------------------------------------------------------------------
 # OpenAI chat-completions wire-level message shapes
@@ -52,27 +58,54 @@ class ToolMessage(TypedDict):
 ChatMessage = SystemMessage | UserMessage | AssistantMessage | ToolMessage
 
 # ---------------------------------------------------------------------------
-# Approval modes, tool capabilities, and subagent defaults
+# Core-internal enumerations and subagent defaults
 # ---------------------------------------------------------------------------
 
 
-class ApprovalMode(str, Enum):
-    PLAN = "plan"
-    BUILD = "build"
-
-
-class ToolCapability(str, Enum):
+class ToolCapability(StrEnum):
     READ = "read"
     WRITE = "write"
     EXEC = "exec"
 
 
-class ToolPermission(str, Enum):
-    ALLOW = "allow"
-    CONFIRM = "confirm"
-    DENY = "deny"
+class MessageRole(StrEnum):
+    SYSTEM = "system"
+    USER = "user"
+    ASSISTANT = "assistant"
+    TOOL = "tool"
+
+
+class FinishReason(StrEnum):
+    LENGTH = "length"
+    CONTENT_FILTER = "content_filter"
+
+
+class PermissionStage(StrEnum):
+    FEATURE_GATE = "feature_gate"
+    MODE_DEFAULT = "mode_default"
+    MODE_GATE = "mode_gate"
+    SANDBOX_GATE = "sandbox_gate"
+    WORKSPACE_GATE = "workspace_gate"
+    RULE = "rule"
 
 
 DEFAULT_SUBAGENT_DESCRIPTIONS: dict[str, str] = {
     "explore": "Read-only codebase exploration, search, and analysis.",
 }
+
+__all__ = [
+    "ApprovalMode",
+    "AssistantMessage",
+    "ChatMessage",
+    "DEFAULT_SUBAGENT_DESCRIPTIONS",
+    "FinishReason",
+    "MessageRole",
+    "PermissionStage",
+    "SystemMessage",
+    "ToolCall",
+    "ToolCallFunction",
+    "ToolCapability",
+    "ToolMessage",
+    "ToolPermission",
+    "UserMessage",
+]

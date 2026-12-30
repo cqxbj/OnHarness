@@ -8,6 +8,8 @@ import os
 import stat
 from pathlib import Path
 
+from on_core.views import ToolName
+
 from ....primitives.confined_fs import ConfinedTarget, confined_target
 from ....state.types import ToolCapability
 from .._base import SessionToolView, Tool, ToolMode, absolute_path
@@ -174,8 +176,11 @@ async def run_edit(
     )
 
 
+EDIT_TOOL_NAME = ToolName.EDIT
+WRITE_TOOL_NAME = ToolName.WRITE
+
 EDIT_TOOL = Tool(
-    name="edit",
+    name=EDIT_TOOL_NAME,
     description=(
         "Replace exact text in an existing file inside cwd. Exclude "
         "line-number prefixes from read output. Prefer over shell sed/awk."
@@ -305,7 +310,7 @@ async def run_write(
 
 
 WRITE_TOOL = Tool(
-    name="write",
+    name=WRITE_TOOL_NAME,
     description=(
         "Create or overwrite a file inside cwd (creates parent dirs). "
         "Prefer edit for partial changes."

@@ -8,7 +8,8 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+
+from on_core.views import ChecklistStatus, SessionState
 
 from ...events import (
     NoticeSessionEvent,
@@ -84,7 +85,7 @@ from ..state.constants import (
     WINDOW_DEFAULT,
 )
 from ..state.skills import SkillInternal
-from ..state.types import ApprovalMode
+from ..state.types import ApprovalMode, MessageRole
 from . import session_store as store
 from .queue import QueuedInput, TurnQueue
 from .session_bridge import SessionBridge, silent_bridge
@@ -393,13 +394,13 @@ class SessionOrchestrator:
         profiles = self._agent_profiles
         if requested in profiles:
             needs_build = profiles[requested].approval is ApprovalMode.BUILD
-            if needs_build and not can_build and "plan" in profiles:
-                return "plan"
+            if needs_build and not can_build and ApprovalMode.PLAN in profiles:
+                return ApprovalMode.PLAN
             return requested
-        if "build" in profiles and can_build:
-            return "build"
-        if "plan" in profiles:
-            return "plan"
+        if ApprovalMode.BUILD in profiles and can_build:
+            return ApprovalMode.BUILD
+        if ApprovalMode.PLAN in profiles:
+            return ApprovalMode.PLAN
         return next(iter(profiles))
 
     def _init_tool_view(self) -> None:
@@ -422,7 +423,7 @@ class SessionOrchestrator:
         """Bind lifecycle state, the bridge, queue, input interpreter, config."""
         self._bridge = silent_bridge(self.session_id)
         self._bridge_bound = False
-        self._lifecycle_state: Literal["created", "started", "closed"] = "created"
+        self._lifecycle_state: SessionState = SessionState.CREATED
         self._operation_depth = 0
         # Serialize confirmation dialogs within a session.
         self.confirm_lock = asyncio.Lock()
@@ -437,7 +438,7 @@ class SessionOrchestrator:
         )
         self._turn_queue = TurnQueue(
             execute_batch=self._run_queued_batch,
-            is_closed=lambda: self._lifecycle_state == "closed",
+            is_closed=lambda: self._lifecycle_state == SessionState.CLOSED,
             is_busy=lambda: self.busy,
             local_command=lambda: self._bridge.on_local_command,
             notice=self._emit_notice,
@@ -487,12 +488,12 @@ class SessionOrchestrator:
         first shell command fast. A failed read falls back to the inherited
         environment and does not prevent the session from starting.
         """
-        if self._lifecycle_state == "closed":
+        if self._lifecycle_state == SessionState.CLOSED:
             raise RuntimeError("SessionOrchestrator is closed")
-        if self._lifecycle_state == "started":
+        if self._lifecycle_state == SessionState.STARTED:
             return
         await shell_environment()
-        if self._lifecycle_state == "closed":
+        if self._lifecycle_state == SessionState.CLOSED:
             raise RuntimeError("SessionOrchestrator is closed")
         # ----------------------------------------------------------
         # Hook: session_start
@@ -504,16 +505,16 @@ class SessionOrchestrator:
                 parent_session_id=self.parent_id,
             ),
         )
-        if self._lifecycle_state == "closed":
+        if self._lifecycle_state == SessionState.CLOSED:
             raise RuntimeError("SessionOrchestrator is closed")
-        self._lifecycle_state = "started"
+        self._lifecycle_state = SessionState.STARTED
 
     async def close(self) -> None:
         """Emit session_stop once (if opened), release resources, and unbind the bridge."""
-        if self._lifecycle_state == "closed":
+        if self._lifecycle_state == SessionState.CLOSED:
             return
-        was_started = self._lifecycle_state == "started"
-        self._lifecycle_state = "closed"
+        was_started = self._lifecycle_state == SessionState.STARTED
+        self._lifecycle_state = SessionState.CLOSED
         try:
             await self._turn_queue.close()
             if self._tasks is not None:
@@ -592,7 +593,7 @@ class SessionOrchestrator:
         return self._operation_depth > 0
 
     @property
-    def state(self) -> Literal["created", "started", "closed"]:
+    def state(self) -> SessionState:
         """Lifecycle state; the single source of truth for Session and runtime."""
         return self._lifecycle_state
 
@@ -683,7 +684,7 @@ class SessionOrchestrator:
         future and rely on lifecycle events; script callers can await it to
         receive the final assistant answer (or None for local commands).
         """
-        if self._lifecycle_state == "closed":
+        if self._lifecycle_state == SessionState.CLOSED:
             raise RuntimeError("Session is closed")
         self._require_workspace_available()
         self._require_bridge_bound()
@@ -858,7 +859,7 @@ class SessionOrchestrator:
     def latest_assistant_text(self, limit: int = 2_000) -> str:
         """Return the latest non-empty assistant text produced so far."""
         for message in reversed(self._messages.messages):
-            if message.get("role") != "assistant":
+            if message.get("role") != MessageRole.ASSISTANT:
                 continue
             content = message.get("content")
             if isinstance(content, str) and content.strip():
@@ -1245,7 +1246,9 @@ class SessionOrchestrator:
 
     def _clear_completed_checklist_before_turn(self) -> None:
         """Clear a fully completed checklist before the next user turn."""
-        if self._checklist and all(item.status == "completed" for item in self._checklist):
+        if self._checklist and all(
+            item.status == ChecklistStatus.COMPLETED for item in self._checklist
+        ):
             self._set_checklist(())
 
     def _set_checklist(self, checklist: tuple[ChecklistItemInternal, ...]) -> None:
@@ -1284,7 +1287,7 @@ class SessionOrchestrator:
         return self._tasks
 
     def _on_tasks_changed(self, tasks: tuple[TaskSnapshot, ...]) -> None:
-        if self._lifecycle_state == "closed":
+        if self._lifecycle_state == SessionState.CLOSED:
             return
         self._bridge.emit(
             _make_tasks_updated(
@@ -1293,7 +1296,7 @@ class SessionOrchestrator:
         )
 
     def _on_task_complete(self, result: TaskResult) -> None:
-        if self._lifecycle_state == "closed":
+        if self._lifecycle_state == SessionState.CLOSED:
             return
         self._turn_queue.enqueue_background(result.id)
 

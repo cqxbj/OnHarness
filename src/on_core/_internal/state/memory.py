@@ -10,9 +10,10 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
-from enum import Enum
 from pathlib import Path
 from uuid import uuid4
+
+from on_core.views import MemoryKind, MemoryScope, MemorySource
 
 from ..primitives import persistence as _persistence
 from ..primitives.confined_fs import (
@@ -34,28 +35,6 @@ from .constants import (
 RECORD_SCHEMA_VERSION = 1
 MEMORY_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 PROJECT_MEMORIES_PATH = Path(".on-harness") / "memories"
-
-
-class MemoryScope(str, Enum):
-    """Visibility scope: global to the user or bound to one project path."""
-
-    USER = "user"
-    PROJECT = "project"
-
-
-class MemoryKind(str, Enum):
-    """Semantic category shown in Settings and used for filtering."""
-
-    PREFERENCE = "preference"
-    FACT = "fact"
-    DECISION = "decision"
-
-
-class MemorySource(str, Enum):
-    """Where a record was created; provenance is immutable."""
-
-    MANUAL = "manual"
-    AGENT = "agent"
 
 
 @dataclass(frozen=True, slots=True)

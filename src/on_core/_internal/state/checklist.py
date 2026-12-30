@@ -4,17 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal, cast
 
-CHECKLIST_TOOL_NAME = "checklist"
+from on_core.views import ChecklistStatus, ToolName
 
-ChecklistStatus = Literal["pending", "in_progress", "completed"]
+CHECKLIST_TOOL_NAME = ToolName.CHECKLIST
 
-CHECKLIST_STATUSES: tuple[ChecklistStatus, ...] = (
-    "pending",
-    "in_progress",
-    "completed",
-)
+CHECKLIST_STATUSES: tuple[ChecklistStatus, ...] = tuple(ChecklistStatus)
 
 CHECKLIST_MAX_ITEMS = 50
 
@@ -68,7 +63,7 @@ def _normalize_status(value: object, *, label: str) -> ChecklistStatus:
     if not isinstance(value, str) or value not in CHECKLIST_STATUSES:
         allowed = ", ".join(CHECKLIST_STATUSES)
         raise ValueError(f"{label}.status must be one of: {allowed}")
-    return cast(ChecklistStatus, value)
+    return ChecklistStatus(value)
 
 
 def parse_checklist_items(raw: object) -> tuple[ChecklistItemInternal, ...]:
@@ -92,7 +87,9 @@ def parse_checklist_items(raw: object) -> tuple[ChecklistItemInternal, ...]:
         status = _normalize_status(entry.get("status"), label=label)
         items.append(ChecklistItemInternal(content, status))
     in_progress = [
-        index for index, item in enumerate(items, start=1) if item.status == "in_progress"
+        index
+        for index, item in enumerate(items, start=1)
+        if item.status == ChecklistStatus.IN_PROGRESS
     ]
     if len(in_progress) > 1:
         positions = ", ".join(str(index) for index in in_progress)
@@ -101,7 +98,7 @@ def parse_checklist_items(raw: object) -> tuple[ChecklistItemInternal, ...]:
 
 
 def _completed_count(items: Sequence[ChecklistItemInternal]) -> int:
-    return sum(1 for item in items if item.status == "completed")
+    return sum(1 for item in items if item.status == ChecklistStatus.COMPLETED)
 
 
 def format_checklist_checkpoint(
@@ -113,11 +110,19 @@ def format_checklist_checkpoint(
     completed = _completed_count(items)
     unfinished = len(items) - completed
     current_index = next(
-        (index for index, item in enumerate(items, start=1) if item.status == "in_progress"),
+        (
+            index
+            for index, item in enumerate(items, start=1)
+            if item.status == ChecklistStatus.IN_PROGRESS
+        ),
         None,
     )
     pending_index = next(
-        (index for index, item in enumerate(items, start=1) if item.status == "pending"),
+        (
+            index
+            for index, item in enumerate(items, start=1)
+            if item.status == ChecklistStatus.PENDING
+        ),
         None,
     )
     if tool_calls_since_update > 0:
@@ -203,7 +208,7 @@ class ChecklistCheckpointTracker:
         )
         self._calls_since_update += non_checklist_calls
         self._replies_since_update += 1
-        has_unfinished = any(item.status != "completed" for item in checklist)
+        has_unfinished = any(item.status != ChecklistStatus.COMPLETED for item in checklist)
         if (
             enabled
             and has_unfinished
@@ -238,7 +243,7 @@ def _numbered_lines(items: Sequence[ChecklistItemInternal]) -> list[str]:
 
 def _next_item_index(items: Sequence[ChecklistItemInternal]) -> int | None:
     """Return the 1-based index of the item to work on next, if any."""
-    for status in ("in_progress", "pending"):
+    for status in (ChecklistStatus.IN_PROGRESS, ChecklistStatus.PENDING):
         for index, item in enumerate(items, start=1):
             if item.status == status:
                 return index
@@ -250,7 +255,7 @@ def format_checklist_result(items: Sequence[ChecklistItemInternal]) -> str:
     if not items:
         return "Cleared checklist."
     completed = _completed_count(items)
-    in_progress = sum(1 for item in items if item.status == "in_progress")
+    in_progress = sum(1 for item in items if item.status == ChecklistStatus.IN_PROGRESS)
     lines = [f"Updated checklist ({completed}/{len(items)} completed, {in_progress} in progress):"]
     lines.extend(_numbered_lines(items))
     next_index = _next_item_index(items)

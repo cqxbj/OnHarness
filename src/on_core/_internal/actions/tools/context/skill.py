@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 
+from on_core.views import ToolName
+
 from ....state import skills as _skills
 from ....state.constants import READ_DEFAULT_LIMIT
 from ....state.types import ToolCapability
 from .._base import SessionToolView, Tool, ToolMode
 
-SKILL_TOOL_NAME = "skill"
+SKILL_TOOL_NAME = ToolName.SKILL
 
 
 def _validate_skill_args(
