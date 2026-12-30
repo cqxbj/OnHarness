@@ -26,16 +26,19 @@ _MAX_PREVIEW_BYTES = 1_000_000
 _DIFF_ROW_LIMIT = 80
 
 
+_APPROVAL_TITLES: dict[str, str] = {
+    contracts.ToolName.SHELL: "Run this command?",
+    contracts.ToolName.WRITE: "Write this file?",
+    contracts.ToolName.EDIT: "Edit this file?",
+}
+
+
 def approval_title(name: str) -> str:
     if name == contracts.ToolName.MCP_CALL:
         return "Allow MCP tool?"
     if name == contracts.ToolName.MEMORY_WRITE:
         return "Change long-term memory?"
-    return {
-        contracts.ToolName.SHELL: "Run this command?",
-        contracts.ToolName.WRITE: "Write this file?",
-        contracts.ToolName.EDIT: "Edit this file?",
-    }.get(name, "Allow this action?")
+    return _APPROVAL_TITLES.get(name, "Allow this action?")
 
 
 def _icon(name: str) -> ft.IconData:

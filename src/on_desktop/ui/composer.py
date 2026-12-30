@@ -9,7 +9,7 @@ value prop, so the field is not remounted while typing.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -1281,7 +1281,7 @@ def ComposerView(
     connection_name: str = "",
     model_name: str = "",
     context_window: int = 300_000,
-    connections: tuple[Any, ...] = (),
+    connections: tuple[contracts.ConnectionOutput, ...] = (),
     on_open_model_picker: Callable[[], None] | None = None,
     workspace_name: str = "",
     workspace_path: str = "",
@@ -1292,13 +1292,13 @@ def ComposerView(
     on_select_workspace: Callable[[str], None] | None = None,
     on_open_workspace: Callable[[], None] | None = None,
     on_create_workspace: Callable[[], None] | None = None,
-    checklist: tuple[Mapping[str, str], ...] = (),
+    checklist: tuple[contracts.ChecklistItemOutput, ...] = (),
     checklist_expanded: bool = False,
     on_toggle_checklist: Callable[[], None] | None = None,
-    tasks: tuple[Any, ...] = (),
+    tasks: tuple[contracts.TaskOutput, ...] = (),
     tasks_expanded: bool = False,
     on_toggle_tasks: Callable[[], None] | None = None,
-    sandbox: Any | None = None,
+    sandbox: contracts.SandboxStatusOutput | None = None,
     sandbox_installing: bool = False,
     on_open_sandbox_settings: Callable[[], None] | None = None,
 ):

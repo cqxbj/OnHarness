@@ -708,7 +708,7 @@ class _ServerConnection:
                         detail = f"{detail} ({tail.splitlines()[-1]})"
                 except (OSError, ValueError):
                     pass
-            self.state = "error"
+            self.state = McpServerState.ERROR
             self.error = detail
             self._ready.set()
         finally:
@@ -719,7 +719,7 @@ class _ServerConnection:
         async with self._reconnect_lock:
             if self._session is not session:
                 return
-            self.state = "error"
+            self.state = McpServerState.ERROR
             self.error = f"{type(exc).__name__}: {exc}"
             await self.close()
 

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Literal
 
 from . import _internal, contracts
 from .events import SessionEvent
@@ -174,7 +173,7 @@ class Session:
         self._detach = _detach
 
     @property
-    def _state(self) -> Literal["created", "started", "closed"]:
+    def _state(self) -> contracts.SessionState:
         """Lifecycle state; the orchestrator is its single source of truth."""
         return self._session_orchestrator.state
 
@@ -630,7 +629,7 @@ class Session:
             reasoning_effort=snapshot.reasoning_effort,
             workspace=str(snapshot.workspace),
             web_search_enabled=snapshot.web_search_enabled,
-            approval_mode=snapshot.approval.value,
+            approval_mode=snapshot.approval,
             checklist=checklist,
             tasks=tasks,
         )

@@ -74,12 +74,12 @@ def _memory_view(entry: _memory.MemoryEntry) -> contracts.MemoryOutput:
     return contracts.MemoryOutput(
         id=entry.id,
         content=entry.content,
-        scope=entry.scope.value,
+        scope=entry.scope,
         project=entry.project,
-        kind=entry.kind.value,
+        kind=entry.kind,
         tags=entry.tags,
         pinned=entry.pinned,
-        source=entry.source.value,
+        source=entry.source,
         source_session_id=entry.source_session_id,
         created_at=entry.created_at,
         updated_at=entry.updated_at,
@@ -143,8 +143,8 @@ def _connection_usage_view(usage: _llm.ConnectionUsageInternal) -> contracts.Con
 def _shell_rules_view(shell_rules: Mapping[str, Sequence[str]]) -> contracts.ShellRules:
     """Project raw deny/confirm shell rule lists to the public view."""
     return contracts.ShellRules(
-        deny=tuple(shell_rules.get("deny", ())),
-        confirm=tuple(shell_rules.get("confirm", ())),
+        deny=tuple(shell_rules.get(contracts.PermissionAction.DENY, ())),
+        confirm=tuple(shell_rules.get(contracts.PermissionAction.CONFIRM, ())),
     )
 
 
@@ -173,7 +173,7 @@ def _permission_decision_view(
 ) -> contracts.PermissionDecisionOutput:
     """Project one internal permission decision to the public view."""
     return contracts.PermissionDecisionOutput(
-        action=decision.result.value,
+        action=decision.result,
         stage=decision.stage,
         reason=decision.reason,
         rule_id=decision.rule_id,
@@ -185,8 +185,8 @@ def _shell_preview_view(
 ) -> contracts.ShellPermissionPreviewOutput:
     """Project plan/build shell preview decisions to the public view."""
     return contracts.ShellPermissionPreviewOutput(
-        plan=_permission_decision_view(raw["plan"]),
-        build=_permission_decision_view(raw["build"]),
+        plan=_permission_decision_view(raw[contracts.ApprovalMode.PLAN]),
+        build=_permission_decision_view(raw[contracts.ApprovalMode.BUILD]),
     )
 
 
@@ -205,7 +205,11 @@ def _mcp_server_view(
         tools = tuple(tool.tool_name for tool in status.tools)
         error = status.error
     else:
-        state = "disabled" if not config.enabled else "connecting"
+        state = (
+            contracts.McpServerState.DISABLED
+            if not config.enabled
+            else contracts.McpServerState.CONNECTING
+        )
         tools = ()
         error = ""
     return contracts.McpServerOutput(

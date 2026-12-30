@@ -42,7 +42,7 @@ class SkillInternal:
 
     name: str
     description: str
-    scope: str
+    scope: SkillScope
 
 
 @dataclass(frozen=True)
@@ -362,8 +362,8 @@ def default_skills_dir() -> Path:
 def skill_roots(
     workspace: Path | None,
     user_skills_dir: Path | None | object = DEFAULT_USER_SKILLS_DIR,
-) -> list[tuple[Path, str]]:
-    roots: list[tuple[Path, str]] = []
+) -> list[tuple[Path, SkillScope]]:
+    roots: list[tuple[Path, SkillScope]] = []
     raw_user: Path | None = None
     if user_skills_dir is DEFAULT_USER_SKILLS_DIR:
         raw_user = default_skills_dir().expanduser()
@@ -488,13 +488,13 @@ def _normalize_workspace(workspace: object, *, require_absolute: bool = True) ->
         return path
 
 
-def _parse_scope(value: object) -> str:
+def _parse_scope(value: object) -> SkillScope:
     if not isinstance(value, str):
         raise ValueError("scope must be 'user' or 'project'")
     scope = value.strip().lower()
     if scope not in _SCOPES:
         raise ValueError("scope must be 'user' or 'project'")
-    return scope
+    return SkillScope(scope)
 
 
 def _required_text(value: object, field: str) -> str:
@@ -526,8 +526,8 @@ def _resolve_directory(directory: Path | None | object) -> Path | None:
 def _resolved_skill_roots(
     workspace: Path | None,
     directory: Path | None | object,
-) -> list[tuple[Path, str]]:
-    resolved: list[tuple[Path, str]] = []
+) -> list[tuple[Path, SkillScope]]:
+    resolved: list[tuple[Path, SkillScope]] = []
     for raw_root, scope in skill_roots(workspace, _resolve_directory(directory)):
         try:
             resolved.append((Path(raw_root).expanduser().resolve(), scope))
@@ -561,7 +561,7 @@ def entries(
                 if text is None:
                     continue
                 meta = parse_skill_meta(text, entry, scope)
-                skill = SkillInternal(meta.name, meta.description, meta.scope)
+                skill = SkillInternal(meta.name, meta.description, scope)
             except (OSError, UnicodeError, ValueError) as exc:
                 logger.warning("skill %s skipped: %s", skill_md_path, exc)
                 if warnings is not None:

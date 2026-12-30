@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from on_core.contracts import ChecklistStatus, SessionState
+from on_core.contracts import ChecklistStatus, ReasoningEffort, SessionState
 
 from ...events import (
     NoticeSessionEvent,
@@ -108,7 +108,7 @@ class SessionSnapshotInternal:
     agent_name: str
     approval: ApprovalMode
     model_name: str
-    reasoning_effort: str
+    reasoning_effort: ReasoningEffort
     workspace: Path
     # Per-session web opt-in. Web tools stay in the model schema for
     # prompt-cache stability; when false, the pre-tool policy rejects calls.
@@ -943,7 +943,7 @@ class SessionOrchestrator:
         if effort not in EFFORT_CHOICES:
             choices = ", ".join(EFFORT_CHOICES)
             raise ValueError(f"unknown reasoning effort '{effort}'; expected: {choices}")
-        self.reasoning_effort = effort
+        self.reasoning_effort = ReasoningEffort(effort)
 
     def set_web_search_enabled(self, enabled: bool) -> None:
         """Enable/disable web tool calls for this session (opt-in).
