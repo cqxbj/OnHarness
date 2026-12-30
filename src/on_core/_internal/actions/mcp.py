@@ -249,7 +249,7 @@ def parse_mcp_server_spec(spec: Mapping[str, object]) -> McpServerInternal:
         cwd=cwd if is_stdio else None,
         url=str(spec.get("url", "")).strip() if not is_stdio else "",
         headers=(_parse_pairs(spec.get("headers"), "headers") if not is_stdio else ()),
-        enabled=bool(spec.get("enabled", False)),
+        enabled=bool(spec.get("enabled", True)),
         timeout_s=float(raw_timeout),
     )
 
