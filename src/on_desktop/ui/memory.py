@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, cast
 
 import flet as ft
@@ -15,24 +15,29 @@ from ..formatting import (
     format_memory_times,
     format_workspace,
 )
+from .settings_kit import (
+    card_shell,
+    collection_card,
+    empty_state,
+    form_field,
+    leading_tile,
+    list_divider,
+    panel_header,
+    status_line,
+    subtle_tag,
+    text_field,
+)
 from .theme import (
-    MONO_FONT,
-    RADIUS_CARD,
+    HOVER_ANIM,
     RADIUS_CONTROL,
     Palette,
-    mono_style,
 )
 from .widgets import (
     action_button,
-    card_surface,
-    compact_input,
     compact_toggle,
     empty_status,
     icon_action_button,
-    icon_tile,
-    labeled_field,
     pill_tabs,
-    settings_header,
 )
 
 _KIND_OPTIONS: tuple[tuple[str, str], ...] = (
@@ -51,17 +56,17 @@ _SCOPE_OPTIONS: tuple[tuple[str, str], ...] = (
     (contracts.MemoryScope.PROJECT, "Project"),
 )
 _SCOPE_FILTER_OPTIONS: tuple[tuple[str, str], ...] = (
-    ("all", "All"),
+    ("all", "All scopes"),
     (contracts.MemoryScope.USER, "User"),
     (contracts.MemoryScope.PROJECT, "Project"),
 )
 _KIND_FILTER_OPTIONS: tuple[tuple[str, str], ...] = (
-    ("all", "All"),
+    ("all", "All types"),
     *_KIND_OPTIONS,
 )
 _SORT_OPTIONS: tuple[tuple[str, str], ...] = (
-    ("updated", "Updated"),
-    ("created", "Created"),
+    ("updated", "Recently updated"),
+    ("created", "Recently created"),
 )
 
 
@@ -110,11 +115,6 @@ def _project_display(path: str) -> str:
     return "…" + shown[-35:]
 
 
-def _field_bg(palette: Palette) -> str:
-    """Match compact_input's field fill across light and dark surfaces."""
-    return palette.code_bg if palette.is_dark else palette.surface
-
-
 def _matches(item: Any, query: str) -> bool:
     haystack = " ".join(
         (
@@ -130,40 +130,18 @@ def _matches(item: Any, query: str) -> bool:
     return all(token in haystack for token in query.split())
 
 
-def _icon_tile(
-    icon: ft.IconData,
-    color: str,
-    palette: Palette,
-    *,
-    size: float = 28,
-    fill: str | None = None,
-    border: bool = True,
-) -> ft.Container:
-    return icon_tile(
-        palette,
-        icon,
-        size=size,
-        color=color,
-        fill=fill,
-        border=border,
-    )
-
-
 def _menu_button(
     palette: Palette,
     *,
     data: str,
     label: str,
     value: str,
-    icon: ft.IconData,
     options: Sequence[tuple[str, str]],
     on_select: Callable[[str], None],
-    option_icons: Mapping[str, ft.IconData] | None = None,
     active: bool = False,
 ) -> ft.PopupMenuButton:
-    """Compact toolbar dropdown: muted label, current value, chevron."""
+    """Compact dropdown: current value and chevron, tooltip names the facet."""
     labels = dict(options)
-    icons = option_icons or {}
     items: list[ft.PopupMenuItem] = []
     for key, text in options:
         selected = key == value
@@ -179,7 +157,7 @@ def _menu_button(
                             (
                                 ft.Icons.CHECK_ROUNDED
                                 if selected
-                                else icons.get(key, ft.Icons.CIRCLE_OUTLINED)
+                                else ft.Icons.CIRCLE_OUTLINED
                             ),
                             size=13,
                             color=(palette.accent if selected else palette.text_tertiary),
@@ -200,43 +178,27 @@ def _menu_button(
     trigger = ft.Container(
         content=ft.Row(
             [
-                ft.Icon(
-                    icon,
-                    size=14,
-                    color=palette.accent if active else palette.text_tertiary,
-                ),
-                ft.Column(
-                    [
-                        ft.Text(
-                            label.upper(),
-                            size=palette.fs(9),
-                            weight=ft.FontWeight.W_600,
-                            color=(palette.accent if active else palette.text_tertiary),
-                            style=ft.TextStyle(letter_spacing=0.7),
-                        ),
-                        ft.Text(
-                            labels.get(value, value),
-                            size=palette.fs(11.5),
-                            weight=ft.FontWeight.W_600,
-                            color=palette.text,
-                        ),
-                    ],
-                    spacing=0,
-                    tight=True,
+                ft.Text(
+                    labels.get(value, value),
+                    size=palette.fs(12),
+                    weight=(ft.FontWeight.W_600 if active else ft.FontWeight.W_500),
+                    color=(palette.accent if active else palette.text_secondary),
+                    max_lines=1,
                 ),
                 ft.Icon(
                     ft.Icons.KEYBOARD_ARROW_DOWN_ROUNDED,
-                    size=14,
-                    color=palette.text_tertiary,
+                    size=15,
+                    color=(palette.accent if active else palette.text_tertiary),
                 ),
             ],
-            spacing=7,
+            spacing=3,
             tight=True,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        padding=ft.Padding.only(left=9, right=7, top=4, bottom=4),
-        bgcolor=_field_bg(palette),
+        bgcolor=(palette.accent_soft if active else ft.Colors.TRANSPARENT),
         border_radius=RADIUS_CONTROL,
+        padding=ft.Padding.symmetric(horizontal=9, vertical=6.5),
+        animate=HOVER_ANIM,
     )
     return ft.PopupMenuButton(
         data=data,
@@ -244,7 +206,7 @@ def _menu_button(
         items=items,
         padding=0,
         menu_padding=ft.Padding.all(4),
-        tooltip="",
+        tooltip=label,
     )
 
 
@@ -253,7 +215,6 @@ def _meta_item(
     text: str,
     palette: Palette,
     *,
-    color: str | None = None,
     tooltip: str = "",
 ) -> ft.Control:
     return ft.Container(
@@ -261,12 +222,12 @@ def _meta_item(
             [
                 ft.Icon(
                     icon,
-                    size=12.5,
-                    color=color or palette.accent,
+                    size=12,
+                    color=palette.text_tertiary,
                 ),
                 ft.Text(
                     text,
-                    size=palette.fs(10.8),
+                    size=palette.fs(11),
                     color=palette.text_secondary,
                     max_lines=1,
                     overflow=ft.TextOverflow.ELLIPSIS,
@@ -277,37 +238,6 @@ def _meta_item(
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
         tooltip=tooltip or None,
-    )
-
-
-def _kind_meta(kind: str, palette: Palette) -> ft.Control:
-    return ft.Text(
-        _KIND_LABELS.get(kind, kind.title()),
-        size=palette.fs(10.5),
-        weight=ft.FontWeight.W_500,
-        color=palette.text_secondary,
-    )
-
-
-def _foot_meta(
-    icon: ft.IconData,
-    text: str,
-    palette: Palette,
-) -> ft.Control:
-    return ft.Row(
-        [
-            ft.Icon(icon, size=11.5, color=palette.text_tertiary),
-            ft.Text(
-                text,
-                size=palette.fs(10.5),
-                color=palette.text_tertiary,
-                max_lines=1,
-                overflow=ft.TextOverflow.ELLIPSIS,
-            ),
-        ],
-        spacing=4,
-        tight=True,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
 
@@ -461,91 +391,65 @@ def MemoryPanel(
         count_parts.append(f"{pinned_count} pinned")
     count_label = " · ".join(count_parts)
     status_text, status_error = status
-    panel_bg = card_surface(palette)
 
     toolbar: ft.Control | None = None
     if memories:
-        search_field = ft.TextField(
-            value=query,
-            hint_text="Search memories",
-            prefix_icon=ft.Icons.SEARCH_ROUNDED,
-            dense=True,
-            text_size=palette.fs(12),
-            text_style=ft.TextStyle(size=palette.fs(12), color=palette.text),
-            hint_style=ft.TextStyle(size=palette.fs(11.5), color=palette.text_tertiary),
-            filled=True,
-            fill_color=_field_bg(palette),
-            border_radius=RADIUS_CONTROL,
-            border_color="transparent",
-            border_width=1,
-            focused_border_color=palette.accent,
-            focused_border_width=1.4,
-            content_padding=ft.Padding.symmetric(horizontal=11, vertical=9),
+        search_field = text_field(
+            palette,
+            "memory-search",
+            query,
+            hint="Search memories",
             on_change=lambda e: set_query(e.control.value or ""),
         )
+        search_field.prefix_icon = ft.Icon(
+            ft.Icons.SEARCH_ROUNDED,
+            size=15,
+            color=palette.text_tertiary,
+        )
+        search_field.prefix_icon_size_constraints = ft.BoxConstraints(
+            min_width=34,
+            min_height=28,
+        )
+        search_field.content_padding = ft.Padding.symmetric(horizontal=10, vertical=6.5)
         toolbar = ft.Row(
             [
                 ft.Container(content=search_field, expand=True),
-                ft.Container(
-                    width=1,
-                    height=24,
-                    bgcolor=palette.border,
-                ),
                 _menu_button(
                     palette,
                     data="memory-scope-filter",
-                    label="Scope",
+                    label="Filter by scope",
                     value=scope_filter,
-                    icon=ft.Icons.LAYERS_OUTLINED,
                     options=_SCOPE_FILTER_OPTIONS,
                     on_select=set_scope_filter,
-                    option_icons={
-                        "all": ft.Icons.ALL_INCLUSIVE_ROUNDED,
-                        "user": ft.Icons.PERSON_OUTLINE,
-                        "project": ft.Icons.FOLDER_OUTLINED,
-                    },
                     active=scope_filter != "all",
                 ),
                 _menu_button(
                     palette,
                     data="memory-filter",
-                    label="Type",
+                    label="Filter by type",
                     value=kind_filter,
-                    icon=ft.Icons.CATEGORY_OUTLINED,
                     options=_KIND_FILTER_OPTIONS,
                     on_select=set_kind_filter,
-                    option_icons={
-                        "all": ft.Icons.CATEGORY_OUTLINED,
-                        "preference": _KIND_ICONS["preference"],
-                        "fact": _KIND_ICONS["fact"],
-                        "decision": _KIND_ICONS["decision"],
-                    },
                     active=kind_filter != "all",
                 ),
                 _menu_button(
                     palette,
                     data="memory-sort",
-                    label="Sort",
+                    label="Sort memories",
                     value=sort_by,
-                    icon=ft.Icons.SORT_ROUNDED,
                     options=_SORT_OPTIONS,
                     on_select=set_sort_by,
-                    option_icons={
-                        "updated": ft.Icons.UPDATE_ROUNDED,
-                        "created": ft.Icons.HISTORY_ROUNDED,
-                    },
                     active=sort_by != "updated",
                 ),
             ],
-            spacing=6,
-            tight=False,
+            spacing=8,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
 
     header_actions: list[ft.Control] = [
-        _icon_action(
+        icon_action_button(
             palette,
-            icon=ft.Icons.REFRESH_ROUNDED,
+            ft.Icons.REFRESH_ROUNDED,
             tooltip="Refresh",
             on_click=handle_refresh,
             disabled=on_refresh is None,
@@ -560,99 +464,78 @@ def MemoryPanel(
             on_click=open_new,
         ),
     ]
-    header_children: list[ft.Control] = []
-    if toolbar is not None:
-        header_children.extend(
-            [
-                ft.Divider(height=1, thickness=1, color=palette.border),
-                toolbar,
-            ]
-        )
+    header_notice: tuple[str, str] | None = None
+    if status_text and editing is None:
+        header_notice = (status_text, palette.red if status_error else palette.green)
     body: list[ft.Control] = [
-        settings_header(
+        panel_header(
             palette,
-            icon=ft.Icons.PSYCHOLOGY_ALT_OUTLINED,
             title="Memory",
             meta=count_label,
-            description=("Notes remembered across sessions. Shared with the model; avoid secrets."),
+            description="Notes remembered across sessions. Avoid secrets.",
             actions=header_actions,
-            notice=(
-                (status_text, palette.red if status_error else palette.green)
-                if status_text
-                else None
-            ),
-            children=header_children,
+            notice=header_notice,
         )
     ]
-
     # Inline add / edit form.
     if editing is not None:
         seeded = memory_by_id.get(editing) if editing else None
-        content_field = compact_input(
+        content_field = text_field(
             palette,
             "memory-content",
             content_seed,
             hint="A short, self-contained note.",
             multiline=True,
+            min_lines=3,
+            max_lines=6,
             on_change=lambda e: set_content_seed(getattr(e.control, "value", "") or ""),
         )
-        tags_field = compact_input(
+        tags_field = text_field(
             palette,
             "memory-tags",
             tags_seed,
-            hint="testing, workflow (comma-separated)",
+            hint="testing, workflow",
             on_change=lambda e: set_tags_seed(getattr(e.control, "value", "") or ""),
         )
         field_map.update(content=content_field, tags=tags_field)
         title = "Edit memory" if seeded is not None else "New memory"
-        subtitle = (
-            f"id {editing} · scope, project, and source stay unchanged"
-            if seeded is not None
-            else "User-wide, or tied to one project."
-        )
 
         if seeded is None:
             scope_controls: list[ft.Control] = [
-                ft.Text(
-                    "Scope",
-                    size=palette.fs(11.5),
-                    weight=ft.FontWeight.W_600,
-                    color=palette.text_secondary,
-                ),
-                pill_tabs(
-                    palette,
-                    scope_val,
-                    list(_SCOPE_OPTIONS),
-                    choose_scope,
-                    data_prefix="memory-scope:",
-                    icon_for=lambda key, active: ft.Icon(
-                        (
-                            ft.Icons.FOLDER_OUTLINED
-                            if key == contracts.MemoryScope.PROJECT
-                            else ft.Icons.PERSON_OUTLINE
-                        ),
-                        size=13,
-                        color=palette.accent if active else palette.text_tertiary,
-                    ),
-                ),
-            ]
-            if scope_val == contracts.MemoryScope.PROJECT:
-                scope_controls.append(
-                    ft.Text(
-                        "Project",
-                        size=palette.fs(11.5),
-                        weight=ft.FontWeight.W_600,
-                        color=palette.text_secondary,
-                    )
-                )
-                if projects:
-                    scope_controls.append(
+                ft.Row(
+                    [
                         pill_tabs(
                             palette,
-                            project_val,
-                            [(path, format_workspace(path)) for path in projects],
-                            set_project_val,
-                            data_prefix="memory-project:",
+                            scope_val,
+                            list(_SCOPE_OPTIONS),
+                            choose_scope,
+                            data_prefix="memory-scope:",
+                            icon_for=lambda key, active: ft.Icon(
+                                (
+                                    ft.Icons.FOLDER_OUTLINED
+                                    if key == contracts.MemoryScope.PROJECT
+                                    else ft.Icons.PERSON_OUTLINE
+                                ),
+                                size=13,
+                                color=palette.accent if active else palette.text_tertiary,
+                            ),
+                        )
+                    ]
+                )
+            ]
+            if scope_val == contracts.MemoryScope.PROJECT:
+                if projects:
+                    scope_controls.append(
+                        ft.Row(
+                            [
+                                pill_tabs(
+                                    palette,
+                                    project_val,
+                                    [(path, format_workspace(path)) for path in projects],
+                                    set_project_val,
+                                    data_prefix="memory-project:",
+                                )
+                            ]
                         )
                     )
                 else:
@@ -663,17 +546,21 @@ def MemoryPanel(
                             color=palette.text_tertiary,
                         )
                     )
-            scope_section: ft.Control = ft.Column(
-                scope_controls,
-                spacing=6,
-                tight=True,
-                horizontal_alignment=ft.CrossAxisAlignment.START,
+            scope_section: ft.Control = form_field(
+                palette,
+                "Scope",
+                ft.Column(
+                    scope_controls,
+                    spacing=8,
+                    tight=True,
+                    horizontal_alignment=ft.CrossAxisAlignment.START,
+                ),
             )
         else:
             scope_text = (
-                "User memory · visible in every project"
+                "User · visible in every project"
                 if scope_val == contracts.MemoryScope.USER
-                else f"Project memory · {format_workspace(project_val)}"
+                else f"Project · {format_workspace(project_val)}"
             )
             scope_section = ft.Text(
                 scope_text,
@@ -682,68 +569,70 @@ def MemoryPanel(
             )
 
         form_controls: list[ft.Control] = [
+            form_field(palette, "Content", content_field),
+            form_field(palette, "Tags", tags_field, hint="comma-separated"),
             ft.Row(
                 [
-                    _icon_tile(
-                        (ft.Icons.EDIT_OUTLINED if seeded is not None else ft.Icons.ADD_ROUNDED),
-                        palette.accent,
-                        palette,
-                        size=30,
-                        fill=palette.accent_soft,
-                    ),
                     ft.Column(
                         [
                             ft.Text(
-                                title,
-                                size=palette.fs(13.5),
+                                "Type",
+                                size=palette.fs(12.5),
                                 weight=ft.FontWeight.W_600,
-                                color=palette.text,
-                                style=ft.TextStyle(letter_spacing=-0.15),
+                                color=palette.text_secondary,
                             ),
-                            ft.Text(
-                                subtitle,
-                                size=palette.fs(11),
-                                color=palette.text_tertiary,
+                            ft.Row(
+                                [
+                                    pill_tabs(
+                                        palette,
+                                        kind_val,
+                                        list(_KIND_OPTIONS),
+                                        set_kind_val,
+                                        data_prefix="memory-kind:",
+                                        icon_for=lambda key, active: ft.Icon(
+                                            _KIND_ICONS.get(
+                                                key, ft.Icons.BOOKMARK_OUTLINE
+                                            ),
+                                            size=13,
+                                            color=(
+                                                palette.accent
+                                                if active
+                                                else palette.text_tertiary
+                                            ),
+                                        ),
+                                    )
+                                ]
                             ),
                         ],
-                        spacing=2,
+                        spacing=4,
                         tight=True,
-                        expand=True,
                     ),
-                ],
-                spacing=10,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
-            labeled_field(palette, "Content", content_field, expand=False),
-            labeled_field(palette, "Tags", tags_field, expand=False),
-            scope_section,
-            ft.Row(
-                [
-                    pill_tabs(
-                        palette,
-                        kind_val,
-                        list(_KIND_OPTIONS),
-                        set_kind_val,
-                        data_prefix="memory-kind:",
-                        icon_for=lambda key, active: ft.Icon(
-                            _KIND_ICONS.get(key, ft.Icons.BOOKMARK_OUTLINE),
-                            size=13,
-                            color=(palette.accent if active else palette.text_tertiary),
+                    ft.Container(expand=True),
+                    ft.Container(
+                        content=compact_toggle(
+                            palette,
+                            "Pin to top",
+                            pinned_val,
+                            set_pinned_val,
                         ),
-                    ),
-                    compact_toggle(
-                        palette,
-                        "Pinned",
-                        pinned_val,
-                        set_pinned_val,
+                        padding=ft.Padding.only(bottom=2),
                     ),
                 ],
                 spacing=12,
-                wrap=True,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                vertical_alignment=ft.CrossAxisAlignment.END,
             ),
+            scope_section,
+            ft.Divider(height=1, thickness=1, color=palette.border),
             ft.Row(
                 [
+                    ft.Container(
+                        content=(
+                            status_line(palette, status_text, error=status_error)
+                            if status_text
+                            else None
+                        ),
+                        expand=True,
+                    ),
                     action_button(
                         palette,
                         "Cancel",
@@ -757,37 +646,24 @@ def MemoryPanel(
                         on_click=handle_save,
                     ),
                 ],
-                spacing=7,
-                tight=True,
-                alignment=ft.MainAxisAlignment.END,
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         ]
-        body.append(
-            ft.Container(
-                key=f"memory-form-{form_nonce}",
-                content=ft.Column(
-                    [
-                        ft.Container(height=2.5, bgcolor=palette.accent),
-                        ft.Container(
-                            content=ft.Column(
-                                form_controls,
-                                spacing=13,
-                                tight=True,
-                                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-                            ),
-                            padding=ft.Padding.all(18),
-                        ),
-                    ],
-                    spacing=0,
-                    tight=True,
-                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-                ),
-                bgcolor=panel_bg,
-                border=ft.Border.all(1, palette.border),
-                border_radius=RADIUS_CARD,
-                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-            )
+        form_card = card_shell(
+            palette,
+            header=ft.Text(
+                title,
+                size=palette.fs(14),
+                weight=ft.FontWeight.W_600,
+                color=palette.text,
+                style=ft.TextStyle(letter_spacing=-0.2),
+            ),
+            body=form_controls,
+            spacing=16,
         )
+        form_card.key = f"memory-form-{form_nonce}"
+        body.append(form_card)
 
     # Filter and order for display.
     cleaned_query = query.strip().casefold()
@@ -809,72 +685,49 @@ def MemoryPanel(
 
     if not memories:
         body.append(
-            ft.Container(
-                content=ft.Row(
-                    [
-                        _icon_tile(
-                            ft.Icons.PSYCHOLOGY_ALT_OUTLINED,
-                            palette.accent,
-                            palette,
-                            size=34,
-                            fill=palette.accent_soft,
-                        ),
-                        ft.Column(
+            empty_state(
+                palette,
+                icon=ft.Icons.PSYCHOLOGY_ALT_OUTLINED,
+                title="No memories yet",
+                description="Add one, or let the assistant save facts as you work.",
+            )
+        )
+    elif not visible:
+        body.append(
+            collection_card(
+                palette,
+                header=toolbar,
+                rows=[
+                    ft.Container(
+                        alignment=ft.Alignment.CENTER,
+                        padding=ft.Padding.symmetric(vertical=28),
+                        content=ft.Column(
                             [
                                 ft.Text(
-                                    "No memories yet",
+                                    "No matching memories",
                                     size=palette.fs(13),
                                     weight=ft.FontWeight.W_600,
                                     color=palette.text,
                                 ),
                                 ft.Text(
-                                    "Add one here, or let the assistant save "
-                                    "durable preferences and project facts as "
-                                    "you work.",
-                                    size=palette.fs(12),
+                                    "Try another search or clear the filters.",
+                                    size=palette.fs(11.5),
                                     color=palette.text_secondary,
-                                    style=ft.TextStyle(height=1.45),
                                 ),
                             ],
-                            spacing=5,
+                            spacing=3,
                             tight=True,
-                            expand=True,
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                         ),
-                    ],
-                    spacing=12,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
-                bgcolor=panel_bg,
-                border=ft.Border.all(1, palette.border),
-                border_radius=RADIUS_CARD,
-                padding=ft.Padding.all(18),
-            )
-        )
-    elif not visible:
-        body.append(
-            ft.Container(
-                content=ft.Text(
-                    "No memories match these filters.",
-                    size=palette.fs(12),
-                    color=palette.text_tertiary,
-                ),
-                bgcolor=panel_bg,
-                border=ft.Border.all(1, palette.border),
-                border_radius=RADIUS_CARD,
-                padding=ft.Padding.all(16),
+                    )
+                ],
             )
         )
     else:
         list_rows: list[ft.Control] = []
         for index, item in enumerate(visible):
             if index:
-                list_rows.append(
-                    ft.Container(
-                        height=1,
-                        bgcolor=palette.border,
-                        margin=ft.Margin.only(left=52, right=14),
-                    )
-                )
+                list_rows.append(list_divider(palette, indent=60))
             memory_id = str(item.id)
             content = str(item.content)
             kind = str(item.kind or contracts.MemoryKind.FACT)
@@ -892,7 +745,9 @@ def MemoryPanel(
                         _project_display(project),
                         palette,
                         tooltip=(
-                            f"Project memory · {full_project}" if project else "Project memory"
+                            f"Project memory · {full_project}"
+                            if project
+                            else "Project memory"
                         ),
                     )
                 )
@@ -905,15 +760,17 @@ def MemoryPanel(
                         tooltip="User memory · visible in every project",
                     )
                 )
-            meta_controls.append(_kind_meta(kind, palette))
-            meta_controls.extend(
-                ft.Text(
-                    f"#{entry}",
-                    size=palette.fs(10.8),
-                    color=palette.text_tertiary,
-                )
-                for entry in tags
+            meta_controls.append(
+                subtle_tag(palette, _KIND_LABELS.get(kind, kind.title()))
             )
+            for entry in tags:
+                meta_controls.append(
+                    ft.Text(
+                        f"#{entry}",
+                        size=palette.fs(11),
+                        color=palette.text_tertiary,
+                    )
+                )
 
             created_label, updated_tooltip = format_memory_times(
                 item.created_at,
@@ -921,28 +778,10 @@ def MemoryPanel(
             )
             updated_exact = format_local_datetime(item.updated_at)
             updated_display = f"Updated {updated_exact}" if updated_exact else ""
-            footnote_tooltip = "\n".join(part for part in (updated_tooltip, created_label) if part)
-            footnote_items: list[ft.Control] = []
-            if updated_display:
-                footnote_items.append(
-                    _foot_meta(
-                        ft.Icons.SCHEDULE_ROUNDED,
-                        updated_display,
-                        palette,
-                    )
-                )
-            footnote_items.append(
-                _foot_meta(
-                    (
-                        ft.Icons.CHAT_BUBBLE_OUTLINE_ROUNDED
-                        if str(item.source or contracts.MemorySource.MANUAL)
-                        == contracts.MemorySource.AGENT
-                        else ft.Icons.NOTE_ADD_OUTLINED
-                    ),
-                    _source_label(item),
-                    palette,
-                )
+            footnote_tooltip = "\n".join(
+                part for part in (updated_tooltip, created_label) if part
             )
+            footnote_parts = [part for part in (updated_display, _source_label(item)) if part]
 
             if confirm_delete == memory_id:
                 action_controls: list[ft.Control] = [
@@ -969,7 +808,9 @@ def MemoryPanel(
                     _icon_action(
                         palette,
                         icon=(
-                            ft.Icons.PUSH_PIN_ROUNDED if is_pinned else ft.Icons.PUSH_PIN_OUTLINED
+                            ft.Icons.PUSH_PIN_ROUNDED
+                            if is_pinned
+                            else ft.Icons.PUSH_PIN_OUTLINED
                         ),
                         tooltip="Unpin" if is_pinned else "Pin",
                         on_click=lambda _e, m=item: handle_pin(m),
@@ -995,60 +836,44 @@ def MemoryPanel(
             content_lines: list[ft.Control] = [
                 ft.Text(
                     content,
-                    size=palette.fs(13),
+                    size=palette.fs(13.5),
                     weight=(ft.FontWeight.W_600 if is_pinned else ft.FontWeight.W_500),
                     color=palette.text,
                     selectable=True,
                     max_lines=2,
                     overflow=ft.TextOverflow.ELLIPSIS,
-                    style=ft.TextStyle(height=1.38, letter_spacing=-0.1),
+                    style=ft.TextStyle(height=1.4, letter_spacing=-0.1),
                 ),
                 ft.Row(
                     meta_controls,
-                    spacing=10,
-                    run_spacing=2,
+                    spacing=8,
+                    run_spacing=4,
                     wrap=True,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 ft.Container(
-                    content=ft.Row(
-                        footnote_items,
-                        spacing=12,
-                        run_spacing=2,
-                        wrap=True,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    content=ft.Text(
+                        " · ".join(footnote_parts),
+                        size=palette.fs(11),
+                        color=palette.text_tertiary,
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
                     ),
                     tooltip=footnote_tooltip or None,
                 ),
             ]
-            if editing == memory_id:
-                content_lines.append(
-                    ft.Text(
-                        f"id {memory_id}",
-                        size=palette.fs(10),
-                        color=palette.text_tertiary,
-                        font_family=MONO_FONT,
-                        style=mono_style(
-                            palette,
-                            size=10,
-                            color=palette.text_tertiary,
-                        ),
-                    )
-                )
             list_rows.append(
                 ft.Container(
                     data=f"memory-card-{memory_id}",
                     content=ft.Row(
                         [
-                            _icon_tile(
-                                _KIND_ICONS.get(kind, ft.Icons.BOOKMARK_OUTLINE),
-                                palette.accent,
+                            leading_tile(
                                 palette,
-                                size=28,
+                                _KIND_ICONS.get(kind, ft.Icons.BOOKMARK_OUTLINE),
                             ),
                             ft.Column(
                                 content_lines,
-                                spacing=4,
+                                spacing=5,
                                 tight=True,
                                 expand=True,
                             ),
@@ -1060,26 +885,20 @@ def MemoryPanel(
                                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                             ),
                         ],
-                        spacing=10,
+                        spacing=12,
                         vertical_alignment=ft.CrossAxisAlignment.START,
                     ),
-                    bgcolor=(ft.Colors.with_opacity(0.04, palette.accent) if is_pinned else None),
-                    padding=ft.Padding.symmetric(horizontal=14, vertical=11),
+                    bgcolor=(
+                        ft.Colors.with_opacity(0.04, palette.accent) if is_pinned else None
+                    ),
+                    padding=ft.Padding.symmetric(horizontal=16, vertical=15),
                 )
             )
 
-        body.append(
-            ft.Container(
-                content=ft.Column(list_rows, spacing=0, tight=True),
-                bgcolor=panel_bg,
-                border=ft.Border.all(1, palette.border),
-                border_radius=RADIUS_CARD,
-                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-            )
-        )
+        body.append(collection_card(palette, header=toolbar, rows=list_rows))
 
     return ft.Column(
         body,
-        spacing=14,
+        spacing=16,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
     )

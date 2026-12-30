@@ -10,25 +10,32 @@ import flet as ft
 
 from on_core import contracts
 
+from .settings_kit import (
+    card_shell,
+    collection_card,
+    collection_header,
+    empty_state,
+    form_field,
+    form_section,
+    leading_tile,
+    list_divider,
+    panel_header,
+    path_line,
+    status_line,
+    subtle_tag,
+    text_field,
+)
 from .theme import (
-    MONO_FONT,
-    RADIUS_CARD,
-    RADIUS_CONTROL,
+    HOVER_ANIM,
     Palette,
     mono_style,
 )
 from .widgets import (
     action_button,
-    compact_input,
-    compact_toggle,
     empty_status,
     icon_action_button,
-    icon_tile,
-    labeled_field,
     pill_tabs,
     setting_switch,
-    settings_header,
-    tag,
 )
 
 _DEFAULT_TIMEOUT_S = 60.0
@@ -38,6 +45,12 @@ _TRANSPORT_LABELS: dict[str, str] = {
     contracts.McpTransport.STDIO: "Stdio",
     contracts.McpTransport.STREAMABLE_HTTP: "HTTP",
     contracts.McpTransport.SSE: "SSE",
+}
+
+_TRANSPORT_HELP: dict[str, str] = {
+    contracts.McpTransport.STDIO: "Runs a local process.",
+    contracts.McpTransport.STREAMABLE_HTTP: "Calls a remote HTTP endpoint.",
+    contracts.McpTransport.SSE: "Calls a remote SSE endpoint.",
 }
 
 
@@ -77,35 +90,20 @@ def _parse_pairs_json(text: str, label: str) -> tuple[tuple[str, str], ...]:
     return tuple(pairs)
 
 
-def _status_dot_and_label(status: contracts.McpServerOutput, palette: Palette) -> ft.Container:
+def _status_parts(
+    status: contracts.McpServerOutput,
+    palette: Palette,
+) -> tuple[str, str]:
+    """Resolve (color, label) for one server's live state."""
     state = status.state
     if state == contracts.McpServerState.CONNECTED:
         count = len(status.tools)
-        color = palette.green
-        label = f"Connected · {count} tool{'s' if count != 1 else ''}"
-    elif state == contracts.McpServerState.ERROR:
-        color = palette.red
-        label = "Error"
-    elif state == contracts.McpServerState.CONNECTING:
-        color = palette.yellow
-        label = "Connecting"
-    else:
-        color = palette.text_tertiary
-        label = "Disabled"
-    return ft.Container(
-        content=ft.Row(
-            [
-                ft.Container(width=6, height=6, bgcolor=color, border_radius=999),
-                ft.Text(label, size=palette.fs(10.5), weight=ft.FontWeight.W_600, color=color),
-            ],
-            spacing=5,
-            tight=True,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        bgcolor=ft.Colors.with_opacity(0.11, color),
-        border_radius=999,
-        padding=ft.Padding.symmetric(horizontal=8, vertical=2.5),
-    )
+        return palette.green, f"Connected · {count} tool{'s' if count != 1 else ''}"
+    if state == contracts.McpServerState.ERROR:
+        return palette.red, "Connection failed"
+    if state == contracts.McpServerState.CONNECTING:
+        return palette.yellow, "Connecting…"
+    return palette.text_tertiary, "Disabled"
 
 
 @ft.component
@@ -127,6 +125,7 @@ def McpPanel(
     form_nonce, set_form_nonce = ft.use_state(0)
     transport, set_transport = ft.use_state("stdio")
     enabled_val, set_enabled_val = ft.use_state(False)
+    advanced_open, set_advanced_open = ft.use_state(False)
     working, set_working = ft.use_state(False)
     status, set_status = ft.use_state(empty_status)
 
@@ -189,6 +188,7 @@ def McpPanel(
         set_editing_target("")
         set_transport("stdio")
         set_enabled_val(False)
+        set_advanced_open(False)
         seed_draft(None)
         set_form_nonce(lambda n: n + 1)
         set_status(empty_status())
@@ -197,6 +197,8 @@ def McpPanel(
         set_editing_target(str(srv.name))
         set_transport(str(srv.transport))
         set_enabled_val(bool(srv.enabled))
+        has_extra = bool(srv.cwd or srv.env) or float(srv.timeout_s) != _DEFAULT_TIMEOUT_S
+        set_advanced_open(has_extra)
         seed_draft(srv)
         set_form_nonce(lambda n: n + 1)
         set_status(empty_status())
@@ -303,8 +305,26 @@ def McpPanel(
         finally:
             set_working(False)
 
-    # Top bar: accent header + compact actions + config path line.
-    top_actions: list[ft.Control] = [
+    top_actions: list[ft.Control] = []
+    top_actions.append(
+        icon_action_button(
+            palette,
+            ft.Icons.REFRESH_ROUNDED,
+            tooltip="Reload MCP servers",
+            disabled=working or not service_idle or on_reload is None,
+            on_click=handle_reload,
+        )
+    )
+    if on_open_config_folder is not None:
+        top_actions.append(
+            icon_action_button(
+                palette,
+                ft.Icons.FOLDER_OPEN_OUTLINED,
+                tooltip="Open config folder",
+                on_click=lambda _e: on_open_config_folder(),
+            )
+        )
+    top_actions.append(
         action_button(
             palette,
             "Add server",
@@ -312,24 +332,8 @@ def McpPanel(
             primary=True,
             disabled=working or not service_idle,
             on_click=open_new,
-        ),
-        icon_action_button(
-            palette,
-            ft.Icons.REFRESH_ROUNDED,
-            tooltip="Reload MCP servers",
-            disabled=working or not service_idle or on_reload is None,
-            on_click=handle_reload,
-        ),
-    ]
-    if on_open_config_folder is not None:
-        top_actions.append(
-            icon_action_button(
-                palette,
-                ft.Icons.FOLDER_OPEN_ROUNDED,
-                tooltip="Open config folder",
-                on_click=lambda _e: on_open_config_folder(),
-            )
         )
+    )
 
     status_text, status_error = status
     notice: tuple[str, str] | None = None
@@ -338,71 +342,36 @@ def McpPanel(
             "Stop active conversations before changing or reloading MCP servers.",
             palette.yellow,
         )
-    elif status_text:
-        notice = (
-            status_text,
-            palette.red if status_error else palette.green,
-        )
+    elif status_text and editing_target is None:
+        notice = (status_text, palette.red if status_error else palette.green)
+
     body: list[ft.Control] = [
-        settings_header(
+        panel_header(
             palette,
-            icon=ft.Icons.HUB_ROUNDED,
-            title="MCP Servers",
-            meta=(f"{len(servers)} configured" if servers else ""),
-            description=(
-                "Enabling a server trusts it to run tool calls automatically in "
-                "Build mode (no per-call prompt; not OS-sandboxed). "
-                "MCP calls are denied in Plan mode."
-            ),
+            title="MCP",
+            description="Connect external tool servers for the assistant.",
             actions=top_actions,
             notice=notice,
             children=[
-                ft.Container(
-                    content=ft.Row(
-                        [
-                            ft.Icon(
-                                ft.Icons.DESCRIPTION_OUTLINED,
-                                size=13.5,
-                                color=palette.text_tertiary,
-                            ),
-                            ft.Text(
-                                config_path or "~/.on-harness/mcp.json",
-                                size=palette.fs(11),
-                                color=palette.text_tertiary,
-                                font_family=MONO_FONT,
-                                style=mono_style(
-                                    palette,
-                                    size=11,
-                                    color=palette.text_tertiary,
-                                ),
-                                selectable=True,
-                                max_lines=1,
-                                overflow=ft.TextOverflow.ELLIPSIS,
-                                expand=True,
-                            ),
-                        ],
-                        spacing=7,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                    bgcolor=(palette.code_bg if palette.is_dark else palette.surface),
-                    border=ft.Border.all(1, palette.border),
-                    border_radius=RADIUS_CONTROL,
-                    padding=ft.Padding.symmetric(horizontal=11, vertical=7),
+                path_line(
+                    palette,
+                    config_path or "~/.on-harness/mcp.json",
+                    icon=ft.Icons.DESCRIPTION_OUTLINED,
                 )
             ],
         )
     ]
 
-    # Compact 2-column inline Add / Edit form.
+    # Inline Add / Edit form.
     if editing_target is not None:
-        name_field = compact_input(
+        name_field = text_field(
             palette,
             "name",
             draft_value("name"),
             hint="filesystem",
             on_change=field_change("name"),
         )
-        timeout_field = compact_input(
+        timeout_field = text_field(
             palette,
             "timeout",
             draft_value("timeout"),
@@ -410,7 +379,7 @@ def McpPanel(
             mono=True,
             on_change=field_change("timeout"),
         )
-        command_field = compact_input(
+        command_field = text_field(
             palette,
             "command",
             draft_value("command"),
@@ -418,7 +387,7 @@ def McpPanel(
             mono=True,
             on_change=field_change("command"),
         )
-        cwd_field = compact_input(
+        cwd_field = text_field(
             palette,
             "cwd",
             draft_value("cwd"),
@@ -426,23 +395,29 @@ def McpPanel(
             mono=True,
             on_change=field_change("cwd"),
         )
-        args_field = compact_input(
+        args_field = text_field(
             palette,
             "args",
             draft_value("args"),
             hint='["-y", "server"]',
+            mono=True,
             multiline=True,
+            min_lines=2,
+            max_lines=6,
             on_change=field_change("args"),
         )
-        env_field = compact_input(
+        env_field = text_field(
             palette,
             "env",
             draft_value("env"),
             hint='{"API_KEY": "..."}',
+            mono=True,
             multiline=True,
+            min_lines=2,
+            max_lines=4,
             on_change=field_change("env"),
         )
-        url_field = compact_input(
+        url_field = text_field(
             palette,
             "url",
             draft_value("url"),
@@ -450,226 +425,287 @@ def McpPanel(
             mono=True,
             on_change=field_change("url"),
         )
-        headers_field = compact_input(
+        headers_field = text_field(
             palette,
             "headers",
             draft_value("headers"),
             hint='{"Authorization": "Bearer ..."}',
+            mono=True,
             multiline=True,
+            min_lines=2,
+            max_lines=4,
             on_change=field_change("headers"),
         )
 
-        form_rows: list[ft.Control] = [
-            ft.Row(
-                [
-                    ft.Text(
-                        f"Edit · {editing_target}" if editing_target else "New MCP Server",
-                        size=palette.fs(13.5),
-                        weight=ft.FontWeight.W_600,
-                        color=palette.text,
-                        style=ft.TextStyle(letter_spacing=-0.15),
-                    ),
-                    pill_tabs(
-                        palette,
-                        transport,
-                        [
-                            (choice, _TRANSPORT_LABELS.get(choice, choice))
-                            for choice in transport_choices
-                        ],
-                        set_transport,
-                    ),
-                ],
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
-            ft.Divider(height=1, thickness=1, color=palette.border),
-            ft.Row(
-                [
-                    labeled_field(palette, "Name", name_field, expand=3),
-                    labeled_field(palette, "Timeout", timeout_field, hint="sec", expand=1),
-                ],
-                spacing=12,
-                vertical_alignment=ft.CrossAxisAlignment.START,
-            ),
-        ]
-
-        if transport == contracts.McpTransport.STDIO:
-            form_rows.extend(
-                [
-                    ft.Row(
-                        [
-                            labeled_field(palette, "Command", command_field, expand=2),
-                            labeled_field(
-                                palette,
-                                "Working dir",
-                                cwd_field,
-                                hint="optional",
-                                expand=2,
-                            ),
-                        ],
-                        spacing=12,
-                        vertical_alignment=ft.CrossAxisAlignment.START,
-                    ),
-                    ft.Row(
-                        [
-                            labeled_field(
-                                palette,
-                                "Arguments",
-                                args_field,
-                                hint="JSON array",
-                                expand=1,
-                            ),
-                            labeled_field(
-                                palette,
-                                "Environment",
-                                env_field,
-                                hint="JSON object",
-                                expand=1,
-                            ),
-                        ],
-                        spacing=12,
-                        vertical_alignment=ft.CrossAxisAlignment.START,
-                    ),
-                ]
-            )
-        else:
-            form_rows.extend(
-                [
-                    labeled_field(palette, "Server URL", url_field, expand=False),
-                    labeled_field(
-                        palette,
-                        "Headers",
-                        headers_field,
-                        hint="JSON object",
-                        expand=False,
-                    ),
-                ]
-            )
-
-        form_rows.extend(
-            [
-                ft.Divider(height=1, thickness=1, color=palette.border),
-                ft.Row(
-                    [
-                        ft.Row(
-                            [
-                                compact_toggle(
-                                    palette,
-                                    "Enabled",
-                                    enabled_val,
-                                    set_enabled_val,
-                                    disabled=working,
-                                ),
-                                ft.Text(
-                                    "Auto-runs in Build (not sandboxed)",
-                                    size=palette.fs(11),
-                                    color=palette.text_tertiary,
-                                ),
-                            ],
-                            spacing=14,
-                            tight=True,
-                        ),
-                        ft.Row(
-                            [
-                                action_button(
-                                    palette,
-                                    "Cancel",
-                                    disabled=working,
-                                    on_click=cancel_edit,
-                                ),
-                                action_button(
-                                    palette,
-                                    "Save",
-                                    primary=True,
-                                    disabled=working or not service_idle,
-                                    on_click=handle_save,
-                                ),
-                            ],
-                            spacing=7,
-                            tight=True,
-                        ),
-                    ],
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        is_stdio = transport == contracts.McpTransport.STDIO
+        if is_stdio:
+            primary_fields: list[ft.Control] = [
+                form_field(
+                    palette,
+                    "Command",
+                    command_field,
+                ),
+                form_field(
+                    palette,
+                    "Arguments",
+                    args_field,
+                    hint="JSON array",
                 ),
             ]
-        )
-
-        body.append(
-            ft.Container(
-                key=f"mcp-form-{form_nonce}",
-                content=ft.Column(
+            advanced_fields: list[ft.Control] = [
+                ft.Row(
                     [
-                        ft.Container(height=2.5, bgcolor=palette.accent),
-                        ft.Container(
-                            content=ft.Column(
-                                form_rows,
-                                spacing=13,
-                                tight=True,
-                                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-                            ),
-                            padding=ft.Padding.all(18),
+                        form_field(
+                            palette,
+                            "Timeout",
+                            timeout_field,
+                            hint="seconds",
+                            expand=1,
+                        ),
+                        form_field(
+                            palette,
+                            "Working directory",
+                            cwd_field,
+                            hint="optional",
+                            expand=2,
                         ),
                     ],
-                    spacing=0,
+                    spacing=12,
+                    vertical_alignment=ft.CrossAxisAlignment.START,
+                ),
+                form_field(
+                    palette,
+                    "Environment",
+                    env_field,
+                    hint="JSON object",
+                ),
+            ]
+            advanced_summary = "Timeout, directory, environment"
+        else:
+            primary_fields = [
+                form_field(
+                    palette,
+                    "URL",
+                    url_field,
+                ),
+                form_field(
+                    palette,
+                    "Headers",
+                    headers_field,
+                    hint="optional JSON object",
+                ),
+            ]
+            advanced_fields = [
+                form_field(
+                    palette,
+                    "Timeout",
+                    timeout_field,
+                    hint="seconds",
+                ),
+            ]
+            advanced_summary = "Timeout"
+
+        chevron = (
+            ft.Icons.KEYBOARD_ARROW_UP_ROUNDED
+            if advanced_open
+            else ft.Icons.KEYBOARD_ARROW_DOWN_ROUNDED
+        )
+        connection_type = ft.Column(
+            [
+                ft.Row(
+                    [
+                        pill_tabs(
+                            palette,
+                            transport,
+                            [
+                                (choice, _TRANSPORT_LABELS.get(choice, choice))
+                                for choice in transport_choices
+                            ],
+                            set_transport,
+                        )
+                    ]
+                ),
+                ft.Text(
+                    _TRANSPORT_HELP.get(transport, ""),
+                    size=palette.fs(11.5),
+                    color=palette.text_tertiary,
+                    style=ft.TextStyle(height=1.4),
+                ),
+            ],
+            spacing=6,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        )
+        server_section = ft.Column(
+            [
+                form_section(palette, "Server" if is_stdio else "Endpoint"),
+                form_field(palette, "Name", name_field),
+                *primary_fields,
+            ],
+            spacing=10,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        )
+        advanced_section = ft.Container(
+            content=ft.Column(
+                [
+                    ft.Container(
+                        content=ft.Row(
+                            [
+                                ft.Text(
+                                    "Advanced options",
+                                    size=palette.fs(12),
+                                    weight=ft.FontWeight.W_600,
+                                    color=palette.text_secondary,
+                                ),
+                                ft.Text(
+                                    advanced_summary,
+                                    size=palette.fs(11),
+                                    color=palette.text_tertiary,
+                                    expand=True,
+                                    max_lines=1,
+                                    overflow=ft.TextOverflow.ELLIPSIS,
+                                ),
+                                ft.Icon(chevron, size=17, color=palette.text_tertiary),
+                            ],
+                            spacing=8,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        padding=ft.Padding.symmetric(vertical=4),
+                        animate=HOVER_ANIM,
+                        ink=True,
+                        on_click=lambda _e: set_advanced_open(not advanced_open),
+                    ),
+                    ft.Container(
+                        content=ft.Column(
+                            advanced_fields,
+                            spacing=12,
+                            tight=True,
+                            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                        ),
+                        visible=advanced_open,
+                        padding=ft.Padding.only(top=8),
+                    ),
+                ],
+                spacing=0,
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            ),
+            border=ft.Border(
+                top=ft.BorderSide(1, palette.border),
+                bottom=ft.BorderSide(1, palette.border),
+            ),
+            padding=ft.Padding.symmetric(vertical=4),
+        )
+        enabled_row = ft.Row(
+            [
+                ft.Column(
+                    [
+                        ft.Text(
+                            "Enabled",
+                            size=palette.fs(12.8),
+                            weight=ft.FontWeight.W_500,
+                            color=palette.text,
+                        ),
+                        ft.Text(
+                            "Auto-runs in Build mode without OS sandboxing. "
+                            "Plan mode blocks MCP calls.",
+                            size=palette.fs(11.5),
+                            color=palette.text_tertiary,
+                            style=ft.TextStyle(height=1.4),
+                        ),
+                    ],
+                    spacing=2,
+                    tight=True,
+                    expand=True,
+                ),
+                setting_switch(
+                    palette,
+                    value=enabled_val,
+                    disabled=working,
+                    on_change=lambda e: set_enabled_val(bool(e.control.value)),
+                ),
+            ],
+            spacing=16,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+        footer_row = ft.Row(
+            [
+                ft.Container(
+                    content=(
+                        status_line(
+                            palette,
+                            status_text,
+                            color=palette.red if status_error else palette.green,
+                        )
+                        if status_text
+                        else None
+                    ),
+                    expand=True,
+                ),
+                action_button(
+                    palette,
+                    "Cancel",
+                    disabled=working,
+                    on_click=cancel_edit,
+                ),
+                action_button(
+                    palette,
+                    "Save",
+                    primary=True,
+                    disabled=working or not service_idle,
+                    on_click=handle_save,
+                ),
+            ],
+            spacing=8,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+        form_card = card_shell(
+            palette,
+            header=ft.Text(
+                f"Edit {editing_target}" if editing_target else "Add MCP server",
+                size=palette.fs(14),
+                weight=ft.FontWeight.W_600,
+                color=palette.text,
+                style=ft.TextStyle(letter_spacing=-0.2),
+            ),
+            body=[
+                ft.Column(
+                    [form_section(palette, "Connection"), connection_type],
+                    spacing=8,
                     tight=True,
                     horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                 ),
-                bgcolor=(palette.surface if palette.is_dark else palette.surface_raised),
-                border=ft.Border.all(1, palette.border),
-                border_radius=RADIUS_CARD,
-                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-            )
+                server_section,
+                advanced_section,
+                enabled_row,
+                ft.Divider(height=1, thickness=1, color=palette.border),
+                footer_row,
+            ],
+            spacing=14,
         )
+        form_card.key = f"mcp-form-{form_nonce}"
+        body.append(form_card)
 
     # Configured servers list.
     if not servers:
         body.append(
-            ft.Container(
-                content=ft.Row(
-                    [
-                        icon_tile(
-                            palette,
-                            ft.Icons.HUB_ROUNDED,
-                            size=28,
-                        ),
-                        ft.Text(
-                            "No MCP servers configured yet. Click 'Add server' to connect one.",
-                            size=palette.fs(12),
-                            color=palette.text_secondary,
-                            expand=True,
-                        ),
-                    ],
-                    spacing=10,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
-                bgcolor=(palette.surface if palette.is_dark else palette.surface_raised),
-                border=ft.Border.all(1, palette.border),
-                border_radius=RADIUS_CARD,
-                padding=ft.Padding.symmetric(horizontal=16, vertical=14),
+            empty_state(
+                palette,
+                icon=ft.Icons.HUB_OUTLINED,
+                title="No MCP servers yet",
+                description="Add a server to give the assistant extra tools.",
             )
         )
     else:
-        for st in servers:
+        rows: list[ft.Control] = []
+        for index, st in enumerate(servers):
+            if index:
+                rows.append(list_divider(palette, indent=60))
             srv_name = str(st.name)
             st_transport = str(st.transport)
             st_state = str(st.state)
-            meta: list[ft.Control] = [
-                ft.Text(
-                    srv_name,
-                    size=palette.fs(13.5),
-                    weight=ft.FontWeight.W_600,
-                    color=palette.text,
-                    style=ft.TextStyle(letter_spacing=-0.15),
-                ),
-                tag(
-                    _TRANSPORT_LABELS.get(st_transport, st_transport),
-                    palette.accent,
-                    palette.accent_soft,
-                    palette=palette,
-                ),
-                _status_dot_and_label(st, palette),
-            ]
+            state_color, state_label = _status_parts(st, palette)
 
             def _make_set_enabled(server_name: str):
                 async def _on_change(e: ft.Event[ft.Switch]) -> None:
@@ -707,21 +743,37 @@ def McpPanel(
                 ),
             ]
 
+            transport_icon = (
+                ft.Icons.TERMINAL_ROUNDED
+                if st_transport == contracts.McpTransport.STDIO
+                else ft.Icons.LINK_ROUNDED
+            )
             card_lines: list[ft.Control] = [
                 ft.Row(
                     [
-                        ft.Row(
-                            meta,
-                            spacing=8,
-                            wrap=True,
-                            expand=True,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ft.Text(
+                            srv_name,
+                            size=palette.fs(14),
+                            weight=ft.FontWeight.W_600,
+                            color=palette.text,
+                            style=ft.TextStyle(letter_spacing=-0.15),
                         ),
-                        ft.Row(card_actions, spacing=0, tight=True),
+                        subtle_tag(
+                            palette,
+                            _TRANSPORT_LABELS.get(st_transport, st_transport),
+                        ),
                     ],
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    spacing=8,
+                    tight=True,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                )
+                    expand=True,
+                ),
+                ft.Text(
+                    state_label,
+                    size=palette.fs(12),
+                    weight=ft.FontWeight.W_500,
+                    color=state_color,
+                ),
             ]
             args_text = " ".join(str(a) for a in st.args)
             target_text = (
@@ -731,36 +783,37 @@ def McpPanel(
             )
             if target_text:
                 card_lines.append(
-                    ft.Container(
-                        content=ft.Text(
-                            target_text,
-                            size=palette.fs(11),
-                            color=palette.text_secondary,
-                            font_family=MONO_FONT,
-                            style=mono_style(palette, size=11, color=palette.text_secondary),
-                            max_lines=1,
-                            overflow=ft.TextOverflow.ELLIPSIS,
-                        ),
-                        bgcolor=(palette.code_bg if palette.is_dark else palette.surface),
-                        border_radius=6,
-                        padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+                    ft.Text(
+                        target_text,
+                        size=palette.fs(11.5),
+                        color=palette.text_secondary,
+                        style=mono_style(palette, size=11.5, color=palette.text_secondary),
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                        selectable=True,
                     )
                 )
             st_error = str(st.error)
             if st_state == contracts.McpServerState.ERROR and st_error:
                 card_lines.append(
-                    ft.Container(
-                        content=ft.Text(
-                            st_error,
-                            size=palette.fs(11),
-                            color=palette.red,
-                            font_family=MONO_FONT,
-                            style=mono_style(palette, size=11, color=palette.red),
-                            selectable=True,
-                        ),
-                        bgcolor=ft.Colors.with_opacity(0.09, palette.red),
-                        border_radius=6,
-                        padding=ft.Padding.symmetric(horizontal=10, vertical=7),
+                    ft.Row(
+                        [
+                            ft.Icon(
+                                ft.Icons.ERROR_OUTLINE_ROUNDED,
+                                size=14,
+                                color=palette.red,
+                            ),
+                            ft.Text(
+                                st_error,
+                                size=palette.fs(11.5),
+                                color=palette.red,
+                                selectable=True,
+                                expand=True,
+                                style=ft.TextStyle(height=1.4),
+                            ),
+                        ],
+                        spacing=6,
+                        vertical_alignment=ft.CrossAxisAlignment.START,
                     )
                 )
             st_tools = st.tools
@@ -768,43 +821,54 @@ def McpPanel(
                 tool_names = ", ".join(str(t) for t in st_tools)
                 card_lines.append(
                     ft.Text(
-                        f"Tools: {tool_names}",
-                        size=palette.fs(11),
-                        color=palette.text_secondary,
-                        font_family=MONO_FONT,
-                        style=mono_style(palette, size=11, color=palette.text_secondary),
-                        max_lines=3,
+                        f"Tools · {tool_names}",
+                        size=palette.fs(11.5),
+                        color=palette.text_tertiary,
+                        max_lines=2,
                         overflow=ft.TextOverflow.ELLIPSIS,
                     )
                 )
 
-            left_accent = (
-                palette.red
-                if st_state == contracts.McpServerState.ERROR
-                else palette.green
-                if st_state == contracts.McpServerState.CONNECTED
-                else None
-            )
-            body.append(
+            rows.append(
                 ft.Container(
-                    content=ft.Column(
-                        card_lines,
-                        spacing=8,
-                        tight=True,
-                        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                    content=ft.Row(
+                        [
+                            leading_tile(palette, transport_icon),
+                            ft.Column(
+                                card_lines,
+                                spacing=5,
+                                tight=True,
+                                expand=True,
+                                horizontal_alignment=ft.CrossAxisAlignment.START,
+                            ),
+                            ft.Row(
+                                card_actions,
+                                spacing=2,
+                                tight=True,
+                                vertical_alignment=ft.CrossAxisAlignment.START,
+                            ),
+                        ],
+                        spacing=12,
+                        vertical_alignment=ft.CrossAxisAlignment.START,
                     ),
-                    bgcolor=(palette.surface if palette.is_dark else palette.surface_raised),
-                    border=ft.Border.all(
-                        1,
-                        left_accent if left_accent is not None else palette.border,
-                    ),
-                    border_radius=RADIUS_CARD,
-                    padding=ft.Padding.symmetric(horizontal=16, vertical=13),
+                    padding=ft.Padding.symmetric(horizontal=16, vertical=15),
                 )
             )
+        body.append(
+            collection_card(
+                palette,
+                header=collection_header(
+                    palette,
+                    title="Configured servers",
+                    meta=str(len(servers)),
+                    icon=ft.Icons.HUB_OUTLINED,
+                ),
+                rows=rows,
+            )
+        )
 
     return ft.Column(
         body,
-        spacing=14,
+        spacing=16,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
     )

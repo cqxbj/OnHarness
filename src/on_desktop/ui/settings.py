@@ -1,7 +1,7 @@
 """Declarative full-page settings surface.
 
 The page is split into General, Connections, Runtime, Skills, Memory,
-MCP, and an advanced Permissions panel.
+MCP, and an advanced Permissions panel, reached from a quiet left rail.
 Form fields keep their text uncontrolled (value prop mirrors the persisted
 config, ``on_change`` only syncs the live instance) so typing never triggers a
 value patch; save handlers read the registered instances. Switches and segmented
@@ -25,13 +25,20 @@ from .connections import ConnectionsPanel
 from .mcp import McpPanel
 from .memory import MemoryPanel
 from .permissions import PermissionsPanel
+from .settings_kit import (
+    band_bg,
+    form_field,
+    panel_header,
+    section_card,
+    status_line,
+    switch_row,
+    text_field,
+)
 from .skills import SkillsPanel
 from .theme import (
     DEFAULT_CONTENT_WIDTH,
     FONT_SIZE_CHOICES,
     HOVER_ANIM,
-    MONO_FONT,
-    RADIUS_CARD,
     RADIUS_CONTROL,
     Palette,
     font_size_label,
@@ -39,20 +46,51 @@ from .theme import (
     normalize_font_size,
     segmented_button_style,
 )
+from .widgets import action_button
 from .widgets import empty_status as _no_status
-from .widgets import setting_switch
 
-_PRIMARY_TABS: tuple[tuple[SettingsPanel, str, ft.IconData], ...] = (
-    (SettingsPanel.GENERAL, "General", ft.Icons.TUNE),
-    (SettingsPanel.CONNECTION, "Connection", ft.Icons.KEY),
-    (SettingsPanel.RUNTIME, "Runtime", ft.Icons.MEMORY),
-    (SettingsPanel.SKILLS, "Skills", ft.Icons.EXTENSION),
-    (SettingsPanel.MEMORY, "Memory", ft.Icons.PSYCHOLOGY_ALT_OUTLINED),
-    (SettingsPanel.MCP, "MCP", ft.Icons.HUB),
+_NAV_GROUPS: tuple[
+    tuple[str, tuple[tuple[SettingsPanel, str, ft.IconData], ...]], ...
+] = (
+    (
+        "App",
+        (
+            (SettingsPanel.GENERAL, "General", ft.Icons.TUNE_ROUNDED),
+            (SettingsPanel.CONNECTION, "Connection", ft.Icons.KEY_OUTLINED),
+            (SettingsPanel.RUNTIME, "Runtime", ft.Icons.DATA_USAGE_ROUNDED),
+        ),
+    ),
+    (
+        "Extensions",
+        (
+            (SettingsPanel.SKILLS, "Skills", ft.Icons.EXTENSION_OUTLINED),
+            (SettingsPanel.MEMORY, "Memory", ft.Icons.PSYCHOLOGY_ALT_OUTLINED),
+            (SettingsPanel.MCP, "MCP", ft.Icons.HUB_OUTLINED),
+        ),
+    ),
+    (
+        "Security",
+        (
+            (SettingsPanel.PERMISSIONS, "Permissions", ft.Icons.SHIELD_OUTLINED),
+        ),
+    ),
 )
 
+# Below this width the left rail folds into a compact top tab row.
+_RAIL_MIN_WIDTH = 820
+_RAIL_WIDTH = 188
+_RAIL_GAP = 24
 
-def _settings_tab(
+
+def _hover_on(event: object) -> bool:
+    data = getattr(event, "data", None)
+    if isinstance(data, bool):
+        return data
+    return str(data).lower() == "true"
+
+
+@ft.component
+def _NavItem(
     palette: Palette,
     *,
     tab_id: str,
@@ -60,165 +98,124 @@ def _settings_tab(
     icon: ft.IconData,
     active: bool,
     on_select: Callable[[], None],
-    badge: str | None = None,
-) -> ft.Container:
-    """Quiet underline tab inside the settings header rail."""
-    controls: list[ft.Control] = [
-        ft.Icon(
-            icon,
-            size=13.5,
-            color=palette.accent if active else palette.text_tertiary,
-        ),
-        ft.Text(
-            label,
-            size=palette.fs(12),
-            weight=ft.FontWeight.W_600 if active else ft.FontWeight.W_500,
-            color=palette.text if active else palette.text_secondary,
-        ),
-    ]
-    if badge is not None:
-        controls.append(
-            ft.Container(
-                content=ft.Text(
-                    badge,
-                    size=palette.fs(9),
-                    weight=ft.FontWeight.W_600,
-                    color=palette.accent if active else palette.text_tertiary,
-                    style=ft.TextStyle(letter_spacing=0.4),
-                ),
-                bgcolor=(palette.accent_soft if active else palette.surface_raised),
-                border_radius=4,
-                padding=ft.Padding.symmetric(horizontal=5, vertical=1.5),
-            )
-        )
+):
+    """One quiet navigation row in the settings rail."""
+    hovered, set_hovered = ft.use_state(False)
+
+    def on_hover(event: object) -> None:
+        value = _hover_on(event)
+        if value != hovered:
+            set_hovered(value)
+
+    if active:
+        bg = palette.accent_soft
+        fg = palette.accent
+        icon_color = palette.accent
+    elif hovered:
+        bg = palette.surface_hover
+        fg = palette.text
+        icon_color = palette.text_secondary
+    else:
+        bg = ft.Colors.TRANSPARENT
+        fg = palette.text_secondary
+        icon_color = palette.text_tertiary
     return ft.Container(
-        data=f"settings-tab-{tab_id}",
+        data=f"settings-nav-{tab_id}",
         content=ft.Row(
-            controls,
-            spacing=5,
+            [
+                ft.Icon(icon, size=15, color=icon_color),
+                ft.Text(
+                    label,
+                    size=palette.fs(12.5),
+                    weight=(ft.FontWeight.W_600 if active else ft.FontWeight.W_500),
+                    color=fg,
+                    max_lines=1,
+                ),
+            ],
+            spacing=9,
             tight=True,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        border=ft.Border.only(
-            bottom=ft.BorderSide(
-                2,
-                palette.accent if active else ft.Colors.TRANSPARENT,
-            )
-        ),
-        padding=ft.Padding.only(left=10, right=10, top=8, bottom=9),
+        bgcolor=bg,
+        border_radius=RADIUS_CONTROL,
+        padding=ft.Padding.symmetric(horizontal=10, vertical=8),
         animate=HOVER_ANIM,
         ink=not active,
+        on_hover=on_hover,
         on_click=None if active else (lambda _e: on_select()),
     )
 
 
-def _field(
+def _nav_rail(
     palette: Palette,
-    label: str,
-    value: str,
-    *,
-    password: bool = False,
-    mono: bool = False,
-    hint: str | None = None,
-) -> ft.TextField:
-    return ft.TextField(
-        label=label,
-        label_style=ft.TextStyle(
-            size=palette.fs(12.5),
-            weight=ft.FontWeight.W_500,
-            color=palette.text_secondary,
-        ),
-        value=value,
-        hint_text=hint,
-        hint_style=ft.TextStyle(size=palette.fs(12.5), color=palette.text_tertiary),
-        password=password,
-        can_reveal_password=password,
-        text_size=palette.fs(13),
-        text_style=(
-            mono_style(palette, size=12.5, color=palette.text)
-            if mono
-            else ft.TextStyle(size=palette.fs(13), color=palette.text)
-        ),
-        color=palette.text,
-        filled=True,
-        fill_color=palette.code_bg if palette.is_dark else palette.surface,
-        border_radius=RADIUS_CONTROL,
-        border_color="transparent",
-        border_width=1,
-        focused_border_color=palette.accent,
-        focused_border_width=1.4,
-        content_padding=ft.Padding.symmetric(horizontal=12, vertical=11),
-        # No state update on change: the handler exists so Flet keeps the
-        # instance's .value synced for the save handlers to read.
-        on_change=lambda _e: None,
-    )
-
-
-def _section(
-    palette: Palette,
-    title: str,
-    description: str,
-    controls: Sequence[ft.Control],
-    *,
-    icon: ft.IconData,
-) -> ft.Container:
-    return ft.Container(
-        content=ft.Column(
-            [
-                ft.Column(
-                    [
-                        ft.Row(
-                            [
-                                ft.Icon(icon, size=15, color=palette.accent),
-                                ft.Text(
-                                    title,
-                                    size=palette.fs(15),
-                                    weight=ft.FontWeight.W_600,
-                                    color=palette.text,
-                                    style=ft.TextStyle(letter_spacing=-0.25),
-                                ),
-                            ],
-                            spacing=7,
-                            tight=True,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        ),
-                        ft.Text(
-                            description,
-                            size=palette.fs(12),
-                            color=palette.text_secondary,
-                            style=ft.TextStyle(height=1.45),
-                        ),
-                    ],
-                    spacing=4,
-                    tight=True,
-                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-                ),
-                ft.Divider(
+    panel: str,
+    set_panel: Callable[[str], None],
+) -> list[ft.Control]:
+    """Grouped vertical navigation used on regular and wide windows."""
+    rows: list[ft.Control] = []
+    for index, (caption, items) in enumerate(_NAV_GROUPS):
+        if index:
+            rows.append(
+                ft.Container(
                     height=1,
-                    thickness=1,
-                    color=palette.border,
+                    bgcolor=palette.border,
+                    margin=ft.Margin.only(top=10, bottom=10),
+                )
+            )
+        rows.append(
+            ft.Container(
+                content=ft.Text(
+                    caption,
+                    size=palette.fs(11),
+                    weight=ft.FontWeight.W_600,
+                    color=palette.text_tertiary,
                 ),
-                *controls,
-            ],
-            spacing=13,
-            tight=True,
-            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-        ),
-        bgcolor=(palette.surface if palette.is_dark else palette.surface_raised),
-        border=ft.Border.all(1, palette.border),
-        border_radius=RADIUS_CARD,
-        padding=ft.Padding.all(20),
-    )
+                padding=ft.Padding.only(left=10, top=2, bottom=5),
+            )
+        )
+        for tab_id, tab_label, tab_icon in items:
+            rows.append(
+                _NavItem(
+                    palette,
+                    tab_id=tab_id,
+                    label=tab_label,
+                    icon=tab_icon,
+                    active=panel == tab_id,
+                    on_select=lambda k=tab_id: set_panel(k),
+                    key=f"settings-nav-item-{tab_id}",  # pyright: ignore[reportCallIssue]
+                )
+            )
+    return rows
 
 
-def _status_text(palette: Palette, status: tuple[str, bool]) -> ft.Text:
+def _nav_tabs(
+    palette: Palette,
+    panel: str,
+    set_panel: Callable[[str], None],
+) -> ft.Row:
+    """Compact wrapped tabs used when the window is too narrow for the rail."""
+    items: list[ft.Control] = []
+    for _caption, group in _NAV_GROUPS:
+        for tab_id, tab_label, tab_icon in group:
+            items.append(
+                _NavItem(
+                    palette,
+                    tab_id=tab_id,
+                    label=tab_label,
+                    icon=tab_icon,
+                    active=panel == tab_id,
+                    on_select=lambda k=tab_id: set_panel(k),
+                    key=f"settings-tab-item-{tab_id}",  # pyright: ignore[reportCallIssue]
+                )
+            )
+    return ft.Row(items, spacing=4, run_spacing=4, wrap=True)
+
+
+def _status_text(palette: Palette, status: tuple[str, bool]) -> ft.Control:
     text, error = status
-    return ft.Text(
-        text,
-        size=palette.fs(11.5),
-        weight=ft.FontWeight.W_500,
-        color=palette.red if error else palette.green,
-    )
+    if not text:
+        return ft.Container(width=0, height=0)
+    return status_line(palette, text, error=error)
 
 
 @ft.component
@@ -304,10 +301,11 @@ def SettingsView(
     field_map = fields.current or {}
     fields.current = field_map
 
-    preview_field = _field(
+    preview_field = text_field(
         palette,
-        "Tool result preview (characters)",
+        "preview",
         str(desktop.tool_result_preview_chars),
+        hint="500",
         mono=True,
     )
     field_map.update(preview=preview_field)
@@ -388,18 +386,11 @@ def SettingsView(
         if font_size != desktop.font_size:
             on_appearance(replace(desktop, font_size=font_size))
 
-    def save_button(label: str, on_click) -> ft.FilledButton:
-        return ft.FilledButton(
+    def save_button(label: str, on_click) -> ft.Container:
+        return action_button(
+            palette,
             label,
-            bgcolor=palette.accent,
-            color=palette.accent_text,
-            style=ft.ButtonStyle(
-                elevation=0,
-                overlay_color=ft.Colors.TRANSPARENT,
-                shape=ft.RoundedRectangleBorder(radius=RADIUS_CONTROL),
-                padding=ft.Padding.symmetric(horizontal=18, vertical=11),
-                text_style=ft.TextStyle(size=palette.fs(12.5), weight=ft.FontWeight.W_600),
-            ),
+            primary=True,
             on_click=lambda _e: on_click(),
         )
 
@@ -415,285 +406,133 @@ def SettingsView(
         return ft.Container(
             content=ft.Text(
                 f"{value}%",
-                size=palette.fs(12),
-                font_family=MONO_FONT,
                 style=mono_style(
                     palette,
-                    size=12,
+                    size=11.5,
                     weight=(ft.FontWeight.W_600 if active else ft.FontWeight.W_500),
                     color=(palette.accent if active else palette.text_secondary),
                 ),
             ),
-            bgcolor=(
-                palette.accent_soft
-                if active
-                else (palette.surface if palette.is_dark else palette.surface_raised)
-            ),
+            bgcolor=(palette.accent_soft if active else "transparent"),
             border=ft.Border.all(1, palette.accent if active else palette.border),
-            border_radius=999,
-            padding=ft.Padding.symmetric(horizontal=14, vertical=6),
-            ink=True,
+            border_radius=RADIUS_CONTROL,
+            padding=ft.Padding.symmetric(horizontal=12, vertical=5),
+            animate=HOVER_ANIM,
+            ink=not active,
             on_click=lambda _e, v=value: set_compact_percent(v),
         )
 
-    orb_outer = 112
-    orb_inner = 96
-    fill_height = max(0, round(orb_inner * compact_percent / 100))
-    orb = ft.Stack(
-        width=orb_outer,
-        height=orb_outer,
-        alignment=ft.Alignment.CENTER,
-        controls=[
-            ft.ProgressRing(
-                value=compact_percent / 100,
-                width=orb_outer,
-                height=orb_outer,
-                stroke_width=5,
-                color=palette.accent,
-                bgcolor=palette.surface_hover,
-            ),
-            ft.Container(
-                width=orb_inner,
-                height=orb_inner,
-                border_radius=orb_inner // 2,
-                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-                bgcolor=(palette.code_bg if palette.is_dark else palette.surface),
-                border=ft.Border.all(1, palette.border),
-                content=ft.Stack(
-                    width=orb_inner,
-                    height=orb_inner,
-                    controls=[
-                        ft.Container(
-                            width=orb_inner,
-                            height=orb_inner,
-                            alignment=ft.Alignment.BOTTOM_CENTER,
-                            content=ft.Container(
-                                width=orb_inner,
-                                height=fill_height,
-                                bgcolor=ft.Colors.with_opacity(0.20, palette.accent),
-                                border=ft.Border.only(
-                                    top=ft.BorderSide(
-                                        1.5,
-                                        ft.Colors.with_opacity(0.55, palette.accent),
-                                    )
-                                ),
-                            ),
-                        ),
-                        ft.Container(
-                            width=orb_inner,
-                            height=orb_inner,
-                            alignment=ft.Alignment.CENTER,
-                            content=ft.Text(
-                                f"{compact_percent}%",
-                                size=palette.fs(23),
-                                weight=ft.FontWeight.W_700,
-                                color=palette.text,
-                                style=ft.TextStyle(letter_spacing=-0.6),
-                            ),
-                        ),
-                    ],
-                ),
-            ),
-        ],
-    )
+    def _chat_status_control() -> list[ft.Control]:
+        return [_status_text(palette, chat_status)] if chat_status[0] else []
 
-    context_controls: list[ft.Control] = [
-        ft.Row(
-            [
-                orb,
-                ft.Column(
-                    [
-                        ft.Row(
-                            [
-                                ft.Text(
-                                    "Compact at",
-                                    size=palette.fs(13),
-                                    weight=ft.FontWeight.W_600,
-                                    color=palette.text,
-                                ),
-                                ft.Container(
-                                    bgcolor=ft.Colors.with_opacity(0.10, palette.accent),
-                                    border_radius=999,
-                                    padding=ft.Padding.symmetric(horizontal=9, vertical=3),
-                                    content=ft.Text(
-                                        f"{reserve_percent}% left",
-                                        size=palette.fs(10.5),
-                                        font_family=MONO_FONT,
-                                        style=mono_style(
-                                            palette,
-                                            size=10.5,
-                                            weight=ft.FontWeight.W_600,
-                                            color=palette.accent,
-                                        ),
-                                    ),
-                                ),
-                            ],
-                            spacing=8,
-                            tight=True,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        ),
-                        ft.Row(
-                            [_preset_chip(value) for value in compact_presets],
-                            spacing=7,
-                            wrap=True,
-                        ),
-                    ],
-                    spacing=12,
-                    tight=True,
-                    expand=True,
-                ),
-            ],
-            spacing=22,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        ft.Column(
-            [
-                ft.Row(
-                    [
-                        ft.Text(
-                            "Threshold",
-                            size=palette.fs(11.5),
-                            weight=ft.FontWeight.W_500,
-                            color=palette.text_secondary,
-                        ),
-                        ft.Text(
-                            f"1% – {compact_max}%",
-                            size=palette.fs(10.5),
-                            font_family=MONO_FONT,
-                            style=mono_style(palette, size=10.5, color=palette.text_tertiary),
-                        ),
-                    ],
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                ),
-                ft.Slider(
-                    data="compact-slider",
-                    value=compact_percent,
-                    min=1,
-                    max=compact_max,
-                    active_color=palette.accent,
-                    inactive_color=palette.surface_hover,
-                    thumb_color=palette.accent,
-                    on_change=compact_slider_changed,
-                ),
-            ],
-            spacing=2,
-            tight=True,
-            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-        ),
-    ]
-    cards: list[ft.Control] = [
-        _section(
-            palette,
-            icon=ft.Icons.PALETTE_OUTLINED,
-            title="Appearance",
-            description="Adjust interface text size.",
-            controls=[
-                ft.Column(
-                    list[ft.Control]([
-                        ft.Text(
-                            "Font size",
-                            size=palette.fs(12.5),
-                            weight=ft.FontWeight.W_500,
-                            color=palette.text_secondary,
-                        ),
-                        ft.SegmentedButton(
-                            data="font-size-selector",
-                            segments=[
-                                ft.Segment(
-                                    value=choice,
-                                    label=ft.Text(font_size_label(choice)),
-                                )
-                                for choice in FONT_SIZE_CHOICES
-                            ],
-                            selected={normalize_font_size(desktop.font_size)},
-                            show_selected_icon=False,
-                            style=seg_style,
-                            on_change=font_size_changed,
-                        ),
-                    ]),
-                    spacing=8,
-                    tight=True,
-                ),
-            ],
-        ),
-        _section(
-            palette,
-            icon=ft.Icons.CHAT_BUBBLE_OUTLINE_ROUNDED,
-            title="Conversation",
-            description="How answers and tool output appear.",
-            controls=[
-                setting_switch(
-                    palette,
-                    label="Expand internal work by default",
-                    value=show_work,
-                    on_change=lambda e: set_show_work(bool(e.control.value)),
-                ),
-                setting_switch(
-                    palette,
-                    label="Render Markdown answers",
-                    value=markdown,
-                    on_change=lambda e: set_markdown(bool(e.control.value)),
-                ),
-                preview_field,
-                ft.Row(
-                    [
-                        save_button("Save chat preferences", save_chat),
-                        _status_text(palette, chat_status),
-                    ],
-                    spacing=12,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
-            ],
-        ),
-        ft.Container(
-            data="settings-data-folder",
-            bgcolor=(palette.surface if palette.is_dark else palette.surface_raised),
-            border=ft.Border.all(1, palette.border),
-            border_radius=RADIUS_CARD,
-            padding=ft.Padding.symmetric(horizontal=14, vertical=9),
-            tooltip="Configuration, preferences, sessions, and local app data.",
-            content=ft.Row(
+    def _context_status_control() -> list[ft.Control]:
+        return [_status_text(palette, context_status)] if context_status[0] else []
+
+    appearance_card = section_card(
+        palette,
+        title="Appearance",
+        icon=ft.Icons.PALETTE_OUTLINED,
+        controls=[
+            ft.Row(
                 [
-                    ft.Container(
-                        width=28,
-                        height=28,
-                        border_radius=8,
-                        bgcolor=palette.accent_soft,
-                        alignment=ft.Alignment.CENTER,
-                        content=ft.Icon(
-                            ft.Icons.FOLDER_OPEN_ROUNDED,
-                            size=15,
-                            color=palette.accent,
-                        ),
-                    ),
                     ft.Text(
-                        "Data folder",
+                        "Font size",
                         size=palette.fs(13.5),
                         weight=ft.FontWeight.W_600,
                         color=palette.text,
-                        no_wrap=True,
-                    ),
-                    ft.Text(
-                        config_dir or "~/.on-harness",
-                        size=palette.fs(11.5),
-                        color=palette.text_tertiary,
-                        font_family=MONO_FONT,
-                        style=mono_style(
-                            palette,
-                            size=11.5,
-                            color=palette.text_tertiary,
-                        ),
-                        selectable=True,
-                        max_lines=1,
-                        overflow=ft.TextOverflow.ELLIPSIS,
+                        style=ft.TextStyle(letter_spacing=-0.1),
                         expand=True,
-                        tooltip=config_dir or "~/.on-harness",
+                    ),
+                    ft.SegmentedButton(
+                        data="font-size-selector",
+                        segments=[
+                            ft.Segment(
+                                value=choice,
+                                label=ft.Text(font_size_label(choice)),
+                            )
+                            for choice in FONT_SIZE_CHOICES
+                        ],
+                        selected={normalize_font_size(desktop.font_size)},
+                        show_selected_icon=False,
+                        style=seg_style,
+                        on_change=font_size_changed,
+                    ),
+                ],
+                spacing=16,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        ],
+    )
+    conversation_card = section_card(
+        palette,
+        title="Conversation",
+        icon=ft.Icons.CHAT_BUBBLE_OUTLINE_ROUNDED,
+        controls=[
+            switch_row(
+                palette,
+                title="Expand internal work by default",
+                description="Show reasoning and tool activity.",
+                value=show_work,
+                on_change=lambda e: set_show_work(bool(e.control.value)),
+            ),
+            ft.Divider(height=1, thickness=1, color=palette.border),
+            switch_row(
+                palette,
+                title="Render Markdown answers",
+                description="Format with headings, lists, and code.",
+                value=markdown,
+                on_change=lambda e: set_markdown(bool(e.control.value)),
+            ),
+            ft.Divider(height=1, thickness=1, color=palette.border),
+            form_field(
+                palette,
+                "Tool result preview",
+                ft.Row([ft.Container(width=150, content=preview_field)]),
+                hint="characters",
+                helper="Max characters shown per tool result.",
+            ),
+            ft.Row(
+                [
+                    ft.Container(expand=True),
+                    *_chat_status_control(),
+                    save_button("Save", save_chat),
+                ],
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        ],
+    )
+    config_card = section_card(
+        palette,
+        title="Data folder",
+        icon=ft.Icons.FOLDER_OPEN_OUTLINED,
+        controls=[
+            ft.Row(
+                [
+                    ft.Container(
+                        content=ft.Text(
+                            config_dir or "~/.on-harness",
+                            style=mono_style(
+                                palette,
+                                size=11.5,
+                                color=palette.text_secondary,
+                            ),
+                            selectable=True,
+                            max_lines=1,
+                            overflow=ft.TextOverflow.ELLIPSIS,
+                            tooltip=config_dir or "~/.on-harness",
+                            expand=True,
+                        ),
+                        bgcolor=band_bg(palette),
+                        border_radius=8,
+                        padding=ft.Padding.symmetric(horizontal=11, vertical=9),
+                        expand=True,
                     ),
                     *(
                         [
                             ft.Text(
                                 config_status[0],
-                                size=palette.fs(11),
+                                size=palette.fs(11.5),
                                 weight=ft.FontWeight.W_500,
                                 color=palette.red if config_status[1] else palette.green,
                                 no_wrap=True,
@@ -704,106 +543,124 @@ def SettingsView(
                     ),
                     ft.Container(
                         data="settings-open-data-folder",
-                        height=28,
-                        padding=ft.Padding.symmetric(horizontal=10),
-                        border_radius=RADIUS_CONTROL,
-                        bgcolor=(
-                            palette.surface if not palette.is_dark else palette.code_bg
+                        content=action_button(
+                            palette,
+                            "Open folder",
+                            icon=ft.Icons.OPEN_IN_NEW_ROUNDED,
+                            on_click=lambda _e: open_config_folder(),
                         ),
-                        border=ft.Border.all(1, palette.border),
-                        alignment=ft.Alignment.CENTER,
-                        content=ft.Row(
-                            [
-                                ft.Icon(
-                                    ft.Icons.OPEN_IN_NEW_ROUNDED,
-                                    size=13,
-                                    color=palette.accent,
-                                ),
-                                ft.Text(
-                                    "Open",
-                                    size=palette.fs(11.5),
-                                    weight=ft.FontWeight.W_600,
-                                    color=palette.accent,
-                                ),
-                            ],
-                            spacing=4,
-                            tight=True,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        ),
-                        ink=True,
-                        on_click=lambda _e: open_config_folder(),
                     ),
                 ],
-                spacing=9,
+                spacing=10,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-        ),
-        _section(
-            palette,
-            icon=ft.Icons.DATA_USAGE_ROUNDED,
-            title="Compaction",
-            description="Auto-compact threshold for the active context window.",
-            controls=[
-                *context_controls,
-                ft.Divider(height=1, thickness=1, color=palette.border),
-                ft.Row(
-                    [
-                        save_button("Save", save_context),
-                        _status_text(palette, context_status),
-                    ],
-                    spacing=12,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
-            ],
-        ),
-    ]
-
-    (
-        appearance_card,
-        conversation_card,
-        config_card,
-        context_card,
-    ) = cards
-    panel_tabs = ft.Container(
-        content=ft.Row(
-            [
-                ft.Row(
-                    [
-                        _settings_tab(
-                            palette,
-                            tab_id=tab_id,
-                            label=tab_label,
-                            icon=tab_icon,
-                            active=panel == tab_id,
-                            on_select=lambda k=tab_id: set_panel(k),
-                        )
-                        for tab_id, tab_label, tab_icon in _PRIMARY_TABS
-                    ],
-                    spacing=2,
-                    tight=True,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
-                ft.Container(expand=True),
-                ft.Container(width=1, height=16, bgcolor=palette.border_strong),
-                _settings_tab(
-                    palette,
-                    tab_id=SettingsPanel.PERMISSIONS,
-                    label="Permissions",
-                    icon=ft.Icons.SHIELD_OUTLINED,
-                    active=panel == SettingsPanel.PERMISSIONS,
-                    on_select=lambda: set_panel(SettingsPanel.PERMISSIONS),
-                    badge="Advanced",
-                ),
-            ],
-            spacing=6,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        border=ft.Border.only(bottom=ft.BorderSide(1, palette.border)),
-        padding=ft.Padding.only(left=2, right=2),
+        ],
     )
+    config_card.data = "settings-data-folder"
+    context_card = section_card(
+        palette,
+        title="Auto-compaction",
+        icon=ft.Icons.DATA_USAGE_ROUNDED,
+        description="Summarize history at this share of the context window.",
+        controls=[
+            ft.Row(
+                [
+                    ft.Row(
+                        [
+                            ft.Text(
+                                "Compact at",
+                                size=palette.fs(13.5),
+                                weight=ft.FontWeight.W_600,
+                                color=palette.text,
+                                style=ft.TextStyle(letter_spacing=-0.1),
+                            ),
+                            ft.Text(
+                                f"{compact_percent}%",
+                                size=palette.fs(13.5),
+                                weight=ft.FontWeight.W_700,
+                                color=palette.accent,
+                            ),
+                            ft.Text(
+                                f"· {reserve_percent}% headroom left",
+                                size=palette.fs(12),
+                                color=palette.text_secondary,
+                            ),
+                        ],
+                        spacing=6,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    ft.Container(expand=True),
+                    ft.Row(
+                        [_preset_chip(value) for value in compact_presets],
+                        spacing=6,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                ],
+                spacing=12,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            ft.Column(
+                [
+                    ft.Slider(
+                        data="compact-slider",
+                        value=compact_percent,
+                        min=1,
+                        max=compact_max,
+                        active_color=palette.accent,
+                        inactive_color=palette.surface_hover,
+                        thumb_color=palette.accent,
+                        on_change=compact_slider_changed,
+                    ),
+                    ft.Row(
+                        [
+                            ft.Text(
+                                "1%",
+                                style=mono_style(
+                                    palette, size=10.5, color=palette.text_tertiary
+                                ),
+                            ),
+                            ft.Container(expand=True),
+                            ft.Text(
+                                f"{compact_max}%",
+                                style=mono_style(
+                                    palette, size=10.5, color=palette.text_tertiary
+                                ),
+                            ),
+                        ],
+                        spacing=0,
+                    ),
+                ],
+                spacing=2,
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            ),
+            ft.Divider(height=1, thickness=1, color=palette.border),
+            ft.Row(
+                [
+                    ft.Container(expand=True),
+                    *_context_status_control(),
+                    save_button("Save", save_context),
+                ],
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        ],
+    )
+
     service_idle = bool(capabilities.mcp_servers) if capabilities is not None else True
     panel_cards: dict[str, list[ft.Control]] = {
-        SettingsPanel.GENERAL: [config_card, appearance_card, conversation_card],
+        SettingsPanel.GENERAL: [
+            panel_header(
+                palette,
+                title="General",
+                description="Appearance, conversation, and local data.",
+            ),
+            appearance_card,
+            conversation_card,
+            config_card,
+        ],
         SettingsPanel.CONNECTION: [
             ConnectionsPanel(
                 palette,
@@ -816,7 +673,14 @@ def SettingsView(
                 on_pick_default_model=on_pick_default_model,
             )
         ],
-        SettingsPanel.RUNTIME: [context_card],
+        SettingsPanel.RUNTIME: [
+            panel_header(
+                palette,
+                title="Runtime",
+                description="Context compaction for long conversations.",
+            ),
+            context_card,
+        ],
         SettingsPanel.PERMISSIONS: [
             PermissionsPanel(
                 palette,
@@ -867,23 +731,47 @@ def SettingsView(
             )
         ],
     }
-    row_controls: list[ft.Control] = [
-        ft.Column(
-            [panel_tabs, *panel_cards.get(panel, cards)],
+
+    use_rail = content_width >= _RAIL_MIN_WIDTH
+    panel_width = (
+        max(360, content_width - _RAIL_WIDTH - _RAIL_GAP) if use_rail else content_width
+    )
+    panel_column = ft.Column(
+        panel_cards.get(panel, []),
+        width=panel_width,
+        spacing=16,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    )
+    if use_rail:
+        rail = ft.Container(
+            width=_RAIL_WIDTH,
+            content=ft.Column(_nav_rail(palette, panel, set_panel), spacing=1, tight=True),
+        )
+        layout: ft.Control = ft.Row(
+            [rail, panel_column],
+            width=content_width,
+            spacing=_RAIL_GAP,
+            vertical_alignment=ft.CrossAxisAlignment.START,
+        )
+    else:
+        layout = ft.Column(
+            [_nav_tabs(palette, panel, set_panel), panel_column],
             width=content_width,
             spacing=18,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         )
-    ]
-    list_controls: list[ft.Control] = [
-        ft.Row(
-            row_controls,
-            alignment=ft.MainAxisAlignment.CENTER,
-            vertical_alignment=ft.CrossAxisAlignment.START,
-        )
-    ]
-    return ft.ListView(
-        list_controls,
+    return ft.Container(
+        bgcolor=palette.sidebar,
         expand=True,
-        padding=ft.Padding.symmetric(horizontal=24, vertical=26),
+        content=ft.ListView(
+            [
+                ft.Row(
+                    [layout],
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    vertical_alignment=ft.CrossAxisAlignment.START,
+                )
+            ],
+            expand=True,
+            padding=ft.Padding.symmetric(horizontal=24, vertical=28),
+        ),
     )

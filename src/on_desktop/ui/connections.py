@@ -17,25 +17,29 @@ import flet as ft
 from on_core import contracts
 
 from ..formatting import format_context_window
+from .settings_kit import (
+    collection_card,
+    collection_header,
+    empty_state,
+    field_bg,
+    form_field,
+    list_divider,
+    panel_header,
+    subtle_tag,
+    text_field,
+)
 from .theme import (
     MONO_FONT,
-    RADIUS_CARD,
-    RADIUS_CONTROL,
     Palette,
     mono_style,
 )
 from .widgets import (
     action_button,
-    compact_input,
     empty_status,
     icon_action_button,
-    icon_tile,
-    labeled_field,
     pill_tabs,
     provider_badge,
     provider_logo,
-    settings_header,
-    tag,
 )
 
 
@@ -119,15 +123,15 @@ def build_connection_dialog(
         color=palette.text_tertiary,
         font_family=MONO_FONT,
     )
-    error_text = ft.Text("", size=palette.fs(11), color=palette.red, visible=False)
+    error_text = ft.Text("", size=palette.fs(11.5), color=palette.red, visible=False)
 
-    name_field = compact_input(
+    name_field = text_field(
         palette,
         "name",
         str(existing.name) if is_edit else "",
         hint="Work · OpenCode",
     )
-    base_field = compact_input(
+    base_field = text_field(
         palette,
         "base_url",
         start_base,
@@ -135,7 +139,7 @@ def build_connection_dialog(
         mono=True,
         read_only=(start_provider != contracts.ProviderId.CUSTOM),
     )
-    key_field = compact_input(
+    key_field = text_field(
         palette,
         "api_key",
         "",
@@ -145,25 +149,25 @@ def build_connection_dialog(
     )
 
     default_check_box = ft.Container(
-        width=13,
-        height=13,
-        border_radius=3.5,
+        width=15,
+        height=15,
+        border_radius=4,
         alignment=ft.Alignment.CENTER,
     )
     default_label = ft.Text(
         "Set as default",
-        size=palette.fs(11.5),
+        size=palette.fs(12),
         weight=ft.FontWeight.W_500,
     )
     default_toggle = ft.Container(
         data="conn-set-default",
-        height=28,
+        height=30,
         padding=ft.Padding.symmetric(horizontal=2),
         alignment=ft.Alignment.CENTER,
         opacity=(0.5 if is_current_default else 1.0),
         content=ft.Row(
             [default_check_box, default_label],
-            spacing=6,
+            spacing=7,
             tight=True,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
@@ -201,7 +205,7 @@ def build_connection_dialog(
             None if checked else ft.Border.all(1.2, palette.border_strong)
         )
         default_check_box.content = (
-            ft.Icon(ft.Icons.CHECK_ROUNDED, size=9.5, color=palette.accent_text)
+            ft.Icon(ft.Icons.CHECK_ROUNDED, size=11, color=palette.accent_text)
             if checked
             else None
         )
@@ -228,7 +232,7 @@ def build_connection_dialog(
         base_field.fill_color = (
             palette.code_bg if (base_locked or palette.is_dark) else palette.surface
         )
-        base_field.border_color = palette.border if base_locked else "transparent"
+        base_field.border_color = palette.border
         tabs_host.content = pill_tabs(
             palette,
             pid,
@@ -297,7 +301,6 @@ def build_connection_dialog(
         tooltip="Close",
         on_click=lambda _e: _close(),
     )
-    close_btn.padding = ft.Padding.all(4)
 
     header = ft.Row(
         [
@@ -305,8 +308,8 @@ def build_connection_dialog(
                 [
                     badge_host,
                     ft.Text(
-                        f"Edit · {existing_name}" if existing_name else "Add connection",
-                        size=palette.fs(14.5),
+                        f"Edit {existing_name}" if existing_name else "Add connection",
+                        size=palette.fs(15),
                         weight=ft.FontWeight.W_600,
                         color=palette.text,
                         style=ft.TextStyle(letter_spacing=-0.2),
@@ -322,37 +325,38 @@ def build_connection_dialog(
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
-    base_section = ft.Column(
+    # Fold the read-only preset hint into the label row.
+    base_hint_row = ft.Row(
         [
-            ft.Row(
-                [
-                    ft.Text(
-                        "Base URL",
-                        size=palette.fs(11.5),
-                        weight=ft.FontWeight.W_600,
-                        color=palette.text_secondary,
-                    ),
-                    base_hint_label,
-                ],
-                spacing=6,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ft.Text(
+                "Base URL",
+                size=palette.fs(12),
+                weight=ft.FontWeight.W_600,
+                color=palette.text_secondary,
             ),
-            base_field,
+            base_hint_label,
         ],
-        spacing=5,
+        spacing=6,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+    base_section = ft.Column(
+        [base_hint_row, base_field],
+        spacing=4,
         tight=True,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
     )
 
     cancel_btn = ft.Container(
         data="Cancel",
-        height=28,
-        padding=ft.Padding.symmetric(horizontal=10),
+        height=30,
+        padding=ft.Padding.symmetric(horizontal=13),
+        border_radius=8,
         alignment=ft.Alignment.CENTER,
+        ink=True,
         on_click=lambda _e: _close(),
         content=ft.Text(
             "Cancel",
-            size=palette.fs(11.5),
+            size=palette.fs(12),
             weight=ft.FontWeight.W_500,
             color=palette.text_secondary,
         ),
@@ -360,15 +364,15 @@ def build_connection_dialog(
     submit_label = "Save" if is_edit else "Add"
     save_btn = ft.Container(
         data=submit_label,
-        height=28,
+        height=30,
         bgcolor=palette.accent,
-        border_radius=7,
+        border_radius=8,
         padding=ft.Padding.symmetric(horizontal=14),
         alignment=ft.Alignment.CENTER,
         on_click=_handle_save,
         content=ft.Text(
             submit_label,
-            size=palette.fs(11.5),
+            size=palette.fs(12),
             weight=ft.FontWeight.W_600,
             color=palette.accent_text,
         ),
@@ -385,24 +389,27 @@ def build_connection_dialog(
 
     dialog = ft.AlertDialog(
         modal=False,
-        bgcolor=(palette.surface if palette.is_dark else palette.surface_raised),
-        shape=ft.RoundedRectangleBorder(radius=14),
+        bgcolor=palette.surface,
+        shape=ft.RoundedRectangleBorder(
+            radius=14,
+            side=ft.BorderSide(1, palette.border_strong),
+        ),
         actions_padding=0,
-        content_padding=ft.Padding.all(18),
+        content_padding=ft.Padding.all(22),
         content=ft.Container(
             width=480,
             content=ft.Column(
                 [
                     header,
                     tabs_host,
-                    labeled_field(palette, "Name", name_field, expand=False),
+                    form_field(palette, "Name", name_field),
                     base_section,
-                    labeled_field(palette, "API key", key_field, expand=False),
+                    form_field(palette, "API key", key_field),
                     error_text,
                     ft.Divider(height=1, thickness=1, color=palette.border),
                     footer,
                 ],
-                spacing=11,
+                spacing=14,
                 tight=True,
                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
@@ -445,9 +452,9 @@ def ConnectionsPanel(
                 size=palette.fs(11.5),
                 color=palette.red,
             ),
-            bgcolor=(palette.surface if palette.is_dark else palette.surface_raised),
+            bgcolor=palette.surface,
             border=ft.Border.all(1, palette.border),
-            border_radius=RADIUS_CARD,
+            border_radius=12,
             padding=ft.Padding.all(18),
         )
 
@@ -513,12 +520,10 @@ def ConnectionsPanel(
 
     status_text, status_error = status
     body: list[ft.Control] = [
-        settings_header(
+        panel_header(
             palette,
-            icon=ft.Icons.KEY_ROUNDED,
             title="Connections",
-            meta=(f"{len(connections)} saved" if connections else ""),
-            description="Saved endpoints and API keys. Pick models from the composer.",
+            description="Endpoints and API keys. Pick models from the composer.",
             actions=[
                 action_button(
                     palette,
@@ -535,28 +540,18 @@ def ConnectionsPanel(
 
     if not connections:
         body.append(
-            ft.Container(
-                content=ft.Row(
-                    [
-                        icon_tile(palette, ft.Icons.KEY_ROUNDED, size=28),
-                        ft.Text(
-                            "No connections configured yet. Add an endpoint, then pick any model.",
-                            size=palette.fs(12),
-                            color=palette.text_secondary,
-                            expand=True,
-                        ),
-                    ],
-                    spacing=10,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
-                bgcolor=(palette.surface if palette.is_dark else palette.surface_raised),
-                border=ft.Border.all(1, palette.border),
-                border_radius=RADIUS_CARD,
-                padding=ft.Padding.symmetric(horizontal=16, vertical=14),
+            empty_state(
+                palette,
+                icon=ft.Icons.KEY_OUTLINED,
+                title="No connections yet",
+                description="Add an endpoint to start chatting.",
             )
         )
     else:
-        for item in connections:
+        rows: list[ft.Control] = []
+        for index, item in enumerate(connections):
+            if index:
+                rows.append(list_divider(palette, indent=60))
             item_name = str(item.name)
             item_provider = str(item.provider or "custom")
             is_default = bool(item.is_default)
@@ -565,19 +560,21 @@ def ConnectionsPanel(
             title_tags: list[ft.Control] = [
                 ft.Text(
                     item_name,
-                    size=palette.fs(13.5),
+                    size=palette.fs(14),
                     weight=ft.FontWeight.W_600,
                     color=palette.text,
                     style=ft.TextStyle(letter_spacing=-0.15),
                 ),
             ]
             if provider_text.casefold() != item_name.casefold():
+                title_tags.append(subtle_tag(palette, provider_text))
+            if not item.has_api_key:
                 title_tags.append(
-                    tag(
-                        provider_text,
-                        palette.text_secondary,
-                        palette.surface_hover,
-                        palette=palette,
+                    subtle_tag(
+                        palette,
+                        "No API key",
+                        color=palette.yellow,
+                        bgcolor=ft.Colors.with_opacity(0.12, palette.yellow),
                     )
                 )
 
@@ -594,47 +591,47 @@ def ConnectionsPanel(
                             ),
                             ft.Text(
                                 str(item.base_url) or "OpenAI default endpoint",
-                                size=palette.fs(10.5),
+                                size=palette.fs(11.5),
                                 color=palette.text_tertiary,
                                 font_family=MONO_FONT,
                                 style=mono_style(
                                     palette,
-                                    size=10.5,
+                                    size=11.5,
                                     color=palette.text_tertiary,
                                 ),
                                 max_lines=1,
                                 overflow=ft.TextOverflow.ELLIPSIS,
                             ),
                         ],
-                        spacing=2,
+                        spacing=3,
                         tight=True,
                         expand=True,
                     ),
                 ],
-                spacing=10,
+                spacing=12,
                 expand=True,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
 
-            # Radio-style slot in the top-right: unmistakably scopes to the whole connection.
             if is_default:
                 default_control: ft.Control = ft.Container(
                     data="conn-default-badge",
-                    height=26,
+                    height=28,
                     bgcolor=palette.accent_soft,
-                    border_radius=13,
-                    padding=ft.Padding.symmetric(horizontal=10),
+                    border_radius=7,
+                    padding=ft.Padding.symmetric(horizontal=9),
                     alignment=ft.Alignment.CENTER,
+                    tooltip="Default provider for new conversations",
                     content=ft.Row(
                         [
                             ft.Icon(
                                 ft.Icons.RADIO_BUTTON_CHECKED_ROUNDED,
-                                size=13,
+                                size=14,
                                 color=palette.accent,
                             ),
                             ft.Text(
-                                "Default provider",
-                                size=palette.fs(11),
+                                "Default",
+                                size=palette.fs(11.5),
                                 weight=ft.FontWeight.W_600,
                                 color=palette.accent,
                             ),
@@ -647,12 +644,13 @@ def ConnectionsPanel(
             else:
                 default_control = ft.Container(
                     data="conn-set-default-btn",
-                    height=26,
-                    border_radius=13,
+                    height=28,
+                    border_radius=7,
                     padding=ft.Padding.symmetric(horizontal=9),
                     alignment=ft.Alignment.CENTER,
                     ink=(on_set_default is not None),
                     opacity=(0.45 if on_set_default is None else 1.0),
+                    tooltip="Use as the default provider",
                     on_click=(
                         None
                         if on_set_default is None
@@ -662,12 +660,12 @@ def ConnectionsPanel(
                         [
                             ft.Icon(
                                 ft.Icons.RADIO_BUTTON_UNCHECKED_ROUNDED,
-                                size=13,
+                                size=14,
                                 color=palette.text_tertiary,
                             ),
                             ft.Text(
-                                "Default provider",
-                                size=palette.fs(11),
+                                "Make default",
+                                size=palette.fs(11.5),
                                 weight=ft.FontWeight.W_500,
                                 color=palette.text_secondary,
                             ),
@@ -695,21 +693,17 @@ def ConnectionsPanel(
                 ),
             ]
 
-            # Fixed-width select control aligned flush right across every card.
             item_default_model = str(getattr(item, "default_model", "") or "")
             item_ctx = format_context_window(getattr(item, "default_context_window", None))
             select_left: list[ft.Control] = [
-                ft.Icon(
-                    ft.Icons.PSYCHOLOGY_OUTLINED,
-                    size=14.5,
-                    color=palette.text_tertiary,
-                ),
                 ft.Text(
                     item_default_model or "Select model",
                     size=palette.fs(11.5),
                     color=(palette.text if item_default_model else palette.text_tertiary),
                     font_family=(MONO_FONT if item_default_model else None),
-                    weight=(ft.FontWeight.W_500 if item_default_model else ft.FontWeight.W_400),
+                    weight=(
+                        ft.FontWeight.W_500 if item_default_model else ft.FontWeight.W_400
+                    ),
                     max_lines=1,
                     overflow=ft.TextOverflow.ELLIPSIS,
                     expand=True,
@@ -739,14 +733,11 @@ def ConnectionsPanel(
 
             model_select = ft.Container(
                 data=f"conn-pick-model:{item_name}",
-                width=280,
+                width=260,
                 height=32,
-                bgcolor=(palette.code_bg if palette.is_dark else palette.surface),
-                border_radius=RADIUS_CONTROL,
-                border=ft.Border.all(
-                    1,
-                    ft.Colors.with_opacity(0.65, palette.border),
-                ),
+                bgcolor=field_bg(palette),
+                border_radius=8,
+                border=ft.Border.all(1, palette.border),
                 padding=ft.Padding.only(left=10, right=7),
                 ink=(on_pick_default_model is not None),
                 on_click=(
@@ -779,7 +770,7 @@ def ConnectionsPanel(
                 [
                     ft.Text(
                         "Default model",
-                        size=palette.fs(11.5),
+                        size=palette.fs(12),
                         weight=ft.FontWeight.W_500,
                         color=palette.text_secondary,
                     ),
@@ -790,42 +781,7 @@ def ConnectionsPanel(
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
 
-            if item.has_api_key:
-                model_row = ft.Row(
-                    [model_group],
-                    alignment=ft.MainAxisAlignment.END,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                )
-            else:
-                model_row = ft.Row(
-                    [
-                        ft.Row(
-                            [
-                                ft.Container(
-                                    width=6,
-                                    height=6,
-                                    border_radius=3,
-                                    bgcolor=palette.yellow,
-                                ),
-                                ft.Text(
-                                    "No API key",
-                                    size=palette.fs(11),
-                                    weight=ft.FontWeight.W_500,
-                                    color=palette.yellow,
-                                ),
-                            ],
-                            spacing=6,
-                            tight=True,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        ),
-                        model_group,
-                    ],
-                    spacing=12,
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                )
-
-            body.append(
+            rows.append(
                 ft.Container(
                     content=ft.Column(
                         [
@@ -843,25 +799,41 @@ def ConnectionsPanel(
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                             ),
-                            ft.Divider(height=1, thickness=1, color=palette.border),
-                            model_row,
+                            ft.Container(
+                                padding=ft.Padding.only(left=44),
+                                content=ft.Row(
+                                    [model_group],
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                ),
+                            ),
                         ],
-                        spacing=11,
+                        spacing=10,
                         tight=True,
                         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                     ),
-                    bgcolor=(palette.surface if palette.is_dark else palette.surface_raised),
-                    border=ft.Border.all(
-                        1,
-                        palette.accent if is_default else palette.border,
+                    bgcolor=(
+                        ft.Colors.with_opacity(0.03, palette.accent)
+                        if is_default
+                        else None
                     ),
-                    border_radius=RADIUS_CARD,
-                    padding=ft.Padding.symmetric(horizontal=16, vertical=13),
+                    padding=ft.Padding.symmetric(horizontal=16, vertical=15),
                 )
             )
+        body.append(
+            collection_card(
+                palette,
+                header=collection_header(
+                    palette,
+                    title="Saved connections",
+                    meta=str(len(connections)),
+                    icon=ft.Icons.KEY_OUTLINED,
+                ),
+                rows=rows,
+            )
+        )
 
     return ft.Column(
         body,
-        spacing=14,
+        spacing=16,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
     )

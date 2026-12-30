@@ -299,23 +299,27 @@ def popover_shadow(palette: Palette) -> ft.BoxShadow:
 
 
 def segmented_button_style(palette: Palette) -> ft.ButtonStyle:
-    """Sharp flat segmented button style aligned with technical hairlines."""
+    """Flat segmented control matching the quiet settings selector style."""
     return ft.ButtonStyle(
-        shape=ft.RoundedRectangleBorder(radius=RADIUS_CONTROL),
+        shape=ft.RoundedRectangleBorder(radius=RADIUS_CONTROL - 1),
         side=ft.BorderSide(1, palette.border),
         elevation=0,
-        padding=ft.Padding.symmetric(horizontal=14, vertical=8.5),
+        padding=ft.Padding.symmetric(horizontal=14, vertical=7.5),
         bgcolor={
-            ft.ControlState.SELECTED: palette.accent_soft,
+            ft.ControlState.SELECTED: (
+                palette.surface_raised if palette.is_dark else palette.surface
+            ),
             ft.ControlState.HOVERED: palette.surface_hover,
-            ft.ControlState.DEFAULT: palette.surface,
+            ft.ControlState.DEFAULT: (
+                palette.code_bg if palette.is_dark else palette.surface_raised
+            ),
         },
         color={
-            ft.ControlState.SELECTED: palette.accent,
+            ft.ControlState.SELECTED: palette.text,
             ft.ControlState.DEFAULT: palette.text_secondary,
         },
         icon_color={
-            ft.ControlState.SELECTED: palette.accent,
+            ft.ControlState.SELECTED: palette.text,
             ft.ControlState.DEFAULT: palette.text_tertiary,
         },
         text_style={
@@ -331,7 +335,7 @@ def segmented_button_style(palette: Palette) -> ft.ButtonStyle:
                 weight=ft.FontWeight.W_500,
             ),
         },
-        overlay_color=ft.Colors.with_opacity(0.05, palette.accent),
+        overlay_color=ft.Colors.with_opacity(0.04, palette.text),
     )
 
 

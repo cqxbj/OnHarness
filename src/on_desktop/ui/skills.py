@@ -9,20 +9,23 @@ import flet as ft
 from on_core import contracts
 
 from ..formatting import format_workspace
+from .settings_kit import (
+    collection_card,
+    collection_header,
+    empty_state,
+    leading_tile,
+    list_divider,
+    panel_header,
+    path_line,
+)
 from .theme import (
-    MONO_FONT,
-    RADIUS_CARD,
     RADIUS_CONTROL,
     Palette,
     mono_style,
 )
 from .widgets import (
-    card_surface,
     empty_status,
     icon_action_button,
-    icon_tile,
-    section_label,
-    settings_header,
 )
 
 
@@ -30,37 +33,19 @@ def _skill_row(
     skill: contracts.SkillOutput,
     palette: Palette,
 ) -> ft.Container:
-    is_project = str(skill.scope or contracts.SkillScope.USER) == contracts.SkillScope.PROJECT
     return ft.Container(
         data=f"skill-card-{skill.name}",
         content=ft.Row(
             [
-                icon_tile(
-                    palette,
-                    (ft.Icons.FOLDER_OUTLINED if is_project else ft.Icons.PERSON_OUTLINE),
-                    size=28,
-                ),
+                leading_tile(palette, ft.Icons.AUTO_STORIES_OUTLINED),
                 ft.Column(
                     [
-                        ft.Row(
-                            [
-                                ft.Text(
-                                    str(skill.name),
-                                    size=palette.fs(13),
-                                    weight=ft.FontWeight.W_600,
-                                    color=palette.text,
-                                    style=ft.TextStyle(letter_spacing=-0.1),
-                                ),
-                                ft.Text(
-                                    "Project" if is_project else "User",
-                                    size=palette.fs(10.5),
-                                    weight=ft.FontWeight.W_500,
-                                    color=palette.text_secondary,
-                                ),
-                            ],
-                            spacing=8,
-                            tight=True,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ft.Text(
+                            str(skill.name),
+                            size=palette.fs(14),
+                            weight=ft.FontWeight.W_600,
+                            color=palette.text,
+                            style=ft.TextStyle(letter_spacing=-0.15),
                         ),
                         ft.Text(
                             str(skill.description),
@@ -74,73 +59,38 @@ def _skill_row(
                     spacing=3,
                     tight=True,
                     expand=True,
+                    horizontal_alignment=ft.CrossAxisAlignment.START,
                 ),
             ],
-            spacing=10,
+            spacing=12,
             vertical_alignment=ft.CrossAxisAlignment.START,
         ),
-        padding=ft.Padding.symmetric(horizontal=14, vertical=11),
+        padding=ft.Padding.symmetric(horizontal=16, vertical=15),
     )
 
 
 def _skill_section(
-    title: str,
-    skills: list[contracts.SkillOutput],
     palette: Palette,
     *,
-    empty_text: str,
-) -> list[ft.Control]:
-    controls: list[ft.Control] = [section_label(f"{title} · {len(skills)}", palette)]
-    if not skills:
-        controls.append(
-            ft.Container(
-                content=ft.Row(
-                    [
-                        icon_tile(
-                            palette,
-                            ft.Icons.AUTO_AWESOME_OUTLINED,
-                            size=28,
-                        ),
-                        ft.Text(
-                            empty_text,
-                            size=palette.fs(12),
-                            color=palette.text_secondary,
-                            style=ft.TextStyle(height=1.45),
-                            expand=True,
-                        ),
-                    ],
-                    spacing=10,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
-                bgcolor=card_surface(palette),
-                border=ft.Border.all(1, palette.border),
-                border_radius=RADIUS_CARD,
-                padding=ft.Padding.all(14),
-            )
-        )
-        return controls
-
+    title: str,
+    description: str,
+    skills: list[contracts.SkillOutput],
+) -> ft.Container:
     rows: list[ft.Control] = []
     for index, skill in enumerate(skills):
         if index:
-            rows.append(
-                ft.Container(
-                    height=1,
-                    bgcolor=palette.border,
-                    margin=ft.Margin.only(left=52, right=14),
-                )
-            )
+            rows.append(list_divider(palette, indent=60))
         rows.append(_skill_row(skill, palette))
-    controls.append(
-        ft.Container(
-            content=ft.Column(rows, spacing=0, tight=True),
-            bgcolor=card_surface(palette),
-            border=ft.Border.all(1, palette.border),
-            border_radius=RADIUS_CARD,
-            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-        )
+    return collection_card(
+        palette,
+        header=collection_header(
+            palette,
+            title=title,
+            meta=str(len(skills)),
+            description=description,
+        ),
+        rows=rows,
     )
-    return controls
 
 
 def SkillsPanel(
@@ -170,7 +120,7 @@ def SkillsPanel(
         actions.append(
             icon_action_button(
                 palette,
-                ft.Icons.FOLDER_OPEN_ROUNDED,
+                ft.Icons.FOLDER_OPEN_OUTLINED,
                 tooltip="Open skills folder",
                 data="Open folder",
                 on_click=lambda _e: on_open_folder(),
@@ -180,11 +130,9 @@ def SkillsPanel(
     status_text, status_error = status
     path_display = format_workspace(user_skills_path or "~/.on-harness/skills")
     body: list[ft.Control] = [
-        settings_header(
+        panel_header(
             palette,
-            icon=ft.Icons.EXTENSION_ROUNDED,
             title="Skills",
-            meta=(f"{len(skills)} available" if skills else ""),
             description="Instruction packs loaded on demand.",
             actions=actions,
             notice=(
@@ -192,80 +140,66 @@ def SkillsPanel(
                 if status_text
                 else None
             ),
-            children=[
-                ft.Container(
-                    content=ft.Row(
-                        [
-                            ft.Icon(
-                                ft.Icons.FOLDER_OUTLINED,
-                                size=13.5,
-                                color=palette.text_tertiary,
-                            ),
-                            ft.Text(
-                                path_display,
-                                size=palette.fs(11),
-                                color=palette.text_tertiary,
-                                font_family=MONO_FONT,
-                                style=mono_style(
-                                    palette,
-                                    size=11,
-                                    color=palette.text_tertiary,
-                                ),
-                                selectable=True,
-                                max_lines=1,
-                                overflow=ft.TextOverflow.ELLIPSIS,
-                                expand=True,
-                            ),
-                        ],
-                        spacing=7,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                    bgcolor=(palette.code_bg if palette.is_dark else palette.surface),
-                    border_radius=RADIUS_CONTROL,
-                    padding=ft.Padding.symmetric(horizontal=11, vertical=7),
-                )
-            ],
-        ),
-        *_skill_section(
-            "User skills",
-            user_skills,
-            palette,
-            empty_text=(
-                "No user skills installed yet. Add a SKILL.md under the "
-                "directory above, then start a new session."
-            ),
-        ),
+            children=[path_line(palette, path_display)],
+        )
     ]
-    if project_skills:
-        body.extend(
-            _skill_section(
-                "Project skills",
-                project_skills,
+    if not skills:
+        body.append(
+            empty_state(
                 palette,
-                empty_text="",
+                icon=ft.Icons.AUTO_AWESOME_OUTLINED,
+                title="No skills yet",
+                description="Add a SKILL.md to the folder above, then refresh.",
             )
         )
+    else:
+        if project_skills:
+            body.append(
+                _skill_section(
+                    palette,
+                    title="Project skills",
+                    description="Overrides user skills with the same name.",
+                    skills=project_skills,
+                )
+            )
+        if user_skills:
+            body.append(
+                _skill_section(
+                    palette,
+                    title="User skills",
+                    description="Available in every workspace.",
+                    skills=user_skills,
+                )
+            )
     body.append(
         ft.Row(
             [
-                ft.Icon(
-                    ft.Icons.TERMINAL_ROUNDED,
-                    size=13,
-                    color=palette.text_tertiary,
-                ),
                 ft.Text(
-                    "Activate from the composer with /skill/<name>.",
+                    "Activate from the composer with",
                     size=palette.fs(11.5),
-                    color=palette.text_tertiary,
+                    color=palette.text_secondary,
+                ),
+                ft.Container(
+                    content=ft.Text(
+                        "/skill/<name>",
+                        style=mono_style(
+                            palette,
+                            size=11,
+                            color=palette.text_secondary,
+                        ),
+                    ),
+                    bgcolor=palette.surface,
+                    border=ft.Border.all(1, palette.border),
+                    border_radius=RADIUS_CONTROL - 2,
+                    padding=ft.Padding.symmetric(horizontal=7, vertical=2),
                 ),
             ],
             spacing=6,
-            tight=True,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
     )
     return ft.Column(
         body,
-        spacing=14,
+        spacing=16,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
     )

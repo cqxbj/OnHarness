@@ -11,8 +11,18 @@ import flet as ft
 from on_core import contracts
 
 from ..formatting import format_sandbox_backend
+from .settings_kit import (
+    card_shell,
+    field_bg,
+    form_section,
+    list_card,
+    list_divider,
+    panel_header,
+    status_line,
+    subtle_tag,
+    well_bg,
+)
 from .theme import (
-    RADIUS_CARD,
     RADIUS_CONTROL,
     Palette,
     mono_style,
@@ -20,8 +30,8 @@ from .theme import (
 from .widgets import (
     action_button,
     empty_status,
+    icon_action_button,
     pill_tabs,
-    tag,
 )
 
 _BUCKETS: tuple[contracts.PermissionAction, ...] = (
@@ -32,15 +42,12 @@ _BUCKETS: tuple[contracts.PermissionAction, ...] = (
 _BUCKET_META: dict[contracts.PermissionAction, tuple[str, str, str]] = {
     contracts.PermissionAction.DENY: (
         "Deny",
-        (
-            "Blocked immediately in Build "
-            "(wildcard phrase; * matches args on the same line)."
-        ),
+        "Blocked in Build. * matches arguments on the same line.",
         "e.g. terraform destroy or rm -rf /",
     ),
     contracts.PermissionAction.CONFIRM: (
         "Ask",
-        "Always asks for one-time confirmation in Build.",
+        "Asks for confirmation in Build.",
         "e.g. git push * --force* or npm publish",
     ),
 }
@@ -69,21 +76,6 @@ def _copy_commands(commands: Mapping[str, Sequence[str]]) -> dict[str, tuple[str
     return {bucket: tuple(commands.get(bucket, ())) for bucket in _BUCKETS}
 
 
-def _card(palette: Palette, controls: Sequence[ft.Control]) -> ft.Container:
-    return ft.Container(
-        content=ft.Column(
-            list(controls),
-            spacing=13,
-            tight=True,
-            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-        ),
-        bgcolor=palette.surface if palette.is_dark else palette.surface_raised,
-        border=ft.Border.all(1, palette.border),
-        border_radius=RADIUS_CARD,
-        padding=ft.Padding.all(20),
-    )
-
-
 def _action_colors(action: str, palette: Palette) -> tuple[str, str]:
     if action == "allow":
         return palette.green, ft.Colors.with_opacity(0.12, palette.green)
@@ -109,7 +101,7 @@ def _status_badge(palette: Palette, *, is_default: bool, dirty: bool) -> ft.Cont
         fg = palette.accent
         bg = palette.accent_soft
         label = "Custom rules"
-    return tag(label, fg, bg, palette=palette)
+    return subtle_tag(palette, label, color=fg, bgcolor=bg)
 
 
 def _rule_text_field(
@@ -135,13 +127,13 @@ def _rule_text_field(
         text_style=mono_style(palette, size=11.5, color=palette.text),
         color=palette.text,
         filled=True,
-        fill_color=palette.code_bg if palette.is_dark else palette.surface,
-        border_radius=7,
+        fill_color=field_bg(palette),
+        border_radius=RADIUS_CONTROL,
         border_color=palette.border,
         border_width=1,
         focused_border_color=palette.accent,
         focused_border_width=1.4,
-        content_padding=ft.Padding.symmetric(horizontal=11, vertical=9),
+        content_padding=ft.Padding.symmetric(horizontal=11, vertical=10),
         on_submit=on_submit,
         on_change=on_change,
     )
@@ -155,7 +147,7 @@ def _ProbeField(palette: Palette, on_change: Callable[[str], None]):
             palette,
             key="perm-probe",
             data="perm-probe",
-            hint_text="Test a shell command across Plan / Build (e.g. git push --force)…",
+            hint_text="Test a command (e.g. git push --force)",
             on_change=lambda e: on_change(str(getattr(e.control, "value", "") or "")),
         )
     )
@@ -196,9 +188,9 @@ class _SandboxTileSpec:
 
 
 _SANDBOX_POLICY_TILES: tuple[_SandboxTileSpec, ...] = (
-    _SandboxTileSpec("writable", ft.Icons.FOLDER_OPEN_ROUNDED, "PROJECT & TMP", "Read / Write"),
-    _SandboxTileSpec("outside", ft.Icons.LOCK_OUTLINE_ROUNDED, "OUTSIDE", "Read only"),
-    _SandboxTileSpec("network", ft.Icons.PUBLIC_ROUNDED, "NETWORK", "Allowed"),
+    _SandboxTileSpec("writable", ft.Icons.FOLDER_OPEN_OUTLINED, "Workspace & temp", "Read / Write"),
+    _SandboxTileSpec("outside", ft.Icons.LOCK_OUTLINE_ROUNDED, "Outside workspace", "Read only"),
+    _SandboxTileSpec("network", ft.Icons.PUBLIC_ROUNDED, "Network", "Allowed"),
 )
 
 
@@ -215,15 +207,14 @@ def _sandbox_tile(
             [
                 ft.Icon(
                     spec.icon,
-                    size=13.5,
+                    size=14,
                     color=palette.text_secondary if active else palette.text_tertiary,
                 ),
                 ft.Text(
                     spec.label,
-                    size=palette.fs(10),
-                    weight=ft.FontWeight.W_600,
-                    color=palette.text_tertiary,
-                    style=ft.TextStyle(letter_spacing=0.6),
+                    size=palette.fs(11.5),
+                    weight=ft.FontWeight.W_500,
+                    color=palette.text_secondary,
                 ),
             ],
             spacing=6,
@@ -237,11 +228,11 @@ def _sandbox_tile(
     return ft.Container(
         key=f"sandbox-tile-{spec.key}",
         expand=True,
-        bgcolor=palette.code_bg,
+        bgcolor=well_bg(palette),
         border=ft.Border.all(1, palette.border),
         border_radius=10,
-        padding=ft.Padding.symmetric(horizontal=14, vertical=12),
-        opacity=1.0 if active else 0.55,
+        padding=ft.Padding.symmetric(horizontal=13, vertical=11),
+        opacity=1.0 if active else 0.6,
         content=ft.Column(
             [
                 ft.Row(
@@ -256,7 +247,7 @@ def _sandbox_tile(
                     color=palette.text if active else palette.text_secondary,
                 ),
             ],
-            spacing=6,
+            spacing=5,
             tight=True,
         ),
     )
@@ -277,17 +268,11 @@ def _sandbox_card(
     can_install = (not available) and installable and (on_install is not None)
 
     if available:
-        icon_data = ft.Icons.SHIELD_OUTLINED
-        icon_color = palette.text_secondary
-        icon_bg = palette.code_bg
         badge = backend or "Active"
-        badge_fg = palette.text_secondary
-        badge_bg = palette.code_bg
+        badge_fg = palette.green
+        badge_bg = ft.Colors.with_opacity(0.12, palette.green)
         subtitle = ""
     else:
-        icon_data = ft.Icons.WARNING_AMBER_ROUNDED
-        icon_color = palette.yellow
-        icon_bg = ft.Colors.with_opacity(0.12, palette.yellow)
         badge = "Not installed" if installable else "Unavailable"
         badge_fg = palette.yellow
         badge_bg = ft.Colors.with_opacity(0.14, palette.yellow)
@@ -296,13 +281,15 @@ def _sandbox_card(
     info_controls: list[ft.Control] = [
         ft.Row(
             [
+                ft.Icon(ft.Icons.SHIELD_OUTLINED, size=17, color=palette.accent),
                 ft.Text(
-                    "Shell Sandbox",
-                    size=palette.fs(15),
+                    "Shell sandbox",
+                    size=palette.fs(14),
                     weight=ft.FontWeight.W_600,
                     color=palette.text,
+                    style=ft.TextStyle(letter_spacing=-0.15),
                 ),
-                tag(badge, badge_fg, badge_bg, palette=palette),
+                subtle_tag(palette, badge, color=badge_fg, bgcolor=badge_bg),
             ],
             spacing=8,
             tight=True,
@@ -310,62 +297,40 @@ def _sandbox_card(
         )
     ]
     if subtitle:
-        info_controls.append(ft.Text(subtitle, size=palette.fs(11.5), color=palette.text_secondary))
-    if install_message and not installing and not available:
         info_controls.append(
             ft.Text(
-                install_message,
+                subtitle,
                 size=palette.fs(11.5),
-                weight=ft.FontWeight.W_500,
-                color=palette.red,
+                color=palette.text_secondary,
+                style=ft.TextStyle(height=1.4),
             )
         )
+    if install_message and not installing and not available:
+        info_controls.append(status_line(palette, install_message, error=True))
 
     header_controls: list[ft.Control] = [
-        ft.Container(
-            width=30,
-            height=30,
-            border_radius=8,
-            bgcolor=icon_bg,
-            border=ft.Border.all(
-                1,
-                palette.border if available else ft.Colors.with_opacity(0.28, palette.yellow),
-            ),
-            alignment=ft.Alignment.CENTER,
-            content=ft.Icon(icon_data, size=15.5, color=icon_color),
-        ),
-        ft.Column(info_controls, spacing=2, tight=True, expand=True),
+        ft.Column(info_controls, spacing=3, tight=True, expand=True)
     ]
     if can_install:
         header_controls.append(
-            ft.FilledButton(
+            action_button(
+                palette,
                 (install_message or "Downloading MXC…") if installing else "Install MXC",
                 icon=(None if installing else ft.Icons.DOWNLOAD_ROUNDED),
-                bgcolor=palette.accent,
-                color=palette.accent_text,
+                primary=True,
                 disabled=installing,
-                style=ft.ButtonStyle(
-                    elevation=0,
-                    overlay_color=ft.Colors.TRANSPARENT,
-                    shape=ft.RoundedRectangleBorder(radius=RADIUS_CONTROL),
-                    padding=ft.Padding.symmetric(horizontal=14, vertical=8),
-                    text_style=ft.TextStyle(
-                        size=palette.fs(12),
-                        weight=ft.FontWeight.W_600,
-                    ),
-                ),
                 on_click=on_install,
             )
         )
 
-    return _card(
+    return card_shell(
         palette,
-        [
-            ft.Row(
-                header_controls,
-                spacing=11,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
+        header=ft.Row(
+            header_controls,
+            spacing=12,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        body=[
             ft.Row(
                 [
                     _sandbox_tile(palette, spec=spec, active=available)
@@ -374,6 +339,7 @@ def _sandbox_card(
                 spacing=10,
             ),
         ],
+        spacing=14,
     )
 
 
@@ -535,7 +501,7 @@ def PermissionsPanel(
                 ft.Row(
                     [
                         ft.Container(
-                            width=64,
+                            width=52,
                             content=ft.Text(
                                 mode_label,
                                 size=palette.fs(12),
@@ -544,7 +510,7 @@ def PermissionsPanel(
                                 max_lines=1,
                             ),
                         ),
-                        tag(_action_label(action), fg, bg, palette=palette),
+                        subtle_tag(palette, _action_label(action), color=fg, bgcolor=bg),
                         ft.Text(
                             str(info.reason),
                             size=palette.fs(11.5),
@@ -558,19 +524,14 @@ def PermissionsPanel(
             )
 
     preview_controls: list[ft.Control] = [
-        ft.Text(
-            "Test a Command",
-            size=palette.fs(12.5),
-            weight=ft.FontWeight.W_600,
-            color=palette.text_secondary,
-        ),
+        form_section(palette, "Test a command"),
         cast(ft.Control, _MemoProbeField(palette, on_probe_change)),
     ]
     if preview_results:
         preview_controls.append(
             ft.Container(
                 data="perm-probe-verdict",
-                bgcolor=palette.code_bg,
+                bgcolor=well_bg(palette),
                 border=ft.Border.all(1, palette.border),
                 border_radius=8,
                 padding=ft.Padding.symmetric(horizontal=12, vertical=10),
@@ -582,171 +543,195 @@ def PermissionsPanel(
     _bucket_title, bucket_help, add_hint = _BUCKET_META[contracts.PermissionAction(bucket)]
     entries = draft.get(bucket, ())
     rule_rows: list[ft.Control] = []
-    for idx, pattern in enumerate(entries):
-        fg, bg = _action_colors(bucket, palette)
+    if entries:
+        row_controls: list[ft.Control] = []
+        for idx, pattern in enumerate(entries):
+            if idx:
+                row_controls.append(list_divider(palette, indent=12))
+            fg, bg = _action_colors(bucket, palette)
+            row_controls.append(
+                ft.Container(
+                    padding=ft.Padding.symmetric(horizontal=12, vertical=9),
+                    content=ft.Row(
+                        [
+                            subtle_tag(
+                                palette,
+                                _action_label(bucket),
+                                color=fg,
+                                bgcolor=bg,
+                            ),
+                            ft.Text(
+                                pattern,
+                                size=palette.fs(12),
+                                style=mono_style(palette, size=11.5, color=palette.text),
+                                expand=True,
+                            ),
+                            icon_action_button(
+                                palette,
+                                ft.Icons.CLOSE_ROUNDED,
+                                tooltip="Remove rule",
+                                on_click=lambda _e, b=bucket, i=idx: handle_remove(b, i),
+                            ),
+                        ],
+                        spacing=8,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                )
+            )
+        rule_rows.append(list_card(palette, row_controls))
+    else:
         rule_rows.append(
             ft.Container(
-                bgcolor=palette.code_bg,
-                border=ft.Border.all(1, palette.border),
-                border_radius=7,
-                padding=ft.Padding.symmetric(horizontal=10, vertical=7),
-                content=ft.Row(
-                    [
-                        tag(_action_label(bucket).lower(), fg, bg, palette=palette),
-                        ft.Text(
-                            pattern,
-                            size=palette.fs(12),
-                            style=mono_style(palette, size=11.5, color=palette.text),
-                            expand=True,
-                        ),
-                        ft.IconButton(
-                            icon=ft.Icons.CLOSE_ROUNDED,
-                            icon_size=15,
-                            icon_color=palette.text_tertiary,
-                            tooltip="Remove rule",
-                            on_click=lambda _e, b=bucket, i=idx: handle_remove(b, i),
-                        ),
-                    ],
-                    spacing=8,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                content=ft.Text(
+                    f"No {_action_label(bucket).lower()} rules configured.",
+                    size=palette.fs(12),
+                    color=palette.text_tertiary,
                 ),
-            )
-        )
-    if not rule_rows:
-        rule_rows.append(
-            ft.Text(
-                f"No {_action_label(bucket).lower()} rules configured.",
-                size=palette.fs(12),
-                color=palette.text_tertiary,
+                padding=ft.Padding.symmetric(vertical=4),
             )
         )
 
     header_actions: list[ft.Control] = []
     if on_open_config_folder is not None:
         header_actions.append(
-            action_button(palette, "Open folder", on_click=lambda _e: on_open_config_folder())
+            icon_action_button(
+                palette,
+                ft.Icons.FOLDER_OPEN_OUTLINED,
+                tooltip="Open config folder",
+                on_click=lambda _e: on_open_config_folder(),
+            )
         )
     if on_reload is not None:
-        header_actions.append(action_button(palette, "Reload", on_click=handle_reload))
+        header_actions.append(
+            icon_action_button(
+                palette,
+                ft.Icons.REFRESH_ROUNDED,
+                tooltip="Reload rules from disk",
+                on_click=handle_reload,
+            )
+        )
     if default_commands is not None:
         header_actions.append(action_button(palette, "Reset", on_click=handle_reset))
     if dirty:
         header_actions.append(action_button(palette, "Discard", on_click=handle_discard))
     header_actions.append(
-        action_button(palette, "Save", primary=True, disabled=not dirty, on_click=handle_save)
+        action_button(
+            palette,
+            "Save",
+            primary=True,
+            disabled=not dirty,
+            on_click=handle_save,
+        )
     )
 
-    rules_controls: list[ft.Control] = [
-        ft.Row(
-            [
-                ft.Container(
-                    width=30,
-                    height=30,
-                    border_radius=8,
-                    bgcolor=palette.code_bg,
-                    border=ft.Border.all(1, palette.border),
-                    alignment=ft.Alignment.CENTER,
-                    content=ft.Icon(
-                        ft.Icons.TERMINAL_ROUNDED,
-                        size=15.5,
-                        color=palette.text_secondary,
+    rules_header = ft.Row(
+        [
+            ft.Column(
+                [
+                    ft.Row(
+                        [
+                            ft.Icon(ft.Icons.TERMINAL_ROUNDED, size=17, color=palette.accent),
+                            ft.Text(
+                                "Shell rules",
+                                size=palette.fs(14),
+                                weight=ft.FontWeight.W_600,
+                                color=palette.text,
+                                style=ft.TextStyle(letter_spacing=-0.15),
+                            ),
+                            _status_badge(palette, is_default=is_default, dirty=dirty),
+                        ],
+                        spacing=8,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
-                ),
-                ft.Column(
-                    [
-                        ft.Row(
-                            [
-                                ft.Text(
-                                    "Shell Rules",
-                                    size=palette.fs(15),
-                                    weight=ft.FontWeight.W_600,
-                                    color=palette.text,
-                                ),
-                                _status_badge(palette, is_default=is_default, dirty=dirty),
-                            ],
-                            spacing=8,
-                            tight=True,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        ),
-                        ft.Text(
-                            config_path,
-                            size=palette.fs(11),
-                            style=mono_style(palette, size=10.5, color=palette.text_tertiary),
-                        ),
-                    ],
-                    spacing=2,
-                    tight=True,
-                    expand=True,
-                ),
-                ft.Row(header_actions, spacing=6, tight=True),
-            ],
-            spacing=11,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        ft.Row(
-            [
-                pill_tabs(
-                    palette,
-                    bucket,
-                    tuple((b, _BUCKET_META[b][0]) for b in _BUCKETS),
-                    set_bucket,
-                    data_prefix="perm-tab-",
-                ),
-            ],
-        ),
-        ft.Text(bucket_help, size=palette.fs(12), color=palette.text_secondary),
-        ft.Row(
-            [
-                ft.Container(
-                    content=cast(
-                        ft.Control,
-                        _MemoRuleAddField(
-                            palette,
-                            bucket,
-                            add_nonce,
-                            add_hint,
-                            on_add_submit,
-                            register_add_field,
-                        ),
+                    ft.Text(
+                        config_path,
+                        style=mono_style(palette, size=10.5, color=palette.text_tertiary),
                     ),
-                    expand=True,
-                ),
-                action_button(
-                    palette,
-                    "Add",
-                    icon=ft.Icons.ADD_ROUNDED,
-                    on_click=handle_add,
-                ),
-            ],
-            spacing=8,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        ft.Column(rule_rows, spacing=6, tight=True),
-        ft.Divider(height=1, thickness=1, color=palette.border),
-        *preview_controls,
-    ]
-    if load_warnings:
-        rules_controls.insert(
-            1,
-            ft.Text(
-                " · ".join(load_warnings),
-                size=palette.fs(11.5),
-                color=palette.red,
-                weight=ft.FontWeight.W_500,
+                ],
+                spacing=2,
+                tight=True,
+                expand=True,
             ),
-        )
+            ft.Row(
+                header_actions,
+                spacing=6,
+                tight=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        ],
+        spacing=11,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+    add_row = ft.Row(
+        [
+            ft.Container(
+                content=cast(
+                    ft.Control,
+                    _MemoRuleAddField(
+                        palette,
+                        bucket,
+                        add_nonce,
+                        add_hint,
+                        on_add_submit,
+                        register_add_field,
+                    ),
+                ),
+                expand=True,
+            ),
+            action_button(
+                palette,
+                "Add",
+                icon=ft.Icons.ADD_ROUNDED,
+                on_click=handle_add,
+            ),
+        ],
+        spacing=8,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+    rules_body: list[ft.Control] = []
+    if load_warnings:
+        rules_body.append(status_line(palette, " · ".join(load_warnings), error=True))
+    rules_body.extend(
+        [
+            ft.Column(
+                [
+                    ft.Row(
+                        [
+                            pill_tabs(
+                                palette,
+                                bucket,
+                                tuple((b, _BUCKET_META[b][0]) for b in _BUCKETS),
+                                set_bucket,
+                                data_prefix="perm-tab-",
+                            ),
+                        ],
+                    ),
+                    ft.Text(bucket_help, size=palette.fs(12), color=palette.text_secondary),
+                ],
+                spacing=8,
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            ),
+            ft.Column(
+                [add_row, *rule_rows],
+                spacing=10,
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            ),
+            *preview_controls,
+        ]
+    )
     if status_text:
-        rules_controls.append(
-            ft.Text(
-                status_text,
-                size=palette.fs(11.5),
-                weight=ft.FontWeight.W_500,
-                color=palette.red if status_error else palette.green,
-            )
-        )
+        rules_body.append(status_line(palette, status_text, error=status_error))
 
     return ft.Column(
         [
+            panel_header(
+                palette,
+                title="Permissions",
+                description="Sandbox boundaries and shell command rules.",
+            ),
             _sandbox_card(
                 palette,
                 sandbox=sandbox,
@@ -758,7 +743,7 @@ def PermissionsPanel(
                     else None
                 ),
             ),
-            _card(palette, rules_controls),
+            card_shell(palette, header=rules_header, body=rules_body, spacing=14),
         ],
         spacing=16,
         tight=True,

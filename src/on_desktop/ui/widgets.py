@@ -11,8 +11,6 @@ from on_core import contracts
 
 from .theme import (
     HOVER_ANIM,
-    MONO_FONT,
-    RADIUS_CARD,
     RADIUS_CONTROL,
     RADIUS_SMALL,
     Palette,
@@ -291,7 +289,7 @@ def compact_input(
         data=name,
         value=value,
         hint_text=hint,
-        hint_style=ft.TextStyle(size=palette.fs(11.5), color=palette.text_tertiary),
+        hint_style=ft.TextStyle(size=palette.fs(12), color=palette.text_tertiary),
         password=password,
         can_reveal_password=password,
         read_only=read_only,
@@ -299,65 +297,23 @@ def compact_input(
         multiline=multiline,
         min_lines=2 if multiline else 1,
         max_lines=4 if multiline else 1,
-        text_size=palette.fs(12),
+        text_size=palette.fs(12.5),
         text_style=(
-            mono_style(palette, size=11.5, color=text_color)
-            if (mono or multiline)
-            else ft.TextStyle(size=palette.fs(12), color=text_color)
+            mono_style(palette, size=12, color=text_color)
+            if mono
+            else ft.TextStyle(size=palette.fs(12.5), color=text_color)
         ),
         filled=True,
         fill_color=(palette.code_bg if (read_only or palette.is_dark) else palette.surface),
         border_radius=RADIUS_CONTROL,
-        border_color=palette.border if read_only else "transparent",
+        border_color=palette.border,
         border_width=1,
         focused_border_color=palette.border if read_only else palette.accent,
         focused_border_width=1 if read_only else 1.4,
-        content_padding=ft.Padding.symmetric(horizontal=11, vertical=9),
+        content_padding=ft.Padding.symmetric(horizontal=12, vertical=9.5),
         # By default no state update on change: Flet keeps the live instance's
         # .value synced for save handlers without re-rendering (and remounting).
         on_change=on_change or (lambda _e: None),
-    )
-
-
-def labeled_field(
-    palette: Palette,
-    label: str,
-    control: ft.Control,
-    *,
-    hint: str = "",
-    expand: int | bool = True,
-) -> ft.Column:
-    """Stack a small label above ``control`` for compact inline forms."""
-    header: list[ft.Control] = [
-        ft.Text(
-            label,
-            size=palette.fs(11.5),
-            weight=ft.FontWeight.W_600,
-            color=palette.text_secondary,
-        )
-    ]
-    if hint:
-        header.append(
-            ft.Text(
-                hint,
-                size=palette.fs(10.5),
-                color=palette.text_tertiary,
-                font_family=MONO_FONT,
-            )
-        )
-    return ft.Column(
-        [
-            ft.Row(
-                header,
-                spacing=6,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
-            control,
-        ],
-        spacing=5,
-        tight=True,
-        expand=expand,
-        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
     )
 
 
@@ -371,15 +327,19 @@ def action_button(
     on_click: Callable[..., object] | None = None,
 ) -> ft.Container:
     """Flat hairline button; ``data`` carries the label for lookups."""
-    fg = palette.accent_text if primary else palette.text_secondary
-    bg = palette.accent if primary else palette.surface_raised
+    if disabled:
+        fg = palette.text_tertiary
+        bg = palette.surface_raised
+    else:
+        fg = palette.accent_text if primary else palette.text_secondary
+        bg = palette.accent if primary else palette.surface_raised
     controls: list[ft.Control] = []
     if icon is not None:
         controls.append(ft.Icon(icon, size=14.5, color=fg))
     controls.append(
         ft.Text(
             label,
-            size=palette.fs(12),
+            size=palette.fs(12.5),
             weight=ft.FontWeight.W_600 if primary else ft.FontWeight.W_500,
             color=fg,
         )
@@ -394,40 +354,13 @@ def action_button(
         ),
         bgcolor=bg,
         border_radius=RADIUS_CONTROL,
-        padding=ft.Padding.symmetric(horizontal=12, vertical=6.5),
+        padding=ft.Padding.symmetric(horizontal=13, vertical=7),
         animate=HOVER_ANIM,
-        opacity=0.45 if disabled else 1.0,
+        opacity=0.55 if disabled else 1.0,
         # Primary fills keep their accent color on hover; the Material ink
         # overlay washes the solid fill out to a pale/white tone.
         ink=not disabled and not primary,
         on_click=None if disabled else on_click,
-    )
-
-
-def card_surface(palette: Palette) -> str:
-    """Standard flat card plane used by every Settings panel."""
-    return palette.surface if palette.is_dark else palette.surface_raised
-
-
-def icon_tile(
-    palette: Palette,
-    icon: ft.IconData,
-    *,
-    size: float = 28,
-    color: str | None = None,
-    fill: str | None = None,
-    border: bool = True,
-) -> ft.Container:
-    """Rounded semantic icon base; one accent hue across the whole app."""
-    tone = color or palette.accent
-    return ft.Container(
-        width=size,
-        height=size,
-        bgcolor=fill or ft.Colors.with_opacity(0.10, tone),
-        border=(ft.Border.all(1, ft.Colors.with_opacity(0.14, tone)) if border else None),
-        border_radius=round(size * 0.29),
-        alignment=ft.Alignment.CENTER,
-        content=ft.Icon(icon, size=round(size * 0.48, 1), color=tone),
     )
 
 
@@ -445,121 +378,16 @@ def icon_action_button(
     return ft.IconButton(
         data=data,
         icon=icon,
-        icon_size=14,
+        icon_size=15,
         icon_color=color or palette.text_tertiary,
         disabled_color=palette.border_strong,
         tooltip=tooltip,
         disabled=disabled,
-        padding=ft.Padding.all(5),
+        padding=ft.Padding.all(6),
         hover_color=palette.surface_hover,
         style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=RADIUS_CONTROL)),
         visual_density=ft.VisualDensity.COMPACT,
         on_click=on_click,
-    )
-
-
-def section_label(text: str, palette: Palette) -> ft.Text:
-    """Quiet uppercase group heading used above lists and form sections."""
-    return ft.Text(
-        text.upper(),
-        size=palette.fs(10.5),
-        weight=ft.FontWeight.W_600,
-        color=palette.text_tertiary,
-        style=ft.TextStyle(letter_spacing=0.7),
-    )
-
-
-def settings_header(
-    palette: Palette,
-    *,
-    icon: ft.IconData,
-    title: str,
-    description: str,
-    meta: str = "",
-    actions: Sequence[ft.Control] = (),
-    notice: tuple[str, str] | None = None,
-    children: Sequence[ft.Control] = (),
-) -> ft.Container:
-    """Shared Settings header card: quiet inline icon + title + actions."""
-    title_row: list[ft.Control] = [
-        ft.Icon(icon, size=15, color=palette.accent),
-        ft.Text(
-            title,
-            size=palette.fs(15),
-            weight=ft.FontWeight.W_600,
-            color=palette.text,
-            style=ft.TextStyle(letter_spacing=-0.25),
-        ),
-    ]
-    if meta:
-        title_row.append(
-            ft.Text(
-                meta.upper(),
-                size=palette.fs(9.5),
-                weight=ft.FontWeight.W_600,
-                color=palette.accent,
-                style=ft.TextStyle(letter_spacing=0.8),
-            )
-        )
-    header_controls: list[ft.Control] = [
-        ft.Column(
-            [
-                ft.Row(
-                    title_row,
-                    spacing=7,
-                    tight=True,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
-                ft.Text(
-                    description,
-                    size=palette.fs(12),
-                    color=palette.text_secondary,
-                    style=ft.TextStyle(height=1.45),
-                ),
-            ],
-            spacing=4,
-            tight=True,
-            expand=True,
-        ),
-    ]
-    if actions:
-        header_controls.append(
-            ft.Row(
-                list(actions),
-                spacing=4,
-                tight=True,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            )
-        )
-    rows: list[ft.Control] = [
-        ft.Row(
-            header_controls,
-            spacing=12,
-            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        )
-    ]
-    if notice is not None and notice[0]:
-        rows.append(
-            ft.Text(
-                notice[0],
-                size=palette.fs(11.5),
-                weight=ft.FontWeight.W_500,
-                color=notice[1],
-            )
-        )
-    rows.extend(children)
-    return ft.Container(
-        content=ft.Column(
-            rows,
-            spacing=12,
-            tight=True,
-            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-        ),
-        bgcolor=card_surface(palette),
-        border=ft.Border.all(1, palette.border),
-        border_radius=RADIUS_CARD,
-        padding=ft.Padding.all(20),
     )
 
 
@@ -686,9 +514,9 @@ def pill_tabs(
         active = key == selected
         label_control = ft.Text(
             label,
-            size=palette.fs(11.5),
+            size=palette.fs(11.8),
             weight=(ft.FontWeight.W_600 if active else ft.FontWeight.W_500),
-            color=palette.text if active else palette.text_tertiary,
+            color=palette.text if active else palette.text_secondary,
         )
         icon = icon_for(key, active) if icon_for is not None else None
         tab_content: ft.Control = (
@@ -710,8 +538,13 @@ def pill_tabs(
                     if active
                     else "transparent"
                 ),
+                border=(
+                    ft.Border.all(1, palette.border)
+                    if active
+                    else ft.Border.all(1, ft.Colors.TRANSPARENT)
+                ),
                 border_radius=RADIUS_SMALL,
-                padding=ft.Padding.symmetric(horizontal=10, vertical=4.5),
+                padding=ft.Padding.symmetric(horizontal=11, vertical=5),
                 animate=HOVER_ANIM,
                 ink=not active and not disabled,
                 on_click=(None if disabled or active else (lambda _e, k=key: on_select(k))),
@@ -720,7 +553,7 @@ def pill_tabs(
         )
     return ft.Container(
         content=ft.Row(items, spacing=2, wrap=True, tight=True),
-        bgcolor=palette.code_bg if palette.is_dark else palette.surface_hover,
+        bgcolor=palette.code_bg if palette.is_dark else palette.surface_raised,
         border_radius=RADIUS_CONTROL,
         padding=ft.Padding.all(3),
     )
