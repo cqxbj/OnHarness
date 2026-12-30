@@ -1221,3 +1221,53 @@ def test_project_skills_root_symlink_traversal_and_skill_md_guards(
     deleted = skills_mod.delete_skill("legit", scope="project", workspace=ws3, directory=empty_user)
     assert deleted.name == "legit"
     assert not (proj_root / "legit").exists()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "demo.",
+        "v1.",
+        "a" * 65,
+        "CON",
+        "con",
+        "Prn",
+        "AUX",
+        "NUL",
+        "nul.txt",
+        "COM1",
+        "com9.log",
+        "LPT9",
+    ],
+)
+def test_validate_skill_name_rejects_trailing_dot_and_reserved_names(
+    tmp_path: Path,
+    name: str,
+) -> None:
+    """Issue #97: reject names that Windows cannot store as directories."""
+    from on_core._internal.state import skills as skills_mod
+
+    with pytest.raises(ValueError):
+        skills_mod.validate_skill_name(name)
+    with pytest.raises(ValueError):
+        skills_mod.save_skill(
+            {"name": name, "description": "d", "body": "b"},
+            directory=tmp_path / "skills",
+        )
+    assert not (tmp_path / "skills" / name).exists()
+
+
+@pytest.mark.parametrize("name", ["demo", "a", "v1.2", "my-con", "console", "com10", "a" * 64])
+def test_validate_skill_name_accepts_portable_names(name: str) -> None:
+    from on_core._internal.state import skills as skills_mod
+
+    assert skills_mod.validate_skill_name(name) == name
+
+
+@pytest.mark.parametrize("name", ["CON", "demo."])
+def test_parse_skill_meta_rejects_unsafe_skill_names(name: str) -> None:
+    from on_core._internal.state import skills as skills_mod
+
+    document = f"---\nname: '{name}'\ndescription: d\n---\n\nbody\n"
+    with pytest.raises(ValueError):
+        skills_mod.parse_skill_meta(document, Path(name), "user")

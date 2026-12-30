@@ -74,7 +74,14 @@ def skill_info_payload(info: SkillInternal) -> dict[str, str]:
 
 FRONTMATTER_MAX_CHARS = 64_000
 SKILL_NAME_MAX_CHARS = 64
-_SKILL_NAME_RE = re.compile(rf"^[A-Za-z0-9][A-Za-z0-9._-]{{0,{SKILL_NAME_MAX_CHARS - 1}}}$")
+_SKILL_NAME_RE = re.compile(
+    rf"^[A-Za-z0-9](?:[A-Za-z0-9._-]{{0,{SKILL_NAME_MAX_CHARS - 2}}}[A-Za-z0-9_-])?$"
+)
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{index}" for index in range(1, 10)}
+    | {f"LPT{index}" for index in range(1, 10)}
+)
 SKILL_DESCRIPTION_MAX_CHARS = 1000
 SKILL_INDEX_MAX_CHARS = 30_000
 SKILL_FILE_MAX_BYTES = 1_000_000
@@ -143,15 +150,27 @@ def split_frontmatter(text: str) -> tuple[dict[str, str], str, int]:
     return fields, body, body_start + 1
 
 
+def _check_skill_name(name: str) -> None:
+    if not _SKILL_NAME_RE.fullmatch(name):
+        raise ValueError(
+            "skill name must be 1-64 characters using letters, numbers, '.', '_' or '-'"
+            " and must not end with '.'"
+        )
+    if name.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES:
+        raise ValueError(f"skill name '{name}' is a reserved device name on Windows")
+
+
 def validate_skill_name(value: object) -> str:
     """Validate a skill identifier and return its stripped string form."""
     if not isinstance(value, str):
         raise ValueError("skill name must be a string")
     name = value.strip()
-    if not name or not _SKILL_NAME_RE.fullmatch(name):
+    if not name:
         raise ValueError(
             "skill name must be 1-64 characters using letters, numbers, '.', '_' or '-'"
+            " and must not end with '.'"
         )
+    _check_skill_name(name)
     return name
 
 
@@ -161,10 +180,7 @@ def validate_skill_fields(fields: dict[str, str], body: str, directory: Path) ->
     description = fields.get("description", "").strip()
     if not name:
         raise ValueError("frontmatter field 'name' is required")
-    if not _SKILL_NAME_RE.fullmatch(name):
-        raise ValueError(
-            "skill name must be 1-64 characters using letters, numbers, '.', '_' or '-'"
-        )
+    _check_skill_name(name)
     if name != directory.name:
         raise ValueError(f"skill name '{name}' must match directory name '{directory.name}'")
     if not description:
