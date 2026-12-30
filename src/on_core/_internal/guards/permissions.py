@@ -51,7 +51,7 @@ _BACKSLASH_CONTINUATION_RE = re.compile(r"(?<!\\)((?:\\\\)*)\\\r?\n")
 _CARET_CONTINUATION_RE = re.compile(r"(?<!\^)((?:\^\^)*)\^\r?\n")
 # Collapse line breaks (and optional ``#`` comment lines) right after pipeline /
 # logical operators, but not after ``;``.
-_OP_NEWLINE_RE = re.compile(r"(\|\||&&|\|)(?:[ \t]*(?:#[^\r\n]*)?\r?\n)+")
+_OP_NEWLINE_RE = re.compile(r"(\|\||&&|\|)(?:[ \t]*(?:#[^\r\n]*)?(?:\r\n?|\n))+")
 
 
 def _normalize_shell_command(command: str) -> str:
@@ -131,11 +131,11 @@ def default_permissions_config() -> dict[str, object]:
                 "iwr * | iex",
                 "irm * | iex",
                 # Dev tools (all OSes)
-                "git reset --hard",
-                "git push * --force*",
-                "git push * -f",
-                "git clean * --force",
-                "git clean * -f*",
+                "git * reset --hard",
+                "git * push * --force*",
+                "git * push * -f",
+                "git * clean * --force",
+                "git * clean * -f",
                 "npm publish",
                 "cargo publish",
                 "terraform destroy",
@@ -165,8 +165,18 @@ _LEFT_PUNCT_BOUNDARY = r"(?<![^\s;|&('\"`])"
 _RIGHT_BOUNDARY = r"(?=$|[\s;|&)'\"`])"
 
 
+_SHORT_FLAG_RE = re.compile(r"^-[A-Za-z]+$")
+
+
 def _escape_wildcard_token(token: str) -> tuple[str, bool, bool]:
     """Convert one wildcard token (``*`` -> ``\\S*``, ``\\*`` -> ``*``, ``\\\\`` -> ``\\``)."""
+    if token == "/":
+        return r"/(?:/+|\.+|\*|#)?", False, False
+    if _SHORT_FLAG_RE.fullmatch(token):
+        lookaheads = "".join(
+            f"(?=[A-Za-z]*{letter})" for letter in dict.fromkeys(token[1:])
+        )
+        return rf"-(?!-){lookaheads}[A-Za-z]+", False, False
     out: list[str] = []
     i = 0
     starts_wild = False
@@ -192,9 +202,13 @@ def _escape_wildcard_token(token: str) -> tuple[str, bool, bool]:
 def _compile_wildcard_phrase(pattern: str) -> str:
     """Compile a shell wildcard phrase to a case-insensitive regex.
 
-    - Standalone ``*`` matches zero or more arguments on the same line.
+    - Standalone ``*`` matches zero or more arguments, including across newlines.
     - Inline ``*`` inside a token matches non-whitespace chars (``\\S*``);
       ``\\*`` matches a literal ``*``.
+    - Short flags such as ``-f`` or ``-R`` match combined single-dash clusters
+      (``-fu``, ``-Rf``) regardless of flag order.
+    - The root target ``/`` also matches shell-equivalent root spellings
+      (``//``, ``/.``, ``/*``, ``/#``).
     - Word/punctuation boundaries prevent partial-word or subpath accidents
       (e.g. ``rm`` ignores ``terraform``; ``rm -rf /`` ignores ``rm -rf /tmp/foo``).
     """
@@ -236,15 +250,17 @@ def _compile_wildcard_phrase(pattern: str) -> str:
                             if (prev_non_wild[-1].isalnum() or prev_non_wild[-1] == "_")
                             else _RIGHT_BOUNDARY
                         )
-                    parts.append(r"[^\n]*")
+                    parts.append(r"[\s\S]*?")
                 elif prev_non_wild in _WILDCARD_SEP_OPS:
-                    parts.append(r"(?:[^\n]*[ \t])?[ \t]*")
+                    parts.append(r"(?:[\s\S]*?\s)?\s*(?:\S*/)?")
                 else:
-                    parts.append(r"(?:[ \t]+[^\n]*)?[ \t]+")
-            elif is_op or prev in _WILDCARD_SEP_OPS:
-                parts.append(r"[ \t]*")
+                    parts.append(r"(?:\s+[\s\S]*?)?\s+")
+            elif is_op:
+                parts.append(r"\s*")
+            elif prev in _WILDCARD_SEP_OPS:
+                parts.append(r"\s*(?:\S*/)?")
             else:
-                parts.append(r"[ \t]+")
+                parts.append(r"\s+")
 
         parts.append(escaped)
         prev_ends_wild = ends_wild
