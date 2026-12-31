@@ -1653,6 +1653,7 @@ async def test_real_bwrap_blocks_writes_outside_workspace() -> None:
 
 
 async def test_real_mxc_blocks_writes_outside_workspace(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Runs when wxc-exec.exe is actually usable on a Windows host."""
@@ -1671,8 +1672,16 @@ async def test_real_mxc_blocks_writes_outside_workspace(
     _require_real_sandbox("win32", "mxc")
     from on_core._internal.actions.tools.shell._executor import run_local_shell
 
-    # Place ws and outside under the user's home so `outside` is not inside %TEMP%.
-    with tempfile.TemporaryDirectory(prefix="onharness-mxc-test-", dir=Path.home()) as root_str:
+    # Keep all sandbox-visible paths under pytest's tmp_path. Point the
+    # sandbox's temp allowlist at a dedicated subdir so `outside` (sibling of
+    # the workspace) is genuinely outside both the workspace and allowed temp.
+    allowed_temp = tmp_path / "allowed-temp"
+    allowed_temp.mkdir()
+    for var in ("TEMP", "TMP", "TMPDIR"):
+        monkeypatch.setenv(var, str(allowed_temp))
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(allowed_temp))
+
+    with tempfile.TemporaryDirectory(prefix="onharness-mxc-test-", dir=tmp_path) as root_str:
         root = Path(root_str).resolve()
         ws = root / "my project 中文"
         ws.mkdir()

@@ -19,6 +19,7 @@ def _isolated_user_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     user_root = tmp_path.parent / f"{tmp_path.name}-user-home"
     user_root.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("HOME", str(user_root))
+    monkeypatch.setenv("USERPROFILE", str(user_root))
     monkeypatch.setenv("APPDATA", str(user_root))
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     return user_root
