@@ -13,6 +13,10 @@ All enabled backends enforce the same contract: reads and network stay allowed,
 while shell writes are restricted to the session workspace and temp
 directories. There is no disable toggle: when a backend is available it is
 always applied.
+
+On Linux, Bubblewrap also mounts private ``/tmp`` and ``/run`` tmpfs trees,
+isolates the IPC namespace, and drops host IPC/socket environment variables
+before the shell starts (``sandbox_shell_env``).
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from __future__ import annotations
 import platform
 import sys
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from on_core.contracts import SandboxBackend
@@ -41,6 +45,7 @@ __all__ = [
     "clear_sandbox_cache",
     "install_windows_sandbox",
     "mxc_request",
+    "sandbox_shell_env",
     "sandbox_status",
     "sandbox_warning",
     "seatbelt_profile",
@@ -176,6 +181,18 @@ def wrap_command(
     if status.backend == "seatbelt":
         return _macos.wrap_seatbelt(exe, argv, writable_dirs)
     return _linux.wrap_bwrap(exe, argv, writable_dirs)
+
+
+def sandbox_shell_env(env: Mapping[str, str]) -> dict[str, str]:
+    """Return a copy of ``env`` safe for the active OS shell sandbox.
+
+    Linux Bubblewrap hides host ``/tmp`` and ``/run`` and isolates IPC, so host
+    IPC/socket variables are stripped there (see ``_sandbox_linux.sanitize_env``).
+    Other platforms return an unchanged copy. The input is never modified.
+    """
+    if sys.platform.startswith("linux"):
+        return _linux.sanitize_env(env)
+    return dict(env)
 
 
 def wrap_windows_shell(

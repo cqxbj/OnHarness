@@ -13,7 +13,9 @@ a shell command runs.
 
 The command environment comes from ``shell_env.shell_environment()``: a
 one-time login-shell snapshot on POSIX, or the inherited environment on Windows
-and when the probe is disabled. ``bash -c`` itself never reads rc files.
+and when the probe is disabled. ``bash -c`` itself never reads rc files. On
+POSIX the snapshot passes through ``sandbox.sandbox_shell_env()`` before
+spawning, which strips host IPC/socket variables on Linux.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ....primitives.confined_fs import PinnedRoot, RootRef, verify_pinned_root
-from ....primitives.sandbox import wrap_command, wrap_windows_shell
+from ....primitives.sandbox import sandbox_shell_env, wrap_command, wrap_windows_shell
 from ....primitives.shell_env import shell_environment
 
 # Bound taskkill cleanup so a wedged process tree cannot stall the turn.
@@ -577,6 +579,10 @@ async def run_local_shell(
     # uses taskkill /T instead. The environment is the cached login-shell
     # snapshot (or the inherited environment on Windows / when disabled).
     env = await shell_environment()
+    if sys.platform != "win32":
+        # Drop host IPC/socket endpoints on Linux (D-Bus, Wayland/X11, tmux,
+        # ssh-agent, ...) so sandboxed commands cannot target host services.
+        env = sandbox_shell_env(env)
     seen_pins: set[PinnedRoot] = set()
     if isinstance(cwd, PinnedRoot):
         cwd_path = verify_pinned_root(cwd)
