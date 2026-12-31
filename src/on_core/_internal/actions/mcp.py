@@ -103,17 +103,18 @@ def _positive_number(value: object, upper: float, default: float) -> float:
     return num
 
 
+def _string_pair(key: object, value: object, label: str) -> tuple[str, str]:
+    if not isinstance(key, str) or not key.strip() or not isinstance(value, str):
+        raise ValueError(f"{label} entries must be non-empty string keys and string values")
+    return key, value
+
+
 def _string_pairs(value: object, label: str) -> tuple[tuple[str, str], ...]:
     if value is None:
         return ()
     if not isinstance(value, Mapping):
         raise ValueError(f"{label} must be a JSON object")
-    pairs: list[tuple[str, str]] = []
-    for key, item in value.items():
-        if not isinstance(key, str) or not key.strip() or not isinstance(item, str):
-            raise ValueError(f"{label} entries must be non-empty string keys and string values")
-        pairs.append((key, item))
-    return tuple(pairs)
+    return tuple(_string_pair(key, item, label) for key, item in value.items())
 
 
 def _parse_server(name: str, raw: object) -> McpServerInternal:
@@ -184,16 +185,14 @@ def _parse_server(name: str, raw: object) -> McpServerInternal:
 
 def _parse_pairs(raw: object, field: str) -> tuple[tuple[str, str], ...]:
     """Accept a mapping or sequence of ``(key, value)`` string pairs."""
-    if raw is None:
-        return ()
-    if isinstance(raw, Mapping):
-        return tuple((str(k), str(v)) for k, v in raw.items())
+    if raw is None or isinstance(raw, Mapping):
+        return _string_pairs(raw, field)
     if isinstance(raw, (tuple, list)):
         pairs: list[tuple[str, str]] = []
         for item in raw:
             if not isinstance(item, (tuple, list)) or len(item) != 2:
                 raise ValueError(f"'{field}' entries must be (key, value) pairs")
-            pairs.append((str(item[0]), str(item[1])))
+            pairs.append(_string_pair(item[0], item[1], field))
         return tuple(pairs)
     raise ValueError(f"'{field}' must be a mapping or sequence of pairs")
 
@@ -219,21 +218,30 @@ def parse_mcp_server_spec(spec: Mapping[str, object]) -> McpServerInternal:
     unknown = sorted(str(key) for key in spec if key not in _MCP_SERVER_FIELDS)
     if unknown:
         raise ValueError(f"unknown MCP server field(s): {', '.join(unknown)}")
-    raw_transport = str(spec.get("transport", "stdio"))
+
+    def string_field(field: str, default: str = "") -> str:
+        value = spec.get(field, default)
+        if not isinstance(value, str):
+            raise ValueError(f"'{field}' must be a string")
+        return value.strip()
+
+    raw_transport = string_field("transport", "stdio")
     if raw_transport not in MCP_TRANSPORT_CHOICES:
         raise ValueError(f"unknown MCP transport '{raw_transport}'")
     transport = cast(McpTransport, raw_transport)
 
     raw_args = spec.get("args", ())
-    if raw_args is None:
-        args: tuple[str, ...] = ()
-    elif isinstance(raw_args, (tuple, list)):
-        args = tuple(str(item) for item in raw_args)
-    else:
+    if not isinstance(raw_args, (tuple, list)) or not all(isinstance(a, str) for a in raw_args):
         raise ValueError("'args' must be a sequence of strings")
 
     raw_cwd = spec.get("cwd")
-    cwd = str(raw_cwd).strip() if isinstance(raw_cwd, str) and raw_cwd.strip() else None
+    if raw_cwd is not None and not isinstance(raw_cwd, str):
+        raise ValueError("'cwd' must be a string")
+    cwd = raw_cwd.strip() if raw_cwd else None
+
+    enabled = spec.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ValueError("'enabled' must be a boolean")
 
     raw_timeout = spec.get("timeout_s", MCP_TIMEOUT_DEFAULT)
     if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)):
@@ -241,15 +249,15 @@ def parse_mcp_server_spec(spec: Mapping[str, object]) -> McpServerInternal:
 
     is_stdio = transport == McpTransport.STDIO
     return McpServerInternal(
-        name=str(spec.get("name", "")).strip(),
+        name=string_field("name"),
         transport=transport,
-        command=str(spec.get("command", "")).strip() if is_stdio else "",
-        args=args if is_stdio else (),
+        command=string_field("command") if is_stdio else "",
+        args=tuple(raw_args) if is_stdio else (),
         env=_parse_pairs(spec.get("env"), "env") if is_stdio else (),
-        cwd=cwd if is_stdio else None,
-        url=str(spec.get("url", "")).strip() if not is_stdio else "",
+        cwd=(cwd or None) if is_stdio else None,
+        url=string_field("url") if not is_stdio else "",
         headers=(_parse_pairs(spec.get("headers"), "headers") if not is_stdio else ()),
-        enabled=bool(spec.get("enabled", True)),
+        enabled=enabled,
         timeout_s=float(raw_timeout),
     )
 

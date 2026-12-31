@@ -511,6 +511,37 @@ def test_mcp_server_spec_validation() -> None:
         parse_mcp_server_spec({"name": "bad", "transport": "grpc"})
 
 
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"enabled": "false"},
+        {"enabled": 0},
+        {"name": None},
+        {"command": 123},
+        {"args": ["run", None]},
+        {"args": None},
+        {"cwd": 42},
+        {"env": {" ": "x"}},
+        {"env": [(1, "value")]},
+        {"env": {"KEY": False}},
+        {"transport": "sse", "url": None},
+        {"transport": "sse", "url": "https://example.org", "headers": [("", "x")]},
+        {"transport": "sse", "url": "https://example.org", "headers": {"X": 42}},
+    ],
+)
+def test_mcp_server_spec_rejects_invalid_types_and_blank_keys(invalid: dict[str, object]) -> None:
+    with pytest.raises(ValueError):
+        parse_mcp_server_spec({"name": "test", "command": "echo", **invalid})
+
+
+def test_mcp_server_spec_preserves_disabled_and_string_pairs() -> None:
+    cfg = parse_mcp_server_spec(
+        {"name": "test", "command": "echo", "enabled": False, "env": [("X", "")]}
+    )
+    assert cfg.enabled is False
+    assert cfg.env == (("X", ""),)
+
+
 async def test_mcp_meta_tools_dispatch_and_permission_matrix(tmp_path: Path) -> None:
     from on_core._internal.actions.tools.mcp.mcp_call import MCP_CALL_TOOL
     from on_core._internal.actions.tools.mcp.mcp_list import MCP_LIST_TOOL
