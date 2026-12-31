@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
-from ....primitives.confined_fs import PinnedRoot, relative_to_root, verify_pinned_root
+from ....primitives.confined_fs import PinnedRoot, RootRef, verify_pinned_root
 from ....primitives.sandbox import wrap_command, wrap_windows_shell
 from ....primitives.shell_env import shell_environment
 
@@ -551,36 +551,21 @@ def _shell_argv(command: str, env: dict[str, str]) -> tuple[str, ...]:
 # ===========================================================================
 
 
-def _is_within_pinned_root(path: Path, workspace_pin: PinnedRoot) -> tuple[bool, bool]:
-    """Return ``(within_root, is_exact_root)`` using filesystem identity (#137/#200)."""
-    pinned_path = workspace_pin.path
-    if path == pinned_path:
-        return True, True
-    resolved = path.resolve(strict=False)
-    if resolved == pinned_path:
-        return True, True
-    rel = relative_to_root(resolved, pinned_path)
-    if rel is None:
-        return False, False
-    # Re-verify pin in case relative_to_root fell back to os.stat(pinned_path).
-    verify_pinned_root(workspace_pin)
-    return True, (not rel.parts)
-
-
 async def run_local_shell(
     command: str,
-    cwd: Path,
+    cwd: RootRef,
     timeout_s: float,
     *,
     spill_path: Path | None = None,
-    writable_roots: Sequence[Path] | None = None,
-    workspace_pin: PinnedRoot | None = None,
+    writable_roots: Sequence[RootRef] | None = None,
 ) -> ShellResult:
     """Run one command in the local shell inside the active OS sandbox.
 
     ``writable_roots`` defaults to ``(cwd,)``; callers pass the session
-    workspace so a custom ``workdir`` cannot widen sandbox writes. Raises
-    ``RuntimeError`` (fail closed) whenever the OS sandbox is unavailable.
+    workspace root (typically a ``PinnedRoot``) so a custom ``workdir`` cannot
+    widen sandbox writes. Any ``PinnedRoot`` in ``cwd`` or ``writable_roots`` is
+    verified synchronously before wrapping and forwarded without re-resolving.
+    Raises ``RuntimeError`` (fail closed) whenever the OS sandbox is unavailable.
 
     - **Windows**: wrapped with MXC (``wxc-exec.exe --config-env``).
     - **POSIX**: runs non-interactive ``bash -c`` via ``_shell_argv()``,
@@ -592,35 +577,19 @@ async def run_local_shell(
     # uses taskkill /T instead. The environment is the cached login-shell
     # snapshot (or the inherited environment on Windows / when disabled).
     env = await shell_environment()
-    roots: Sequence[Path | PinnedRoot]
-    win_cwd: Path | PinnedRoot
-    if workspace_pin is not None:
-        pinned_path = verify_pinned_root(workspace_pin)
-        if writable_roots is None:
-            roots = (workspace_pin,)
-        else:
-            validated_roots: list[Path | PinnedRoot] = []
-            for root in writable_roots:
-                within, is_exact_root = _is_within_pinned_root(root, workspace_pin)
-                if not within:
-                    raise PermissionError(
-                        f"Writable root is outside pinned workspace: {root}"
-                    )
-                validated_roots.append(workspace_pin if is_exact_root else root)
-            roots = tuple(validated_roots)
-        within_cwd, cwd_is_exact_root = _is_within_pinned_root(cwd, workspace_pin)
-        if not within_cwd:
-            raise PermissionError(f"Working directory is outside pinned workspace: {cwd}")
-        if cwd_is_exact_root:
-            cwd = pinned_path
-            win_cwd = workspace_pin
-        else:
-            win_cwd = cwd
+    seen_pins: set[PinnedRoot] = set()
+    if isinstance(cwd, PinnedRoot):
+        cwd_path = verify_pinned_root(cwd)
+        seen_pins.add(cwd)
     else:
-        roots = writable_roots or (cwd,)
-        win_cwd = cwd
+        cwd_path = cwd
+    roots: tuple[RootRef, ...] = (cwd,) if writable_roots is None else tuple(writable_roots)
+    for root in roots:
+        if isinstance(root, PinnedRoot) and root not in seen_pins:
+            verify_pinned_root(root)
+            seen_pins.add(root)
     kwargs = {
-        "cwd": cwd,
+        "cwd": cwd_path,
         # Non-interactive contract: never inherit the harness's fd 0, so a
         # command that reads stdin gets immediate EOF instead of blocking on
         # the terminal (or consuming the parent's piped input).
@@ -633,7 +602,7 @@ async def run_local_shell(
 
     # --- Windows shell execution (MXC ProcessContainer sandbox) ---
     if sys.platform == "win32":
-        argv, extra_env = wrap_windows_shell(command, win_cwd, roots)
+        argv, extra_env = wrap_windows_shell(command, cwd, roots)
         kwargs["env"] = {**env, **extra_env}
         proc = await asyncio.create_subprocess_exec(*argv, **kwargs)
     # --- POSIX shell execution (macOS Seatbelt / Linux bwrap sandbox) ---

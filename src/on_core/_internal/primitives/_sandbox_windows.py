@@ -25,7 +25,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from .confined_fs import PinnedRoot, verify_pinned_root
+from .confined_fs import PinnedRoot, RootInput, verify_pinned_root
 from .persistence import user_dir
 
 WXC_EXEC_ENV_VAR = "ON_HARNESS_WXC_EXEC"
@@ -62,7 +62,7 @@ def _dedupe_strings(values: Sequence[str]) -> tuple[str, ...]:
     return tuple(result)
 
 
-def _normalize_win_path(raw: Path | str | PinnedRoot) -> str:
+def _normalize_win_path(raw: RootInput) -> str:
     if isinstance(raw, PinnedRoot):
         verified = verify_pinned_root(raw)
         text = str(verified).strip()
@@ -190,8 +190,8 @@ def probe_mxc() -> tuple[bool, str, str | None, bool]:
 
 def mxc_request(
     command: str,
-    cwd: Path | str | PinnedRoot,
-    writable_dirs: Sequence[Path | str | PinnedRoot],
+    cwd: RootInput,
+    writable_dirs: Sequence[RootInput],
     *,
     comspec: str | None = None,
 ) -> dict[str, Any]:
@@ -234,8 +234,8 @@ def mxc_request(
 def wrap_mxc(
     executable: str,
     command: str,
-    cwd: Path | str | PinnedRoot,
-    writable_dirs: Sequence[Path | str | PinnedRoot],
+    cwd: RootInput,
+    writable_dirs: Sequence[RootInput],
     *,
     comspec: str | None = None,
 ) -> tuple[tuple[str, ...], dict[str, str]]:

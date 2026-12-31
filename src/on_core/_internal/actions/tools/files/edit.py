@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from on_core.contracts import ToolName
 
-from ....primitives.confined_fs import ConfinedTarget, PinnedRoot, confined_target
+from ....primitives.confined_fs import ConfinedTarget, RootRef, confined_target
 from ....state.types import ToolCapability
 from .._base import SessionToolView, Tool, ToolMode, absolute_path
 from ._line_endings import (
@@ -167,7 +167,7 @@ def edit_file(
     newString: str,
     replaceAll: bool = False,
     *,
-    workspace: Path | PinnedRoot | None = None,
+    workspace: RootRef | None = None,
 ) -> str:
     """Exact string replacement; oldString must be unique unless replaceAll=True."""
     if not isinstance(replaceAll, bool):
@@ -233,7 +233,7 @@ async def run_edit(
         oldString,
         newString,
         replaceAll,
-        workspace=view.workspace_pin or view.workspace,
+        workspace=view.workspace,
     )
 
 
@@ -320,7 +320,7 @@ def write_file(
     path: str,
     content: str,
     *,
-    workspace: Path | PinnedRoot | None = None,
+    workspace: RootRef | None = None,
 ) -> str:
     """Write a file atomically (overwrite existing content, create parent directories)."""
     if not isinstance(content, str):
@@ -354,7 +354,7 @@ async def run_write(
         write_file,
         path,
         content,
-        workspace=view.workspace_pin or view.workspace,
+        workspace=view.workspace,
     )
 
 

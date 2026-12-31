@@ -58,7 +58,6 @@ async def memory_write(
             view.session_id,
             view.workspace,
             spec,
-            workspace_pin=view.workspace_pin,
         )
         if created:
             return f"Created memory {format_memory_entry(entry)}"
@@ -82,7 +81,6 @@ async def memory_write(
             memory_id,
             spec,
             view.workspace,
-            workspace_pin=view.workspace_pin,
         )
         return f"Updated memory {format_memory_entry(entry)}"
 
@@ -94,7 +92,6 @@ async def memory_write(
             memory_dir,
             memory_id,
             view.workspace,
-            workspace_pin=view.workspace_pin,
         )
         return f"Deleted memory {format_memory_entry(entry)}"
 

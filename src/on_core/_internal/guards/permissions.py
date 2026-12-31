@@ -350,7 +350,11 @@ def _resolve_workspace_root(workspace: Path, *, resolved: bool) -> Path | None:
 
 
 def _is_within_workspace(path: Path, workspace_root: Path) -> bool:
-    """Return True when resolved ``path`` lies inside ``workspace_root`` on disk."""
+    """Return True when resolved ``path`` lies inside ``workspace_root`` on disk.
+
+    Kept pure-``Path`` here because ``guards/permissions.py`` is forbidden from
+    importing ``primitives`` or ``os`` (enforced by ``test_architecture.py``).
+    """
     if path.is_relative_to(workspace_root):
         return True
     try:
@@ -401,7 +405,7 @@ def _match_shell_rule(
 
 
 # ---------------------------------------------------------------------------
-# 5-step decision engine
+# 6-step decision engine
 # ---------------------------------------------------------------------------
 
 

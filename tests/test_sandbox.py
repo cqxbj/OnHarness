@@ -707,7 +707,6 @@ async def test_shell_tool_and_background_task_fail_closed_without_side_effects(
             self.workspace = ws
             self.outputs_dir = tmp_path / "outputs"
             self.tasks = tasks
-            self.workspace_pin = None
 
     view = FakeView()
     tools = {"shell": SHELL_TOOL}
@@ -1389,6 +1388,8 @@ async def test_engine_status_exposes_sandbox_and_shell_passes_workspace(
     ws.mkdir()
     seen_roots = []
 
+    from on_core._internal.primitives.confined_fs import PinnedRoot
+
     async def fake_run_local_shell(
         command,
         cwd,
@@ -1396,10 +1397,12 @@ async def test_engine_status_exposes_sandbox_and_shell_passes_workspace(
         *,
         spill_path=None,
         writable_roots=None,
-        workspace_pin=None,
     ):
-        seen_roots.append((cwd, writable_roots))
-        assert workspace_pin is not None
+        assert isinstance(cwd, PinnedRoot)
+        normalized_roots = tuple(
+            r.path if isinstance(r, PinnedRoot) else r for r in (writable_roots or ())
+        )
+        seen_roots.append((cwd.path, normalized_roots))
         return ShellResult(output="ok", exit_code=0)
 
     monkeypatch.setattr(_shell_tool, "run_local_shell", fake_run_local_shell)
@@ -1779,10 +1782,9 @@ async def test_shell_sandbox_rejects_swapped_workspace_root(tmp_path: Path) -> N
     with pytest.raises(PermissionError, match="Root directory"):
         await run_local_shell(
             f'echo pwned > "{victim / "escaped.txt"}"',
-            cwd=pin.path,
+            cwd=pin,
             timeout_s=5.0,
-            writable_roots=(pin.path,),
-            workspace_pin=pin,
+            writable_roots=(pin,),
         )
     assert not (victim / "escaped.txt").exists()
 
@@ -1807,20 +1809,18 @@ async def test_seatbelt_blocks_renaming_workspace_root_under_temp(tmp_path: Path
 
     ok_res = await run_local_shell(
         f'echo ok > "{ws / "inside.txt"}" && mv "{ws / "inside.txt"}" "{ws / "moved.txt"}"',
-        cwd=ws,
+        cwd=pin,
         timeout_s=10.0,
-        writable_roots=(ws,),
-        workspace_pin=pin,
+        writable_roots=(pin,),
     )
     assert ok_res.exit_code == 0
     assert (ws / "moved.txt").read_text(encoding="utf-8").strip() == "ok"
 
     swap_res = await run_local_shell(
         f'mv "{ws}" "{ws}.real" && ln -s "{victim}" "{ws}"',
-        cwd=ws,
+        cwd=pin,
         timeout_s=10.0,
-        writable_roots=(ws,),
-        workspace_pin=pin,
+        writable_roots=(pin,),
     )
     assert swap_res.exit_code != 0
     assert ws.exists() and not ws.is_symlink()
@@ -1872,39 +1872,22 @@ def test_sandbox_wrappers_verify_pinned_root_without_reresolving(
         _sandbox_windows.mxc_request("echo ok", pin, (pin,))
 
 
-async def test_run_local_shell_validates_cwd_and_writable_roots_against_pin(
+async def test_run_local_shell_forwards_pinned_roots_and_preserves_subdir_cwd(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Issue #200 follow-up: run_local_shell validates cwd/writable_roots instead of overriding."""
+    """run_local_shell verifies PinnedRoot directly and preserves cwd/writable_roots."""
     from on_core._internal.actions.tools.shell import _executor as _exec_mod
     from on_core._internal.primitives.confined_fs import pin_directory
 
     ws = tmp_path / "ws"
+    ws_real = tmp_path / "ws.real"
     sub = ws / "sub"
-    outside = tmp_path / "outside"
+    victim = tmp_path / "victim"
     sub.mkdir(parents=True)
-    outside.mkdir()
+    victim.mkdir()
     pin = pin_directory(ws)
     assert pin is not None
-
-    with pytest.raises(PermissionError, match="Writable root is outside pinned workspace"):
-        await _exec_mod.run_local_shell(
-            "echo nope",
-            cwd=ws,
-            timeout_s=5.0,
-            writable_roots=(outside,),
-            workspace_pin=pin,
-        )
-
-    with pytest.raises(PermissionError, match="Working directory is outside pinned workspace"):
-        await _exec_mod.run_local_shell(
-            "echo nope",
-            cwd=outside,
-            timeout_s=5.0,
-            writable_roots=(ws,),
-            workspace_pin=pin,
-        )
 
     seen: dict[str, object] = {}
 
@@ -1932,36 +1915,41 @@ async def test_run_local_shell_validates_cwd_and_writable_roots_against_pin(
     monkeypatch.setattr(_exec_mod, "wrap_windows_shell", lambda cmd, cwd, roots: ((cmd,), {}))
 
     if sys.platform != "win32":
+        # Subdirectory cwd with pinned writable_root keeps cwd intact and forwards PinnedRoot.
         res = await _exec_mod.run_local_shell(
             "pwd",
             cwd=sub,
             timeout_s=5.0,
-            writable_roots=(ws,),
-            workspace_pin=pin,
+            writable_roots=(pin,),
         )
         assert res.exit_code == 0
         assert seen["cwd"] == sub
         assert seen["writable_dirs"] == (pin,)
 
-        # Issue #137: case-variant cwd/writable_roots follow volume identity semantics.
-        cased_ws = tmp_path / "Project"
-        cased_ws.mkdir()
-        cased_pin = pin_directory(cased_ws)
-        assert cased_pin is not None
-        variant_ws = tmp_path / "project"
-        try:
-            case_insensitive = variant_ws.exists() and variant_ws.samefile(cased_ws)
-        except OSError:
-            case_insensitive = False
-        if case_insensitive:
-            res_case = await _exec_mod.run_local_shell(
+        # Default writable_roots=(cwd,) forwards a PinnedRoot cwd cleanly.
+        res_default = await _exec_mod.run_local_shell("pwd", cwd=pin, timeout_s=5.0)
+        assert res_default.exit_code == 0
+        assert seen["cwd"] == pin.path
+        assert seen["writable_dirs"] == (pin,)
+
+        # Explicit empty writable_roots=() is preserved and never widened to cwd.
+        res_empty = await _exec_mod.run_local_shell(
+            "pwd",
+            cwd=pin,
+            timeout_s=5.0,
+            writable_roots=(),
+        )
+        assert res_empty.exit_code == 0
+        assert seen["writable_dirs"] == ()
+
+        # Swapped pin fails closed even when passed only in writable_roots (cwd=sub).
+        ws.rename(ws_real)
+        ws.symlink_to(victim)
+        with pytest.raises(PermissionError, match="Root directory"):
+            await _exec_mod.run_local_shell(
                 "pwd",
-                cwd=variant_ws,
+                cwd=sub,
                 timeout_s=5.0,
-                writable_roots=(variant_ws,),
-                workspace_pin=cased_pin,
+                writable_roots=(pin,),
             )
-            assert res_case.exit_code == 0
-            assert seen["cwd"] == cased_pin.path
-            assert seen["writable_dirs"] == (cased_pin,)
 

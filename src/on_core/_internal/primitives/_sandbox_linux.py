@@ -14,7 +14,7 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
-from .confined_fs import PinnedRoot, verify_pinned_root
+from .confined_fs import PinnedRoot, RootInput, verify_pinned_root
 
 _PROBE_TIMEOUT_S = 3.0
 _FIXED_BWRAP = Path("/usr/bin/bwrap")
@@ -58,7 +58,7 @@ def _validate_path(raw: Path | str) -> str:
 
 
 def _dedupe_resolved(
-    paths: Sequence[Path | str | PinnedRoot],
+    paths: Sequence[RootInput],
     *,
     existing_only: bool = False,
 ) -> tuple[Path, ...]:
@@ -119,7 +119,7 @@ def _build_bwrap_args(resolved_dirs: Sequence[Path]) -> tuple[str, ...]:
     return tuple(args)
 
 
-def bwrap_args(writable_dirs: Sequence[Path | str | PinnedRoot]) -> tuple[str, ...]:
+def bwrap_args(writable_dirs: Sequence[RootInput]) -> tuple[str, ...]:
     """Build ``bwrap`` arguments allowing reads/network and limiting writes."""
     return _build_bwrap_args(_dedupe_resolved(writable_dirs))
 
@@ -152,7 +152,7 @@ def probe_bwrap() -> tuple[bool, str, str | None]:
 def wrap_bwrap(
     executable: str,
     argv: Sequence[str],
-    writable_dirs: Sequence[Path | str | PinnedRoot],
+    writable_dirs: Sequence[RootInput],
 ) -> tuple[str, ...]:
     """Wrap a POSIX command argv with ``bwrap <args> -- <argv>``."""
     temp_roots = linux_temp_writable_dirs()

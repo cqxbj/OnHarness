@@ -14,7 +14,7 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
-from .confined_fs import PinnedRoot, verify_pinned_root
+from .confined_fs import PinnedRoot, RootInput, verify_pinned_root
 
 _PROBE_TIMEOUT_S = 3.0
 _FIXED_SANDBOX_EXEC = Path("/usr/bin/sandbox-exec")
@@ -45,7 +45,7 @@ def _escape_sbpl_string(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def _dedupe_resolved(paths: Sequence[Path | str | PinnedRoot]) -> tuple[Path, ...]:
+def _dedupe_resolved(paths: Sequence[RootInput]) -> tuple[Path, ...]:
     seen: set[str] = set()
     result: list[Path] = []
     for raw in paths:
@@ -131,9 +131,9 @@ def _build_seatbelt_profile(
 
 
 def seatbelt_profile(
-    writable_dirs: Sequence[Path | str | PinnedRoot],
+    writable_dirs: Sequence[RootInput],
     *,
-    protected_dirs: Sequence[Path | str | PinnedRoot] = (),
+    protected_dirs: Sequence[RootInput] = (),
 ) -> str:
     """Build an SBPL profile allowing reads/network and limiting writes."""
     return _build_seatbelt_profile(
@@ -167,7 +167,7 @@ def probe_seatbelt() -> tuple[bool, str, str | None]:
 def wrap_seatbelt(
     executable: str,
     argv: Sequence[str],
-    writable_dirs: Sequence[Path | str | PinnedRoot],
+    writable_dirs: Sequence[RootInput],
 ) -> tuple[str, ...]:
     """Wrap a POSIX command argv with ``sandbox-exec -p <profile>``."""
     temp_roots = macos_temp_writable_dirs()

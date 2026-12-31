@@ -1404,9 +1404,10 @@ def test_list_skill_structure_skips_symlinks_before_file_checks(
 
 @pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX symlinks")
 def test_memory_write_rejects_swapped_workspace_root(tmp_path: Path) -> None:
-    """Issue #200: memory_write refuses to write into a swapped workspace symlink."""
+    """Issue #200: memory and skill APIs reject a swapped workspace root pin."""
     from on_core._internal.primitives.confined_fs import pin_directory
     from on_core._internal.state import memory as memory_mod
+    from on_core._internal.state import skills as skills_mod
 
     ws = tmp_path / "ws"
     ws_real = tmp_path / "ws.real"
@@ -1426,13 +1427,12 @@ def test_memory_write_rejects_swapped_workspace_root(tmp_path: Path) -> None:
         memory_mod.create_agent(
             user_dir,
             "sess-1",
-            pin.path,
+            pin,
             {"scope": "project", "content": "escaped memory"},
-            workspace_pin=pin,
         )
     assert not (victim / ".on-harness").exists()
 
-    # Read path (_load_combined / load_entries) and delete_entry also fail closed.
+    # Read paths (_load_combined / load_entries / search), delete_entry, and skills fail closed.
     victim_mem_dir = victim / ".on-harness" / "memories"
     victim_mem_dir.mkdir(parents=True)
     victim_entry = memory_mod.MemoryEntry(
@@ -1450,21 +1450,23 @@ def test_memory_write_rejects_swapped_workspace_root(tmp_path: Path) -> None:
     )
     memory_mod.write_entry(victim_mem_dir, victim_entry)
     with pytest.raises(ValueError, match="Root directory"):
-        memory_mod._load_combined(user_dir, workspace=pin.path, workspace_pin=pin)
+        memory_mod._load_combined(user_dir, workspace=pin)
+    with pytest.raises(ValueError, match="Root directory"):
+        memory_mod.search(user_dir, "secret", project=pin)
     with pytest.raises(ValueError, match="Root directory"):
         memory_mod.load_entries(
             pin.path / ".on-harness" / "memories",
             expected_scope=memory_mod.MemoryScope.PROJECT,
-            expected_project=str(pin.path),
-            workspace_pin=pin,
+            expected_project=pin,
         )
     with pytest.raises(ValueError, match="Root directory"):
         memory_mod.delete_entry(
             pin.path / ".on-harness" / "memories",
             victim_entry.id,
-            workspace=pin.path,
-            root_pin=pin,
+            workspace=pin,
         )
+    with pytest.raises(ValueError, match="Root directory"):
+        skills_mod.entries(pin, directory=None)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX symlinks")
@@ -1502,11 +1504,95 @@ def test_load_entries_with_pin_skips_symlinked_memories_dir_without_iterdir(
     entries, warnings = memory_mod.load_entries(
         pin.path / ".on-harness" / "memories",
         expected_scope=memory_mod.MemoryScope.PROJECT,
-        expected_project=str(pin.path),
-        workspace_pin=pin,
+        expected_project=pin,
     )
     assert entries == ()
     assert len(warnings) == 1
-    assert "must not contain symlinks" in warnings[0]
+    assert "symlink" in warnings[0]
     assert "cafebabe1234" not in warnings[0]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX symlinks and dir_fd")
+def test_memory_agent_ops_survive_concurrent_root_swap_race(tmp_path: Path) -> None:
+    """Issue #200: concurrent root swap loop never leaks or writes memory into victim."""
+    import threading
+
+    from on_core._internal.primitives.confined_fs import pin_directory
+    from on_core._internal.state import memory as memory_mod
+
+    ws = tmp_path / "ws"
+    ws_real = tmp_path / "ws.real"
+    victim = tmp_path / "victim"
+    user_dir = tmp_path / "user_memories"
+    ws.mkdir()
+    victim.mkdir()
+    user_dir.mkdir()
+
+    victim_mem_dir = victim / ".on-harness" / "memories"
+    victim_mem_dir.mkdir(parents=True)
+    victim_entry = memory_mod.MemoryEntry(
+        id="deadbeef9999",
+        scope=memory_mod.MemoryScope.PROJECT,
+        project=str(victim.resolve()),
+        content="duplicate secret",
+        kind=memory_mod.MemoryKind.FACT,
+        tags=(),
+        pinned=False,
+        source=memory_mod.MemorySource.AGENT,
+        source_session_id="sess-v",
+        created_at=1.0,
+        updated_at=1.0,
+    )
+    memory_mod.write_entry(victim_mem_dir, victim_entry)
+
+    pin = pin_directory(ws)
+    assert pin is not None
+    stop = threading.Event()
+
+    def churn() -> None:
+        while not stop.is_set():
+            try:
+                ws.rename(ws_real)
+                ws.symlink_to(victim)
+                ws.unlink()
+                ws_real.rename(ws)
+            except OSError:
+                if not ws.exists() and ws_real.exists():
+                    try:
+                        ws_real.rename(ws)
+                    except OSError:
+                        pass
+
+    worker = threading.Thread(target=churn, daemon=True)
+    worker.start()
+    try:
+        for index in range(100):
+            try:
+                entry, _ = memory_mod.create_agent(
+                    user_dir,
+                    "sess-race",
+                    pin,
+                    {
+                        "scope": "project",
+                        "content": "duplicate secret" if index % 2 == 0 else f"ok {index}",
+                    },
+                )
+                assert entry.id != "deadbeef9999"
+            except ValueError:
+                pass
+            try:
+                found, warns = memory_mod.load_entries(
+                    pin.path / ".on-harness" / "memories",
+                    expected_scope=memory_mod.MemoryScope.PROJECT,
+                    expected_project=pin,
+                )
+                assert all(e.id != "deadbeef9999" for e in found)
+                assert all("deadbeef9999" not in w for w in warns)
+            except ValueError:
+                pass
+    finally:
+        stop.set()
+        worker.join(timeout=2.0)
+
+    assert [p.name for p in victim_mem_dir.iterdir()] == ["deadbeef9999.json"]
 

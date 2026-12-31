@@ -62,7 +62,7 @@ from ..input.tool_schemas import (
 )
 from ..model.llm import LLMClient
 from ..primitives import persistence as _persistence
-from ..primitives.confined_fs import pin_directory
+from ..primitives.confined_fs import RootRef, pin_directory
 from ..primitives.sandbox import sandbox_status
 from ..primitives.shell_env import shell_environment
 from ..primitives.tasks import TaskRegistry, TaskResult, TaskSnapshot
@@ -227,7 +227,7 @@ class SessionOrchestrator:
         self.session_id = state.session_id
         self.parent_id = parent.session_id if parent is not None else None
         self.workspace = Path(state.workspace).resolve()
-        self._workspace_pin = pin_directory(self.workspace)
+        self._workspace_root: RootRef = pin_directory(self.workspace) or self.workspace
         self.outputs_dir = _resolve_outputs_dir(
             self.session_id,
             is_child=parent is not None,
@@ -357,7 +357,7 @@ class SessionOrchestrator:
             self._agent_profiles = dict(DEFAULT_AGENT_PROFILES)
             self.subagent_profiles = dict(DEFAULT_SUBAGENT_PROFILES)
             self.startup_skill_index = _skills.render_index(
-                self.workspace,
+                self._workspace_root,
                 directory=self._user_skills_dir,
             )
             self.project_instructions = load_project_instructions(self.workspace)
@@ -409,7 +409,7 @@ class SessionOrchestrator:
         """Build the narrow session view passed to session-aware tools."""
         self._tool_view = SessionToolView(
             session_id=self.session_id,
-            workspace=self.workspace,
+            workspace=self._workspace_root,
             outputs_dir=self.outputs_dir,
             apply_checklist=self.apply_checklist,
             ask_user=self.ask_user,
@@ -419,7 +419,6 @@ class SessionOrchestrator:
             user_skills_dir=self._user_skills_dir,
             tasks=self._tasks,
             on_task_claimed=self._on_task_claimed if self._tasks is not None else None,
-            workspace_pin=self._workspace_pin,
         )
 
     def _init_runtime(self) -> None:
@@ -1159,7 +1158,7 @@ class SessionOrchestrator:
 
     def skills(self) -> tuple[SkillInternal, ...]:
         """Query current skill metadata directly from disk."""
-        return _skills.entries(self.workspace, directory=self._user_skills_dir)
+        return _skills.entries(self._workspace_root, directory=self._user_skills_dir)
 
     def shell_rules(self) -> tuple[ShellRule, ...]:
         """Return active compiled shell permission rules for this session's Engine."""
@@ -1176,7 +1175,7 @@ class SessionOrchestrator:
     def _render_system_prompt(self) -> str:
         """Compose the active profile with project context and memories."""
         memories = (
-            _memory.prompt_block(self._env.paths.memories_dir, self.workspace)
+            _memory.prompt_block(self._env.paths.memories_dir, self._workspace_root)
             if self.parent_id is None
             else ""
         )

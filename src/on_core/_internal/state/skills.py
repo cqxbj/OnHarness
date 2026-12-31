@@ -17,10 +17,14 @@ from ..primitives import persistence as _persistence
 from ..primitives.confined_fs import (
     ConfinedSymlinkError,
     FileTooLargeError,
+    PinnedRoot,
+    RootInput,
+    RootRef,
     SymlinkPathError,
     is_symlink_or_reparse,
     read_confined_bytes,
     resolve_confined_dir,
+    verify_pinned_root,
 )
 from ..primitives.persistence import write_text as _write_text
 from .constants import MAX_OUTPUT_CHARS, READ_DEFAULT_LIMIT
@@ -505,6 +509,11 @@ _SCOPES = (SKILL_SCOPE_USER, SKILL_SCOPE_PROJECT)
 def _normalize_workspace(workspace: object, *, require_absolute: bool = True) -> Path | None:
     if workspace is None:
         return None
+    if isinstance(workspace, PinnedRoot):
+        try:
+            return verify_pinned_root(workspace)
+        except PermissionError as exc:
+            raise ValueError(str(exc)) from exc
     if isinstance(workspace, Path):
         raw = str(workspace)
     elif isinstance(workspace, str):
@@ -571,7 +580,7 @@ def _resolved_skill_roots(
 
 
 def entries(
-    workspace: str | Path | None = None,
+    workspace: RootInput | None = None,
     *,
     warnings: list[str] | None = None,
     directory: Path | None | object = DEFAULT_USER_SKILLS_DIR,
@@ -606,7 +615,7 @@ def entries(
 
 
 def render_index(
-    workspace: str | Path | None = None,
+    workspace: RootInput | None = None,
     *,
     directory: Path | None | object = DEFAULT_USER_SKILLS_DIR,
 ) -> str:
@@ -618,7 +627,7 @@ def render_index(
 
 def load_skill(
     name: str,
-    workspace: str | Path | None = None,
+    workspace: RootInput | None = None,
     *,
     file: str | None = None,
     offset: int = 1,
@@ -670,7 +679,7 @@ def load_skill(
 
 
 def reload_skills(
-    workspace: str | Path | None = None,
+    workspace: RootInput | None = None,
     *,
     directory: Path | None | object = DEFAULT_USER_SKILLS_DIR,
 ) -> tuple[str, ...]:
@@ -683,7 +692,7 @@ def reload_skills(
 def save_skill(
     spec: Mapping[str, object],
     *,
-    workspace: str | Path | None = None,
+    workspace: RootInput | None = None,
     directory: Path | None | object = DEFAULT_USER_SKILLS_DIR,
 ) -> SkillInternal:
     """Create or update one skill's SKILL.md in the chosen scope."""
@@ -718,7 +727,9 @@ def save_skill(
     document = f"---\n{frontmatter}\n---\n\n{body}\n"
     skill_body_from_markdown(document, skill_dir)
     if scope == SKILL_SCOPE_PROJECT and workspace_path is not None:
-        confined_root = workspace_path
+        confined_root: RootRef = (
+            workspace if isinstance(workspace, PinnedRoot) else workspace_path
+        )
     else:
         root.mkdir(parents=True, exist_ok=True)
         confined_root = root
@@ -755,7 +766,7 @@ def delete_skill(
     name: str,
     *,
     scope: str = SKILL_SCOPE_USER,
-    workspace: str | Path | None = None,
+    workspace: RootInput | None = None,
     directory: Path | None | object = DEFAULT_USER_SKILLS_DIR,
 ) -> SkillInternal:
     """Delete one skill directory and return its best-effort metadata."""
@@ -790,7 +801,7 @@ def delete_skill(
 
 def _skill_root_for(
     scope: str,
-    workspace: str | Path | None,
+    workspace: RootInput | None,
     *,
     directory: Path | None | object = DEFAULT_USER_SKILLS_DIR,
 ) -> Path:

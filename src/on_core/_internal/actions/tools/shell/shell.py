@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from on_core.contracts import ToolName
 
+from ....primitives.confined_fs import root_path
 from ....state.types import ToolCapability
 from .._base import SessionToolView, Tool, ToolMode, spill_file_path
 from ._executor import ShellResult, run_local_shell
@@ -108,22 +109,21 @@ async def run_shell(
         immediately, and deliver the result automatically when finished.
     """
     _validate_shell_args(command, mode)
-    cwd = view.workspace
-    if not cwd.is_dir():
-        raise NotADirectoryError(f"Working directory does not exist: {cwd}")
+    ws_root = view.workspace
+    if not root_path(ws_root).is_dir():
+        raise NotADirectoryError(f"Working directory does not exist: {root_path(ws_root)}")
     timeout_seconds = _shell_timeout_seconds(timeout)
     timeout_ms = int(timeout_seconds * 1000)
     spill_path = spill_file_path(view.outputs_dir)
-    writable_roots = (view.workspace,)
+    writable_roots = (ws_root,)
 
     async def _exec() -> tuple[ShellResult, str]:
         result = await run_local_shell(
             command,
-            cwd,
+            ws_root,
             timeout_seconds,
             spill_path=spill_path,
             writable_roots=writable_roots,
-            workspace_pin=view.workspace_pin,
         )
         return result, format_shell_result(result, timeout_ms)
 

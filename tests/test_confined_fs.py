@@ -359,4 +359,46 @@ def test_pinned_root_write_survives_concurrent_swap_race(tmp_path: Path) -> None
     assert list(victim.iterdir()) == []
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX symlinks and dir_fd")
+def test_list_confined_names_enforces_pin_and_nofollow(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """list_confined_names reads via verified dir_fd, rejects symlinks/swaps, leaks 0 fds."""
+    ws = tmp_path / "ws"
+    ws_real = tmp_path / "ws.real"
+    victim = tmp_path / "victim"
+    sub = ws / "a" / "b"
+    sub.mkdir(parents=True)
+    victim.mkdir()
+    (sub / "one.json").write_text("{}", encoding="utf-8")
+    (sub / "two.json").write_text("{}", encoding="utf-8")
+    (victim / "secret.json").write_text("{}", encoding="utf-8")
+    (ws / "link_dir").symlink_to(victim)
+    (ws / "regular_file").write_text("not a dir", encoding="utf-8")
 
+    pin = confined_fs.pin_directory(ws)
+    assert pin is not None
+
+    for use_dir_fd in (True, False):
+        with monkeypatch.context() as mp:
+            mp.setattr(confined_fs, "_SUPPORTS_DIR_FD_NOFOLLOW", use_dir_fd)
+            assert confined_fs.list_confined_names(pin, "a/b") == ("one.json", "two.json")
+            assert confined_fs.list_confined_names(pin, "missing/dir") == ()
+            assert confined_fs.list_confined_names(pin, "regular_file/sub") == ()
+            assert confined_fs.list_confined_names(ws / "regular_file", ".") == ()
+            assert confined_fs.list_confined_names(tmp_path / "no_such_root", ".") == ()
+            with pytest.raises(confined_fs.ConfinedSymlinkError):
+                confined_fs.list_confined_names(pin, "link_dir")
+            with pytest.raises(confined_fs.ConfinedSymlinkError):
+                confined_fs.list_confined_names(ws / "link_dir", ".")
+            with pytest.raises(PermissionError):
+                confined_fs.list_confined_names(pin, "../victim")
+
+    ws.rename(ws_real)
+    ws.symlink_to(victim)
+    for use_dir_fd in (True, False):
+        with monkeypatch.context() as mp:
+            mp.setattr(confined_fs, "_SUPPORTS_DIR_FD_NOFOLLOW", use_dir_fd)
+            with pytest.raises(confined_fs.PinnedRootError, match="Root directory"):
+                confined_fs.list_confined_names(pin, ".")
