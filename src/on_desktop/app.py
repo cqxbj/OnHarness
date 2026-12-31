@@ -406,15 +406,75 @@ def App(host: DesktopHost):
     )
 
 
+def _prepare_runtime() -> tuple[Engine, Path, DesktopConfig]:
+    engine = Engine()
+    desktop_path = Path(engine.config_dir) / DESKTOP_CONFIG_NAME
+    desktop_config = load_desktop_config(desktop_path)
+    return engine, desktop_path, desktop_config
+
+
+async def _startup(
+    page: ft.Page,
+    engine: Engine,
+    desktop_path: Path,
+    desktop_config: DesktopConfig,
+) -> None:
+    """Start the engine, restore stable sessions, and mount/render the host."""
+    # Restore the last stable sessions on startup (and on a page
+    # reconnect); the host opens a fresh conversation when nothing is
+    # restorable. Restore policy lives in .restore, lifecycle in .host.
+    #
+    # Do not substitute Path.home() when a saved session's folder vanished:
+    # Engine.restore_sessions() keeps the original path clamped to plan mode
+    # so the home directory never becomes a silent Build-mode workspace.
+    startup_warnings = list(await engine.start(include_sandbox_warning=False))
+    restored, warnings = load_restored(engine)
+    legacy_projects = extract_legacy_projects(desktop_path)
+    if legacy_projects is not None:
+        migrated_ok = True
+        for legacy_path in legacy_projects:
+            try:
+                engine.add_project(legacy_path)
+            except (OSError, ValueError) as exc:
+                migrated_ok = False
+                warnings.append(f"Could not migrate project {legacy_path}: {exc}")
+        if migrated_ok:
+            try:
+                save_desktop_config(desktop_path, desktop_config)
+            except OSError as exc:
+                warnings.append(f"Could not update desktop settings after migration: {exc}")
+    warnings = [*startup_warnings, *warnings]
+    host = DesktopHost(
+        page,
+        engine,
+        desktop_config,
+        desktop_path,
+        restored=restored,
+        startup_warnings=warnings,
+    )
+    await host.mount()
+    page.render(App, host=host)
+
+
+async def _shutdown_failed_startup(page: ft.Page, engine: Engine) -> None:
+    """Clean up a failed startup so the window closes and the app lock frees."""
+    try:
+        page.window.prevent_close = False
+    except Exception:  # noqa: BLE001 - the window may not be attached yet
+        pass
+    try:
+        await engine.shutdown()
+    except BaseException:  # noqa: BLE001 - best-effort cleanup before re-raise
+        pass
+    try:
+        await page.window.destroy()
+    except BaseException:  # noqa: BLE001 - the client may be gone
+        pass
+
+
 def main() -> None:
     """Launch the desktop app with the user-level config files."""
     boot_state: dict[int, tuple[Engine, Path, DesktopConfig]] = {}
-
-    def _prepare_runtime() -> tuple[Engine, Path, DesktopConfig]:
-        engine = Engine()
-        desktop_path = Path(engine.config_dir) / DESKTOP_CONFIG_NAME
-        desktop_config = load_desktop_config(desktop_path)
-        return engine, desktop_path, desktop_config
 
     def before_main(page: ft.Page) -> None:
         engine, desktop_path, desktop_config = _prepare_runtime()
@@ -422,41 +482,12 @@ def main() -> None:
         boot_state[id(page)] = (engine, desktop_path, desktop_config)
 
     async def app_main(page: ft.Page) -> None:
-        # Restore the last stable sessions on startup (and on a page
-        # reconnect); the host opens a fresh conversation when nothing is
-        # restorable. Restore policy lives in .restore, lifecycle in .host.
         engine, desktop_path, desktop_config = boot_state.pop(id(page), None) or _prepare_runtime()
-
-        # Do not substitute Path.home() when a saved session's folder vanished:
-        # Engine.restore_sessions() keeps the original path clamped to plan mode
-        # so the home directory never becomes a silent Build-mode workspace.
-        startup_warnings = list(await engine.start(include_sandbox_warning=False))
-        restored, warnings = load_restored(engine)
-        legacy_projects = extract_legacy_projects(desktop_path)
-        if legacy_projects is not None:
-            migrated_ok = True
-            for legacy_path in legacy_projects:
-                try:
-                    engine.add_project(legacy_path)
-                except (OSError, ValueError) as exc:
-                    migrated_ok = False
-                    warnings.append(f"Could not migrate project {legacy_path}: {exc}")
-            if migrated_ok:
-                try:
-                    save_desktop_config(desktop_path, desktop_config)
-                except OSError as exc:
-                    warnings.append(f"Could not update desktop settings after migration: {exc}")
-        warnings = [*startup_warnings, *warnings]
-        host = DesktopHost(
-            page,
-            engine,
-            desktop_config,
-            desktop_path,
-            restored=restored,
-            startup_warnings=warnings,
-        )
-        await host.mount()
-        page.render(App, host=host)
+        try:
+            await _startup(page, engine, desktop_path, desktop_config)
+        except BaseException:
+            await _shutdown_failed_startup(page, engine)
+            raise
 
     ft.run(app_main, before_main=before_main)
 

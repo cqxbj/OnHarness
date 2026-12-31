@@ -130,13 +130,17 @@ def _open_directory(path: Path) -> None:
 
 
 def configure_window(page: ft.Page, config: DesktopConfig) -> None:
-    """Apply initial desktop window size, minimum bounds, and macOS chrome."""
+    """Apply initial desktop window size, minimum bounds, and macOS chrome.
+
+    Does not enable close interception: ``prevent_close`` is armed only after
+    ``window.on_event`` is installed (see ``DesktopHost._configure_page``), so a
+    close click during a slow or failed startup is never swallowed.
+    """
     window = page.window
     window.width = config.window_width
     window.height = config.window_height
     window.min_width = 960
     window.min_height = 640
-    window.prevent_close = True
     if sys.platform == "darwin":
         # Native macOS unified chrome: traffic lights sit directly inside
         # the sidebar/topbar drag band with no separate OS titlebar strip.
@@ -990,6 +994,8 @@ class DesktopHost:
 
         configure_window(self.page, self.desktop_config)
         self.page.window.on_event = self._on_window_event
+        # Arm close interception only now that the handler owns shutdown.
+        self.page.window.prevent_close = True
 
     async def _center_window(self) -> None:
         center = getattr(self.page.window, "center", None)

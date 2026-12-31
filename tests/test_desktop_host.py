@@ -1398,3 +1398,86 @@ class FakeReplyLLM:
 
     async def close(self) -> None:
         return None
+
+
+async def test_close_interception_armed_only_after_window_handler(tmp_path: Path) -> None:
+    """Issue #167: prevent_close is not set until window.on_event is installed."""
+    from on_desktop.host import configure_window
+
+    class OrderWindow(FakeWindow):
+        def __init__(self) -> None:
+            super().__init__()
+            self.on_event = None
+            self._prevent_close = False
+            self.armed_after_handler = False
+
+        @property
+        def prevent_close(self) -> bool:
+            return self._prevent_close
+
+        @prevent_close.setter
+        def prevent_close(self, value: bool) -> None:
+            if value:
+                assert callable(self.on_event)
+                self.armed_after_handler = True
+            self._prevent_close = value
+
+    page = FakePage()
+    page.window = OrderWindow()  # type: ignore[assignment]
+    configure_window(page, DesktopConfig())  # type: ignore[arg-type]
+    assert page.window.prevent_close is False
+    assert page.window.armed_after_handler is False
+
+    async with Engine() as engine:
+        host = DesktopHost(
+            page,  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            tmp_path / "desktop.json",
+            persist=False,
+        )
+        try:
+            await host.mount()
+            assert callable(page.window.on_event)
+            assert page.window.prevent_close is True
+            assert page.window.armed_after_handler is True
+        finally:
+            await host._shutdown()
+
+
+async def test_failed_startup_clears_prevent_close_and_shuts_down(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #167: startup failure leaves a closable window and a released engine."""
+    from on_desktop import app as app_module
+
+    captured: dict[str, Any] = {}
+
+    def fake_run(main_fn: Any, *, before_main: Any = None) -> None:
+        captured["app_main"] = main_fn
+        captured["before_main"] = before_main
+
+    monkeypatch.setattr(app_module.ft, "run", fake_run)
+    engine = Engine()
+    desktop_path = tmp_path / "desktop.json"
+    desktop_config = DesktopConfig()
+    monkeypatch.setattr(
+        app_module,
+        "_prepare_runtime",
+        lambda: (engine, desktop_path, desktop_config),
+    )
+
+    async def fail_after_arming(page: Any, *_args: object) -> None:
+        # Simulate an initialization failure after the close handler was armed.
+        page.window.prevent_close = True
+        raise RuntimeError("startup exploded")
+
+    monkeypatch.setattr(app_module, "_startup", fail_after_arming)
+    app_module.main()
+    page = FakePage()
+    with pytest.raises(RuntimeError, match="startup exploded"):
+        await captured["app_main"](page)
+    assert page.window.prevent_close is False
+    assert page.window.destroyed is True
+    assert engine.status().state == contracts.EngineState.TERMINATED
