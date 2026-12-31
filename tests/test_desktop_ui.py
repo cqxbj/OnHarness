@@ -841,3 +841,88 @@ def test_large_edit_diff_skips_sequence_matcher_and_bounds_replacement(
     blowup_texts = "\n".join(_texts(blowup_control))
     assert "Diff preview omitted" in blowup_texts
     assert "After edit: 5000 lines, 505000 characters" in blowup_texts
+
+
+
+
+def test_dialog_builders_route_dismiss_without_button_callbacks(tmp_path: Path) -> None:
+    """Issue #76: dialog dismiss uses its own callback, not a button action."""
+    from on_desktop.ui.dialogs import (
+        build_approval_dialog,
+        build_ask_user_dialog,
+        build_new_project_dialog,
+        build_remove_project_dialog,
+        build_workspace_confirm_dialog,
+    )
+    from on_desktop.ui.theme import build_palette
+
+    palette = build_palette("light")
+    calls: list[object] = []
+
+    approval = build_approval_dialog(
+        palette,
+        name="shell",
+        args={"command": "ls"},
+        workspace=tmp_path,
+        on_decision=lambda choice: calls.append(("decision", choice)),
+        on_dismiss=lambda: calls.append(("approval_dismiss",)),
+    )
+    approval.actions[0].on_click(None)
+    approval.on_dismiss(None)
+    assert calls == [("decision", "deny"), ("approval_dismiss",)]
+
+    calls.clear()
+    ask = build_ask_user_dialog(
+        palette,
+        question="Continue?",
+        options=(),
+        allow_free_text=False,
+        default_if_no_answer="skip",
+        on_answer=lambda result: calls.append(("answer", result)),
+        on_dismiss=lambda result: calls.append(("ask_dismiss", result)),
+    )
+    ask.on_dismiss(None)
+    assert calls == [
+        ("ask_dismiss", {"answer": "skip", "selected_option": None, "timed_out": True})
+    ]
+
+    calls.clear()
+    remove = build_remove_project_dialog(
+        palette,
+        name="demo",
+        display_path="~/demo",
+        session_count=1,
+        on_cancel=lambda: calls.append(("cancel",)),
+        on_confirm=lambda: calls.append(("confirm",)),
+        on_dismiss=lambda: calls.append(("remove_dismiss",)),
+    )
+    remove.actions[0].on_click(None)
+    remove.on_dismiss(None)
+    assert calls == [("cancel",), ("remove_dismiss",)]
+
+    calls.clear()
+    workspace = build_workspace_confirm_dialog(
+        palette,
+        display_path="~/demo",
+        on_cancel=lambda: calls.append(("cancel",)),
+        on_confirm=lambda: calls.append(("confirm",)),
+        on_dismiss=lambda: calls.append(("workspace_dismiss",)),
+    )
+    workspace.on_dismiss(None)
+    assert calls == [("workspace_dismiss",)]
+
+    calls.clear()
+    new_dialog, _set_loc, _set_err = build_new_project_dialog(
+        palette,
+        initial_location="~/projects",
+        initial_tooltip="/tmp",
+        can_browse=False,
+        on_browse=lambda: None,
+        on_submit=lambda _name: calls.append(("submit",)),
+        on_cancel=lambda: calls.append(("cancel",)),
+        on_update=lambda: None,
+        on_dismiss=lambda: calls.append(("new_dismiss",)),
+    )
+    new_dialog.actions[0].on_click(None)
+    new_dialog.on_dismiss(None)
+    assert calls == [("cancel",), ("new_dismiss",)]

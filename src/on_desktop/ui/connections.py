@@ -188,6 +188,12 @@ def build_connection_dialog(
         state["closed"] = True
         on_close()
 
+    def _dismiss() -> None:
+        # Flet already removed the dismissed dialog; just stop pending updates.
+        if state["closed"]:
+            return
+        state["closed"] = True
+
     def _sync_default_toggle() -> None:
         checked = bool(state["set_default"])
         default_check_box.bgcolor = palette.accent if checked else ft.Colors.TRANSPARENT
@@ -401,7 +407,7 @@ def build_connection_dialog(
                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
         ),
-        on_dismiss=lambda _e: _close(),
+        on_dismiss=lambda _e: _dismiss(),
     )
     dialog_ref["dialog"] = dialog
     return dialog

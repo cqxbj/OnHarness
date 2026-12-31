@@ -142,6 +142,7 @@ def build_approval_dialog(
     workspace: Path,
     on_decision: Callable[[str], None],
     path_args: Sequence[str] = (),
+    on_dismiss: Callable[[], None] | None = None,
 ) -> ft.AlertDialog:
     """Build the tool confirmation modal (Deny / Allow once)."""
     actions: list[ft.Control] = [
@@ -157,13 +158,18 @@ def build_approval_dialog(
             lambda _e: on_decision(contracts.ConfirmDecision.ALLOW_ONCE),
         ),
     ]
+    dismiss = (
+        on_dismiss
+        if on_dismiss is not None
+        else lambda: on_decision(contracts.ConfirmDecision.DENY)
+    )
     return _modal_dialog(
         palette,
         title=approval_title(name),
         title_bottom=8,
         content=approval_content(palette, name, args, workspace, path_args=path_args),
         actions=actions,
-        on_dismiss=lambda _e: on_decision(contracts.ConfirmDecision.DENY),
+        on_dismiss=lambda _e: dismiss(),
     )
 
 
@@ -175,20 +181,22 @@ def build_ask_user_dialog(
     allow_free_text: bool,
     default_if_no_answer: str,
     on_answer: Callable[[dict[str, object]], None],
+    on_dismiss: Callable[[dict[str, object]], None] | None = None,
 ) -> ft.AlertDialog:
     """Build the ask_user modal: option cards, optional free text, and default."""
 
     def answer_option(label: str) -> None:
         on_answer({"answer": label, "selected_option": label, "timed_out": False})
 
+    def timeout_answer() -> dict[str, object]:
+        return {
+            "answer": default_if_no_answer,
+            "selected_option": None,
+            "timed_out": True,
+        }
+
     def answer_default() -> None:
-        on_answer(
-            {
-                "answer": default_if_no_answer,
-                "selected_option": None,
-                "timed_out": True,
-            }
-        )
+        on_answer(timeout_answer())
 
     children: list[ft.Control] = [
         ft.Text(
@@ -279,12 +287,13 @@ def build_ask_user_dialog(
         width=520,
         content=ft.Column(children, spacing=12, tight=True, scroll=ft.ScrollMode.AUTO),
     )
+    timeout_handler = on_dismiss if on_dismiss is not None else on_answer
     return _modal_dialog(
         palette,
         title="Question",
         content=body,
         actions=actions,
-        on_dismiss=lambda _e: answer_default(),
+        on_dismiss=lambda _e: timeout_handler(timeout_answer()),
     )
 
 
@@ -296,6 +305,7 @@ def build_remove_project_dialog(
     session_count: int,
     on_cancel: Callable[[], None],
     on_confirm: Callable[[], None],
+    on_dismiss: Callable[[], None] | None = None,
 ) -> ft.AlertDialog:
     """Confirm removing a project and its saved conversation records only."""
     plural = "s" if session_count != 1 else ""
@@ -338,6 +348,7 @@ def build_remove_project_dialog(
             tight=True,
         ),
     )
+    dismiss = on_dismiss if on_dismiss is not None else on_cancel
     return _modal_dialog(
         palette,
         title=f"Remove {name}?",
@@ -351,7 +362,7 @@ def build_remove_project_dialog(
                 danger=True,
             ),
         ],
-        on_dismiss=lambda _e: on_cancel(),
+        on_dismiss=lambda _e: dismiss(),
     )
 
 
@@ -361,6 +372,7 @@ def build_workspace_confirm_dialog(
     display_path: str,
     on_cancel: Callable[[], None],
     on_confirm: Callable[[], None],
+    on_dismiss: Callable[[], None] | None = None,
 ) -> ft.AlertDialog:
     """Remind the user that files in a selected workspace can be modified."""
     body = ft.Container(
@@ -405,6 +417,7 @@ def build_workspace_confirm_dialog(
             tight=True,
         ),
     )
+    dismiss = on_dismiss if on_dismiss is not None else on_cancel
     return _modal_dialog(
         palette,
         title="Open this workspace?",
@@ -417,7 +430,7 @@ def build_workspace_confirm_dialog(
                 lambda _e: on_confirm(),
             ),
         ],
-        on_dismiss=lambda _e: on_cancel(),
+        on_dismiss=lambda _e: dismiss(),
     )
 
 
@@ -431,6 +444,7 @@ def build_new_project_dialog(
     on_submit: Callable[[str], None],
     on_cancel: Callable[[], None],
     on_update: Callable[[], None],
+    on_dismiss: Callable[[], None] | None = None,
 ) -> tuple[ft.AlertDialog, Callable[[str, str], None], Callable[[str], None]]:
     """Build the New project modal; returns (dialog, set_location, set_error)."""
     error_text = ft.Text(
@@ -557,6 +571,7 @@ def build_new_project_dialog(
         ),
     )
 
+    dismiss = on_dismiss if on_dismiss is not None else on_cancel
     dialog = _modal_dialog(
         palette,
         title="New project",
@@ -565,6 +580,6 @@ def build_new_project_dialog(
             _outlined_button(palette, "Cancel", lambda _e: on_cancel(), subtle=True),
             _filled_button(palette, "Create project", handle_submit),
         ],
-        on_dismiss=lambda _e: on_cancel(),
+        on_dismiss=lambda _e: dismiss(),
     )
     return dialog, set_location, set_error

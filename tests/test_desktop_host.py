@@ -1854,3 +1854,136 @@ async def test_mcp_action_returns_closed_status_when_closing(
         finally:
             host._closing = False
             await host._shutdown()
+
+
+
+
+async def test_dismissing_modal_dialogs_never_pops_underlying_dialog(tmp_path: Path) -> None:
+    """Issue #76: on_dismiss resolves state only; it must not call pop_dialog()."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    page = FakePage()
+
+    async with Engine(data) as engine:
+        host = DesktopHost(
+            page,  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+            assert await host._open_session(ws)
+
+            # Approval dialog: dismiss denies without popping the stack.
+            confirm = asyncio.create_task(
+                host.confirm_tool(host.active, "shell", {"command": "ls"})
+            )
+            await asyncio.sleep(0.02)
+            page.dialogs[-1].on_dismiss(None)  # type: ignore[attr-defined]
+            assert await asyncio.wait_for(confirm, timeout=1.0) == contracts.ConfirmDecision.DENY
+            assert page.popped == 0
+            assert host.active.activity_waiting is False
+
+            # ask_user dialog: dismiss resolves the timeout default without popping.
+            ask = asyncio.create_task(
+                host.ask_user(
+                    host.active,
+                    contracts.AskUserRequest(question="Proceed?", default_if_no_answer="skip"),
+                )
+            )
+            await asyncio.sleep(0.02)
+            page.dialogs[-1].on_dismiss(None)  # type: ignore[attr-defined]
+            response = await asyncio.wait_for(ask, timeout=1.0)
+            assert response.answer == "skip"
+            assert response.selected_option is None
+            assert response.timed_out is True
+            assert page.popped == 0
+
+            # Workspace confirmation: dismiss cancels without popping.
+            confirm_ws = asyncio.create_task(host._confirm_workspace_access(ws))
+            await asyncio.sleep(0.02)
+            page.dialogs[-1].on_dismiss(None)  # type: ignore[attr-defined]
+            assert await asyncio.wait_for(confirm_ws, timeout=1.0) is False
+            assert page.popped == 0
+
+            # Remove-project and new-project dialogs: dismiss closes state only.
+            host._entries[host._active_id].draft = False
+            host.request_remove_project(ws)
+            page.dialogs[-1].on_dismiss(None)  # type: ignore[attr-defined]
+            assert page.popped == 0
+            assert host._active_id in host._entries
+
+            host.open_new_project_dialog()
+            page.dialogs[-1].on_dismiss(None)  # type: ignore[attr-defined]
+            assert page.popped == 0
+        finally:
+            await host._shutdown()
+
+
+def test_connection_dialog_dismiss_does_not_call_close_handler() -> None:
+    """Issue #76: dismissing the connection editor does not invoke on_close/pop."""
+    from on_desktop.ui.connections import build_connection_dialog
+    from on_desktop.ui.theme import build_palette
+
+    closed: list[int] = []
+    dialog = build_connection_dialog(
+        build_palette("light"),
+        presets=(
+            contracts.ProviderPresetOutput(
+                provider="custom",
+                provider_label="Custom",
+                base_url="",
+                model_hint="",
+            ),
+        ),
+        default_provider="custom",
+        on_save=lambda _conn, _old, _default: ("Saved", False),
+        on_close=lambda: closed.append(1),
+    )
+    dialog.on_dismiss(None)
+    assert closed == []
+
+
+async def test_model_picker_dismiss_does_not_pop_dialog(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #76: dismissing the model picker does not call pop_dialog()."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    page = FakePage()
+
+    async with Engine(data) as engine:
+        engine.save_connection(
+            contracts.ConnectionInput(
+                name="Custom",
+                provider="custom",
+                base_url="https://example.com/v1",
+                api_key="k",
+                default_model="m",
+            )
+        )
+
+        async def fake_list_models(*_args: object, **_kwargs: object):
+            return ()
+
+        monkeypatch.setattr(engine, "list_models", fake_list_models)
+        host = DesktopHost(
+            page,  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+            assert await host._open_session(ws)
+            host.open_model_picker()
+            await asyncio.sleep(0.02)
+            assert len(page.dialogs) == 1
+            page.dialogs[0].on_dismiss(None)  # type: ignore[attr-defined]
+            assert page.popped == 0
+        finally:
+            await host._shutdown()

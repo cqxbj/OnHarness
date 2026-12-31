@@ -676,6 +676,14 @@ def build_model_picker_dialog(
         state["req_id"] += 1
         on_close()
 
+    def _dismiss() -> None:
+        # Flet already removed the dismissed dialog; only stop pending updates.
+        if state["closed"]:
+            return
+        state["closed"] = True
+        state["req_id"] += 1
+        state["usage_req_id"] += 1
+
     def _default_ctx_for(opt_id: str, reported_ctx: int | None) -> int:
         """Restore the active session's window when re-selecting the active model."""
         if state["conn"] == active_connection and opt_id == active_model:
@@ -1356,7 +1364,7 @@ def build_model_picker_dialog(
                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
         ),
-        on_dismiss=lambda _e: _close(),
+        on_dismiss=lambda _e: _dismiss(),
     )
     dialog_ref["dialog"] = dialog
     if default_conn:

@@ -1317,11 +1317,15 @@ class DesktopHost:
         name = Path(target).name or target
         closed = False
 
-        def close_dialog() -> None:
+        def mark_closed() -> None:
             nonlocal closed
-            if not closed:
-                closed = True
-                self.page.pop_dialog()
+            closed = True
+
+        def close_dialog() -> None:
+            if closed:
+                return
+            mark_closed()
+            self.page.pop_dialog()
 
         def confirm() -> None:
             close_dialog()
@@ -1335,6 +1339,7 @@ class DesktopHost:
                 session_count=len(committed),
                 on_cancel=close_dialog,
                 on_confirm=confirm,
+                on_dismiss=mark_closed,
             )
         )
 
@@ -1405,18 +1410,23 @@ class DesktopHost:
                     opened = False
                     self.page.pop_dialog()
 
-            def resolve(allow: bool) -> None:
+            def finish(allow: bool, *, close: bool) -> None:
+                nonlocal opened
                 if confirmed.done():
                     return
+                if close:
+                    close_dialog()
+                else:
+                    opened = False
                 confirmed.set_result(allow)
-                close_dialog()
 
             try:
                 dialog = build_workspace_confirm_dialog(
                     self._palette(),
                     display_path=format_workspace(workspace),
-                    on_cancel=lambda: resolve(False),
-                    on_confirm=lambda: resolve(True),
+                    on_cancel=lambda: finish(False, close=True),
+                    on_confirm=lambda: finish(True, close=True),
+                    on_dismiss=lambda: finish(False, close=False),
                 )
                 self.page.show_dialog(dialog)
                 opened = True
@@ -1480,11 +1490,15 @@ class DesktopHost:
             parent_dir = Path.home()
         closed = False
 
-        def close_dialog() -> None:
+        def mark_closed() -> None:
             nonlocal closed
-            if not closed:
-                closed = True
-                self.page.pop_dialog()
+            closed = True
+
+        def close_dialog() -> None:
+            if closed:
+                return
+            mark_closed()
+            self.page.pop_dialog()
 
         async def browse_parent() -> None:
             nonlocal parent_dir
@@ -1526,6 +1540,7 @@ class DesktopHost:
             on_submit=submit,
             on_cancel=close_dialog,
             on_update=self.page.update,
+            on_dismiss=mark_closed,
         )
         self.page.show_dialog(dialog)
 
@@ -2109,6 +2124,14 @@ class DesktopHost:
                     opened = False
                     self.page.pop_dialog()
 
+            def dismiss_dialog() -> None:
+                nonlocal opened
+                if decision.done():
+                    return
+                # Flet already removed the dismissed dialog from the stack.
+                opened = False
+                decision.set_result(contracts.ConfirmDecision.DENY)
+
             def resolve(choice: str) -> None:
                 if decision.done():
                     return
@@ -2124,6 +2147,7 @@ class DesktopHost:
                     workspace=Path(view.workspace),
                     on_decision=resolve,
                     path_args=path_args,
+                    on_dismiss=dismiss_dialog,
                 )
                 self.page.show_dialog(dialog)
                 opened = True
@@ -2165,9 +2189,15 @@ class DesktopHost:
                     closed = True
                     self.page.pop_dialog()
 
-            def resolve(result: dict[str, object]) -> None:
+            def finish(result: dict[str, object], *, close: bool) -> None:
+                nonlocal closed
                 if response.done():
                     return
+                if close:
+                    close_dialog()
+                else:
+                    # Flet already removed the dismissed dialog from the stack.
+                    closed = True
                 selected = result.get("selected_option")
                 response.set_result(
                     contracts.AskUserResponse(
@@ -2176,7 +2206,12 @@ class DesktopHost:
                         timed_out=result.get("timed_out") is True,
                     )
                 )
-                close_dialog()
+
+            def resolve(result: dict[str, object]) -> None:
+                finish(result, close=True)
+
+            def dismiss_dialog(result: dict[str, object]) -> None:
+                finish(result, close=False)
 
             options = [
                 {"label": option.label, "detail": option.detail}
@@ -2189,6 +2224,7 @@ class DesktopHost:
                 allow_free_text=request.allow_free_text,
                 default_if_no_answer=request.default_if_no_answer,
                 on_answer=resolve,
+                on_dismiss=dismiss_dialog,
             )
             self.page.show_dialog(dialog)
             try:
