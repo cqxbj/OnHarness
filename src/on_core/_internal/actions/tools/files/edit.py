@@ -85,6 +85,15 @@ def _atomic_replace_bytes(
 
 # ---- edit -----------------------------------------------------------------
 
+# Edits rewrite the whole file in memory, so cap the input size.
+EDIT_MAX_FILE_BYTES = 16 * 1024 * 1024
+
+
+def _too_large(target: Path) -> ValueError:
+    return ValueError(
+        f"File is too large to edit (max {EDIT_MAX_FILE_BYTES} bytes): {target}"
+    )
+
 
 def _span_eol(raw_text: str, start: int, end: int) -> str:
     """Choose the EOL to apply to LF newlines inserted into a matched span."""
@@ -198,6 +207,8 @@ def edit_file(
                 raise FileNotFoundError(f"File not found: {target}")
             if not stat.S_ISREG(st.st_mode):
                 raise ValueError(f"Target exists and is not a regular file: {target}")
+            if st.st_size > EDIT_MAX_FILE_BYTES:
+                raise _too_large(target)
             existing_mode = stat.S_IMODE(st.st_mode)
             handle = os.fdopen(fd, "rb")
             fd = -1
@@ -206,7 +217,10 @@ def edit_file(
                 os.close(fd)
         # 2. Read, compute replacement, and UTF-8 encode BEFORE touching disk.
         with handle:
-            raw_text = handle.read().decode("utf-8")
+            raw_bytes = handle.read(EDIT_MAX_FILE_BYTES + 1)
+        if len(raw_bytes) > EDIT_MAX_FILE_BYTES:
+            raise _too_large(target)
+        raw_text = raw_bytes.decode("utf-8")
         updated, replacements = _compute_edit(
             raw_text, oldString, newString, replaceAll, target
         )

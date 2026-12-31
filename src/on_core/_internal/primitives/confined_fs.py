@@ -676,12 +676,19 @@ def read_confined_bytes(
     *,
     max_bytes: int | None = None,
     allow_internal_symlinks: bool = False,
+    truncate: bool = False,
 ) -> bytes:
     """Read a regular file inside ``root`` with ``O_NONBLOCK | O_NOFOLLOW`` and optional cap.
 
     ``O_NONBLOCK`` ensures a FIFO/device never hangs the caller before ``fstat()``
     rejects non-regular files.
+
+    With ``max_bytes`` set, a larger file raises ``FileTooLargeError`` unless
+    ``truncate=True``, in which case at most the first ``max_bytes`` bytes are
+    returned without reading the rest of the file.
     """
+    if truncate and max_bytes is None:
+        raise ValueError("truncate requires max_bytes")
     with confined_target(
         root,
         target,
@@ -695,7 +702,7 @@ def read_confined_bytes(
                 raise IsADirectoryError(f"{target} is a directory")
             if not stat.S_ISREG(st.st_mode):
                 raise ValueError(f"{target.name} must be a regular file")
-            if max_bytes is not None and st.st_size > max_bytes:
+            if not truncate and max_bytes is not None and st.st_size > max_bytes:
                 raise FileTooLargeError(f"{target.name} exceeds {max_bytes} bytes")
             with os.fdopen(fd, "rb") as handle:
                 fd = -1
@@ -706,6 +713,8 @@ def read_confined_bytes(
             if fd >= 0:
                 os.close(fd)
     if max_bytes is not None and len(data) > max_bytes:
+        if truncate:
+            return data[:max_bytes]
         raise FileTooLargeError(f"{target.name} exceeds {max_bytes} bytes")
     return data
 

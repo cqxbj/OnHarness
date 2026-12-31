@@ -75,6 +75,8 @@ def default_subagent_profiles(
 
 
 AGENTS_MAX_CHARS = 32_000
+# Enough UTF-8 bytes for AGENTS_MAX_CHARS characters (4 bytes each) plus slack.
+AGENTS_MAX_BYTES = 256 * 1024
 
 DEFAULT_AGENT_PROFILES: dict[str, AgentProfile] = default_agent_profiles(
     SYSTEM_PROMPT, DEFAULT_MAX_STEPS
@@ -84,6 +86,16 @@ DEFAULT_SUBAGENT_PROFILES: dict[str, AgentProfile] = default_subagent_profiles(
 )
 
 
+def _decode_utf8_prefix(raw: bytes) -> str:
+    """Decode UTF-8, tolerating a multi-byte character cut at the bounded tail."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        if exc.reason == "unexpected end of data":
+            return raw[: exc.start].decode("utf-8")
+        raise
+
+
 def load_project_instructions(workspace: Path) -> str:
     """Read ``AGENTS.md`` inside the workspace, bounded and failure-safe."""
     root = Path(workspace).expanduser()
@@ -91,9 +103,11 @@ def load_project_instructions(workspace: Path) -> str:
         raw = read_confined_bytes(
             root,
             root / AGENTS_FILENAME,
+            max_bytes=AGENTS_MAX_BYTES,
             allow_internal_symlinks=True,
+            truncate=True,
         )
-        text = raw.decode("utf-8")
+        text = _decode_utf8_prefix(raw)
     except (OSError, UnicodeError, ValueError):
         return ""
     text = text.strip()

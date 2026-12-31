@@ -17,6 +17,7 @@ from on_core.contracts import MemoryKind, MemoryScope, MemorySource
 
 from ..primitives import persistence as _persistence
 from ..primitives.confined_fs import (
+    FileTooLargeError,
     PinnedRoot,
     PinnedRootError,
     RootInput,
@@ -33,6 +34,7 @@ from .constants import (
     MEMORY_ENTRIES_MAX,
     MEMORY_PROMPT_MAX_CHARS,
     MEMORY_PROMPT_MAX_ITEMS,
+    MEMORY_RECORD_MAX_BYTES,
     MEMORY_SEARCH_MAX_RESULTS,
     MEMORY_TAG_MAX_CHARS,
     MEMORY_TAGS_MAX,
@@ -579,13 +581,21 @@ def load_entries(
         path = directory / name
         try:
             raw_bytes = read_confined_bytes(
-                confined_root, path, allow_internal_symlinks=False
+                confined_root,
+                path,
+                max_bytes=MEMORY_RECORD_MAX_BYTES,
+                allow_internal_symlinks=False,
             )
             loaded: object = json.loads(raw_bytes.decode("utf-8-sig"))
         except IsADirectoryError:
             continue
         except PinnedRootError as exc:
             raise ValueError(str(exc)) from exc
+        except FileTooLargeError:
+            warnings.append(
+                f"memories/{name}: exceeds {MEMORY_RECORD_MAX_BYTES} bytes; skipped"
+            )
+            continue
         except PermissionError as exc:
             warnings.append(f"memories/{name}: {exc}; skipped")
             continue

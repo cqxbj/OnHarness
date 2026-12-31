@@ -402,3 +402,96 @@ def test_list_confined_names_enforces_pin_and_nofollow(
             mp.setattr(confined_fs, "_SUPPORTS_DIR_FD_NOFOLLOW", use_dir_fd)
             with pytest.raises(confined_fs.PinnedRootError, match="Root directory"):
                 confined_fs.list_confined_names(pin, ".")
+
+
+def test_read_confined_bytes_truncate_returns_bounded_prefix(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    big = root / "big.txt"
+    big.write_bytes(b"abcdefghij")
+    assert (
+        confined_fs.read_confined_bytes(root, big, max_bytes=4, truncate=True)
+        == b"abcd"
+    )
+    assert (
+        confined_fs.read_confined_bytes(root, big, max_bytes=20, truncate=True)
+        == b"abcdefghij"
+    )
+    with pytest.raises(ValueError, match="truncate requires max_bytes"):
+        confined_fs.read_confined_bytes(root, big, truncate=True)
+    with pytest.raises(ValueError, match="exceeds 4 bytes"):
+        confined_fs.read_confined_bytes(root, big, max_bytes=4)
+
+
+def _write_sparse(path: Path, prefix: bytes, size: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as handle:
+        handle.write(prefix)
+        handle.truncate(size)
+
+
+def test_issue_202_oversized_workspace_reads_are_bounded(tmp_path: Path) -> None:
+    """Issue #202: AGENTS.md, memory records, and edit never load huge files whole."""
+    import tracemalloc
+
+    from on_core._internal.actions.tools.files.edit import EDIT_MAX_FILE_BYTES, edit_file
+    from on_core._internal.input.agent import (
+        AGENTS_MAX_BYTES,
+        AGENTS_MAX_CHARS,
+        load_project_instructions,
+    )
+    from on_core._internal.state import memory as memory_mod
+    from on_core._internal.state.constants import MEMORY_RECORD_MAX_BYTES
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    marker = f"... (truncated at {AGENTS_MAX_CHARS} characters)"
+
+    # 1. Oversized AGENTS.md is read with a bounded prefix and truncated.
+    agents = ws / "AGENTS.md"
+    _write_sparse(agents, b"# rules\n", 64 * 1024 * 1024)
+    tracemalloc.start()
+    try:
+        instructions = load_project_instructions(ws)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert instructions.startswith("# rules\n")
+    assert instructions.endswith(marker)
+    assert peak < 16 * 1024 * 1024
+
+    # A multi-byte UTF-8 character cut at the byte cap still decodes.
+    agents.write_bytes(b"a" * (AGENTS_MAX_BYTES - 1) + "é".encode("utf-8") * 1024)
+    instructions = load_project_instructions(ws)
+    assert instructions == "a" * AGENTS_MAX_CHARS + "\n\n" + marker
+
+    # 2. Oversized memory records are skipped with a warning, never read whole.
+    memories = ws / ".on-harness" / "memories"
+    memories.mkdir(parents=True)
+    _write_sparse(memories / "000000000000.json", b"{", 64 * 1024 * 1024)
+    tracemalloc.start()
+    try:
+        entries, warnings = memory_mod.load_entries(memories)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert entries == ()
+    assert any(
+        "000000000000.json" in w and f"exceeds {MEMORY_RECORD_MAX_BYTES} bytes" in w
+        for w in warnings
+    )
+    assert peak < 16 * 1024 * 1024
+
+    # 3. edit rejects oversized files before reading them.
+    big = ws / "big.txt"
+    _write_sparse(big, b"hello\n", EDIT_MAX_FILE_BYTES + 1)
+    tracemalloc.start()
+    try:
+        with pytest.raises(ValueError, match="too large to edit"):
+            edit_file(str(big), "hello", "world", workspace=ws)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 16 * 1024 * 1024
+    with open(big, "rb") as handle:
+        assert handle.read(6) == b"hello\n"
