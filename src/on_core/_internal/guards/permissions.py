@@ -131,11 +131,11 @@ def default_permissions_config() -> dict[str, object]:
                 "iwr * | iex",
                 "irm * | iex",
                 # Dev tools (all OSes)
-                "git * reset --hard",
-                "git * push * --force*",
-                "git * push * -f",
-                "git * clean * --force",
-                "git * clean * -f",
+                "git reset --hard",
+                "git push * --force*",
+                "git push * -f",
+                "git clean * --force",
+                "git clean * -f",
                 "npm publish",
                 "cargo publish",
                 "terraform destroy",
@@ -166,6 +166,30 @@ _RIGHT_BOUNDARY = r"(?=$|[\s;|&)'\"`])"
 
 
 _SHORT_FLAG_RE = re.compile(r"^-[A-Za-z]+$")
+# Git global options accepted before the subcommand, e.g. ``git -C repo reset``
+# or ``git -c key=value push``. A rule's ``git`` token skips these so rules stay
+# anchored to the actual subcommand instead of a catch-all ``git *`` prefix.
+_GIT_GLOBAL_OPTIONS = (
+    r"(?:[ \t]+(?:"
+    r"-[Cc](?:[ \t]+\S+|\S+)"
+    r"|--(?:git-dir|work-tree|namespace|config-env|super-prefix)(?:=\S+|[ \t]+\S+)"
+    r"|--exec-path=\S+"
+    r"|--(?:paginate|no-pager|no-replace-objects|bare|literal-pathspecs"
+    r"|glob-pathspecs|noglob-pathspecs|icase-pathspecs|no-optional-locks|attr-source=\S+)"
+    r"|-[pP]"
+    r"))*"
+)
+
+
+def _short_flag_letter(letter: str) -> str:
+    """Keep uppercase flag letters strict while lowercase flags stay case-tolerant.
+
+    ``chmod -R`` must not match the unrelated ``-r`` flag in ``chmod -rwx``;
+    lowercase rules such as ``rm -rf`` still match uppercased ``RM -RF``.
+    """
+    if letter.isupper():
+        return letter
+    return f"[{letter}{letter.upper()}]"
 
 
 def _escape_wildcard_token(token: str) -> tuple[str, bool, bool]:
@@ -174,9 +198,10 @@ def _escape_wildcard_token(token: str) -> tuple[str, bool, bool]:
         return r"/(?:/+|\.+|\*|#)?", False, False
     if _SHORT_FLAG_RE.fullmatch(token):
         lookaheads = "".join(
-            f"(?=[A-Za-z]*{letter})" for letter in dict.fromkeys(token[1:])
+            f"(?=[A-Za-z]*{_short_flag_letter(letter)})"
+            for letter in dict.fromkeys(token[1:])
         )
-        return rf"-(?!-){lookaheads}[A-Za-z]+", False, False
+        return rf"(?-i:-(?!-){lookaheads}[A-Za-z]+)", False, False
     out: list[str] = []
     i = 0
     starts_wild = False
@@ -202,13 +227,16 @@ def _escape_wildcard_token(token: str) -> tuple[str, bool, bool]:
 def _compile_wildcard_phrase(pattern: str) -> str:
     """Compile a shell wildcard phrase to a case-insensitive regex.
 
-    - Standalone ``*`` matches zero or more arguments, including across newlines.
+    - Standalone ``*`` matches zero or more arguments on the same line.
     - Inline ``*`` inside a token matches non-whitespace chars (``\\S*``);
       ``\\*`` matches a literal ``*``.
     - Short flags such as ``-f`` or ``-R`` match combined single-dash clusters
-      (``-fu``, ``-Rf``) regardless of flag order.
+      (``-fu``, ``-Rf``) regardless of flag order; uppercase flag letters stay
+      case-sensitive.
     - The root target ``/`` also matches shell-equivalent root spellings
       (``//``, ``/.``, ``/*``, ``/#``).
+    - A ``git`` token skips git global options (``-C <dir>``, ``-c <k=v>``, …)
+      before matching the subcommand.
     - Word/punctuation boundaries prevent partial-word or subpath accidents
       (e.g. ``rm`` ignores ``terraform``; ``rm -rf /`` ignores ``rm -rf /tmp/foo``).
     """
@@ -250,19 +278,21 @@ def _compile_wildcard_phrase(pattern: str) -> str:
                             if (prev_non_wild[-1].isalnum() or prev_non_wild[-1] == "_")
                             else _RIGHT_BOUNDARY
                         )
-                    parts.append(r"[\s\S]*?")
+                    parts.append(r"[^\r\n]*")
                 elif prev_non_wild in _WILDCARD_SEP_OPS:
-                    parts.append(r"(?:[\s\S]*?\s)?\s*(?:\S*/)?")
+                    parts.append(r"(?:[^\r\n]*[ \t])?[ \t]*(?:\S*/)?")
                 else:
-                    parts.append(r"(?:\s+[\s\S]*?)?\s+")
+                    parts.append(r"(?:[ \t]+[^\r\n]*)?[ \t]+")
             elif is_op:
-                parts.append(r"\s*")
+                parts.append(r"[ \t]*")
             elif prev in _WILDCARD_SEP_OPS:
-                parts.append(r"\s*(?:\S*/)?")
+                parts.append(r"[ \t]*(?:\S*/)?")
             else:
-                parts.append(r"\s+")
+                parts.append(r"[ \t]+")
 
         parts.append(escaped)
+        if tok.lower() == "git" and idx < len(tokens) - 1:
+            parts.append(_GIT_GLOBAL_OPTIONS)
         prev_ends_wild = ends_wild
 
         if idx == len(tokens) - 1 and not is_op and not ends_wild:

