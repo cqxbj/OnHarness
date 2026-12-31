@@ -7,6 +7,7 @@ import errno
 import os
 import stat
 from pathlib import Path
+from uuid import uuid4
 
 from on_core.contracts import ToolName
 
@@ -21,6 +22,66 @@ from ._line_endings import (
 
 _O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _O_BINARY = getattr(os, "O_BINARY", 0)
+_O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+
+def _atomic_replace_bytes(
+    slot: ConfinedTarget,
+    data: bytes,
+    *,
+    existing_mode: int | None,
+) -> None:
+    """Atomically write ``data`` to a temp file in the target dir and replace ``slot``.
+
+    Uses a short fixed-length temp name so targets near the 255-byte filename
+    limit never hit ``ENAMETOOLONG``, preserves ``existing_mode`` when
+    overwriting, fsyncs before replacing, and cleans up on any failure.
+    """
+    temp_name = f".onh.{os.getpid()}.{uuid4().hex}.tmp"
+    temp_mode = 0o600 if existing_mode is not None else 0o666
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_CLOEXEC | _O_NOFOLLOW | _O_BINARY
+    dir_fd = slot.dir_fd
+
+    if dir_fd is not None:
+        temp_ref: str | Path = temp_name
+        dest_ref: str | Path = slot.target
+        fd = os.open(temp_name, flags, temp_mode, dir_fd=dir_fd)
+    else:
+        dest = Path(slot.target)
+        if slot.root_dir is None:
+            # Unconfined direct call (workspace=None): preserve writing through symlinks.
+            dest = dest.resolve(strict=False)
+        temp_path = dest.parent / temp_name
+        temp_ref = temp_path
+        dest_ref = dest
+        fd = os.open(temp_path, flags, temp_mode)
+
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            fd = -1
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+            if existing_mode is not None and hasattr(os, "fchmod"):
+                os.fchmod(handle.fileno(), existing_mode)
+        if dir_fd is not None:
+            slot.ensure_not_symlink()
+            os.replace(temp_ref, dest_ref, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        else:
+            slot.recheck()
+            os.replace(temp_ref, dest_ref)
+    except BaseException:
+        if fd >= 0:
+            os.close(fd)
+        try:
+            if dir_fd is not None:
+                os.unlink(temp_ref, dir_fd=dir_fd)
+            else:
+                Path(temp_ref).unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 # ---- edit -----------------------------------------------------------------
 
@@ -124,34 +185,34 @@ def edit_file(
         raise ValueError("path must not contain null characters")
 
     target = absolute_path(path)
-    # Pin parent dir inside workspace, then read and rewrite on a single regular-file fd.
+    # Pin parent dir inside workspace, read on a single regular-file fd, then
+    # encode and atomically replace via a temp file so write errors preserve the original.
     with confined_target(
         workspace, target, allow_internal_symlinks=True, create_parents=False
     ) as slot:
-        # 1. Open once (O_RDWR + O_NOFOLLOW) and confirm it is a regular file.
-        fd = slot.open_fd(os.O_RDWR | _O_NONBLOCK | _O_BINARY, dir_as_not_found=True)
+        # 1. Open read-only (O_NOFOLLOW) and confirm it is a regular file.
+        fd = slot.open_fd(os.O_RDONLY | _O_NONBLOCK | _O_BINARY, dir_as_not_found=True)
         try:
             st = os.fstat(fd)
             if stat.S_ISDIR(st.st_mode):
                 raise FileNotFoundError(f"File not found: {target}")
             if not stat.S_ISREG(st.st_mode):
                 raise ValueError(f"Target exists and is not a regular file: {target}")
-            handle = os.fdopen(fd, "r+b")
+            existing_mode = stat.S_IMODE(st.st_mode)
+            handle = os.fdopen(fd, "rb")
             fd = -1
         finally:
             if fd >= 0:
                 os.close(fd)
-        # 2. Read, compute exact replacement, and rewrite in place on the same fd.
+        # 2. Read, compute replacement, and UTF-8 encode BEFORE touching disk.
         with handle:
             raw_text = handle.read().decode("utf-8")
-            updated, replacements = _compute_edit(
-                raw_text, oldString, newString, replaceAll, target
-            )
-            slot.recheck()
-            handle.seek(0)
-            handle.truncate(0)
-            handle.write(updated.encode("utf-8"))
-            handle.flush()
+        updated, replacements = _compute_edit(
+            raw_text, oldString, newString, replaceAll, target
+        )
+        encoded = updated.encode("utf-8")
+        # 3. Atomically write temp file, preserve mode, fsync, and replace.
+        _atomic_replace_bytes(slot, encoded, existing_mode=existing_mode)
 
     suffix = "" if replacements == 1 else "s"
     return f"Edited {target} ({replacements} replacement{suffix})"
@@ -218,12 +279,14 @@ EDIT_TOOL = Tool(
 # ---- write ----------------------------------------------------------------
 
 
-def _probe_existing(slot: ConfinedTarget, *, need_eol: bool) -> tuple[bool, str | None]:
-    """Check whether the target exists and detect uniform EOL without following symlinks."""
+def _probe_existing(
+    slot: ConfinedTarget, *, need_eol: bool
+) -> tuple[bool, str | None, int | None]:
+    """Check whether the target exists, its uniform EOL, and mode bits (no symlink follow)."""
     try:
         read_fd = slot.open_fd(os.O_RDONLY | _O_NONBLOCK | _O_BINARY)
     except FileNotFoundError:
-        return False, None
+        return False, None, None
     except OSError as exc:
         if exc.errno not in (errno.EACCES, errno.EPERM):
             raise
@@ -237,40 +300,20 @@ def _probe_existing(slot: ConfinedTarget, *, need_eol: bool) -> tuple[bool, str 
             raise IsADirectoryError(f"{slot.display} is a directory") from exc
         if not stat.S_ISREG(st.st_mode):
             raise ValueError(f"Target exists and is not a regular file: {slot.display}") from exc
-        return True, None
+        return True, None, stat.S_IMODE(st.st_mode)
     try:
         st = os.fstat(read_fd)
         if stat.S_ISDIR(st.st_mode):
             raise IsADirectoryError(f"{slot.display} is a directory")
         if not stat.S_ISREG(st.st_mode):
             raise ValueError(f"Target exists and is not a regular file: {slot.display}")
-        return True, (detect_uniform_fd_newline(read_fd) if need_eol else None)
+        return (
+            True,
+            (detect_uniform_fd_newline(read_fd) if need_eol else None),
+            stat.S_IMODE(st.st_mode),
+        )
     finally:
         os.close(read_fd)
-
-
-def _write_regular_bytes(slot: ConfinedTarget, data: bytes) -> None:
-    """Write ``data`` to a regular file without blocking on FIFOs/devices.
-
-    On POSIX, O_NONBLOCK prevents open(2) from blocking on a FIFO, O_NOFOLLOW
-    blocks symlink races when confined, and O_TRUNC is deferred until fstat()
-    confirms the descriptor is a regular file.
-    """
-    fd = slot.open_fd(os.O_WRONLY | os.O_CREAT | _O_NONBLOCK | _O_BINARY, 0o666)
-    try:
-        st = os.fstat(fd)
-        if stat.S_ISDIR(st.st_mode):
-            raise IsADirectoryError(f"{slot.display} is a directory")
-        if not stat.S_ISREG(st.st_mode):
-            raise ValueError(f"Target exists and is not a regular file: {slot.display}")
-        slot.recheck()
-        os.ftruncate(fd, 0)
-        with os.fdopen(fd, "wb") as handle:
-            fd = -1
-            handle.write(data)
-    finally:
-        if fd >= 0:
-            os.close(fd)
 
 
 def write_file(
@@ -279,7 +322,7 @@ def write_file(
     *,
     workspace: Path | PinnedRoot | None = None,
 ) -> str:
-    """Write a file (overwrite existing content, create parent directories)."""
+    """Write a file atomically (overwrite existing content, create parent directories)."""
     if not isinstance(content, str):
         raise ValueError("content must be a string")
     if isinstance(path, str) and "\x00" in path:
@@ -289,12 +332,13 @@ def write_file(
     with confined_target(
         workspace, target, allow_internal_symlinks=True, create_parents=True
     ) as slot:
-        # 2. Probe existing file (no symlink follow) to preserve uniform CRLF endings.
-        existed, eol = _probe_existing(slot, need_eol=("\r" not in content))
+        # 2. Probe existing file (no symlink follow) to preserve uniform CRLF & mode.
+        existed, eol, existing_mode = _probe_existing(slot, need_eol=("\r" not in content))
         if existed and eol == "\r\n":
             content = content.replace("\n", "\r\n")
-        # 3. Open for write (O_NOFOLLOW), verify regular file, truncate, and write.
-        _write_regular_bytes(slot, content.encode("utf-8"))
+        # 3. Encode before touching disk, then atomically replace via temp file.
+        encoded = content.encode("utf-8")
+        _atomic_replace_bytes(slot, encoded, existing_mode=existing_mode)
     action = "Wrote" if existed else "Created"
     return f"{action} file successfully: {target}"
 

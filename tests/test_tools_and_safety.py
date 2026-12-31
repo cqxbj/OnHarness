@@ -955,3 +955,107 @@ def test_all_tool_functions_are_coroutines() -> None:
     for tool in (*PRIMARY_TOOLS, *SUBAGENT_TOOLS):
         assert tool.func is not None, tool.name
         assert inspect.iscoroutinefunction(tool.func), tool.name
+
+
+def test_edit_file_lone_surrogate_preserves_original_content(tmp_path: Path) -> None:
+    """Issue #173: encoding happens before replacing, so bad surrogates keep original data."""
+    target = tmp_path / "note.txt"
+    target.write_text("original data\n", encoding="utf-8")
+
+    with pytest.raises(UnicodeEncodeError):
+        edit_file(str(target), "original", "bad\ud800", workspace=tmp_path)
+
+    assert target.read_text(encoding="utf-8") == "original data\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["note.txt"]
+
+
+def test_write_and_edit_preserve_permissions_and_cleanup_on_replace_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #173: atomic replace preserves file modes and cleans up temp files on error."""
+    import stat
+
+    from on_core._internal.primitives import confined_fs as confined_mod
+
+    for use_dir_fd in (True, False):
+        if use_dir_fd and sys.platform == "win32":
+            continue
+        with monkeypatch.context() as mp:
+            mp.setattr(confined_mod, "_SUPPORTS_DIR_FD_NOFOLLOW", use_dir_fd)
+            sub = tmp_path / f"mode_{int(use_dir_fd)}"
+            sub.mkdir()
+            target = sub / "run.sh"
+            target.write_text("#!/bin/sh\necho old\n", encoding="utf-8")
+            if os.name != "nt":
+                os.chmod(target, 0o755)
+
+            write_file(str(target), "#!/bin/sh\necho new\n", workspace=sub)
+            assert target.read_text(encoding="utf-8") == "#!/bin/sh\necho new\n"
+            if os.name != "nt":
+                assert stat.S_IMODE(target.stat().st_mode) == 0o755
+
+            edit_file(str(target), "new", "edited", workspace=sub)
+            assert target.read_text(encoding="utf-8") == "#!/bin/sh\necho edited\n"
+            if os.name != "nt":
+                assert stat.S_IMODE(target.stat().st_mode) == 0o755
+
+            def boom(*_args, **_kwargs) -> None:
+                raise OSError("simulated replace failure")
+
+            with monkeypatch.context() as mp_fail:
+                mp_fail.setattr(os, "replace", boom)
+                with pytest.raises(OSError, match="simulated replace failure"):
+                    write_file(str(target), "broken", workspace=sub)
+                with pytest.raises(OSError, match="simulated replace failure"):
+                    edit_file(str(target), "edited", "broken", workspace=sub)
+
+            assert target.read_text(encoding="utf-8") == "#!/bin/sh\necho edited\n"
+            assert [p.name for p in sub.iterdir()] == ["run.sh"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX RLIMIT_FSIZE")
+def test_write_and_edit_preserve_original_on_rlimit_fsize(tmp_path: Path) -> None:
+    """Issue #173: EFBIG / disk-full mid-write leaves the existing file intact."""
+    import subprocess
+
+    target = tmp_path / "important.txt"
+    target.write_text("ORIGINAL CONTENT\n", encoding="utf-8")
+    script = (
+        "import resource, sys\n"
+        "from pathlib import Path\n"
+        "from on_core._internal.actions.tools.files.edit import edit_file, write_file\n"
+        "p = Path(sys.argv[1])\n"
+        "ws = Path(sys.argv[2])\n"
+        "soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)\n"
+        "resource.setrlimit(resource.RLIMIT_FSIZE, (10, hard))\n"
+        "for fn in (lambda: write_file(str(p), 'NEW' * 1000, workspace=ws),\n"
+        "           lambda: edit_file(str(p), 'ORIGINAL', 'NEW' * 1000, workspace=ws)):\n"
+        "    try:\n"
+        "        fn()\n"
+        "    except OSError:\n"
+        "        pass\n"
+        "    else:\n"
+        "        raise AssertionError('expected OSError from RLIMIT_FSIZE')\n"
+    )
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")}
+    proc = subprocess.run(
+        [sys.executable, "-c", script, str(target), str(tmp_path)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert target.read_text(encoding="utf-8") == "ORIGINAL CONTENT\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["important.txt"]
+
+    # Targets near the 255-byte single-segment limit must not hit ENAMETOOLONG.
+    if sys.platform != "win32":
+        long_dir = tmp_path / "long"
+        long_dir.mkdir()
+        long_target = long_dir / ("a" * 240 + ".txt")
+        write_file(str(long_target), "ok\n", workspace=long_dir)
+        edit_file(str(long_target), "ok", "done", workspace=long_dir)
+        assert long_target.read_text(encoding="utf-8") == "done\n"
+
