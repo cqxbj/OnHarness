@@ -244,6 +244,7 @@ def test_sandbox_shell_env_only_filters_on_linux(monkeypatch: pytest.MonkeyPatch
     assert cleaned == {"PATH": "/bin"}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX symlink semantics")
 def test_linux_preserves_resolv_conf_and_nixos_profile_binds(tmp_path: Path) -> None:
     """Issue #159: /run tmpfs re-exposes resolv.conf target and NixOS profile read-only."""
     run_dir = tmp_path / "run"
