@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 from on_core.contracts import ReasoningEffort
 
+from ..primitives.prompt_framing import render_untrusted_block
 from ..state.types import (
     AssistantMessage,
     ChatMessage,
@@ -173,7 +174,7 @@ def tool_result_message(
 def agent_status_message(body: str) -> UserMessage:
     return {
         "role": "user",
-        "content": f"{AGENT_STATUS_HEADER}\n{body}\n{AGENT_STATUS_FOOTER}",
+        "content": render_untrusted_block("agent status", body),
     }
 
 

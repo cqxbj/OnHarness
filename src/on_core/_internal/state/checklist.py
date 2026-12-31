@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 from on_core.contracts import ChecklistStatus, ToolName
 
+from ..primitives.prompt_framing import render_untrusted_block
+
 CHECKLIST_TOOL_NAME = ToolName.CHECKLIST
 
 CHECKLIST_STATUSES: tuple[ChecklistStatus, ...] = tuple(ChecklistStatus)
@@ -145,9 +147,8 @@ def format_checklist_checkpoint(
         pending = items[pending_index - 1]
         progress += f"; next pending: {pending_index}. {pending.content}"
     numbered = _numbered_lines(items)
-    return "\n".join(
+    body = "\n".join(
         [
-            "<harness-notice>",
             summary,
             f"{progress}.",
             "Current checklist:",
@@ -155,9 +156,9 @@ def format_checklist_checkpoint(
             "Update the checklist with a `checklist` call now, passing the full "
             "updated `items` list (mark finished items completed, set the next "
             "item in_progress), in the same reply as your next action if possible.",
-            "</harness-notice>",
         ]
     )
+    return render_untrusted_block("harness-notice", body)
 
 
 def _tool_call_name(call: Mapping[str, object]) -> str:

@@ -28,6 +28,7 @@ from ..primitives.confined_fs import (
     verify_pinned_root,
 )
 from ..primitives.persistence import write_text as _write_text
+from ..primitives.prompt_framing import escape_text
 from .constants import MAX_OUTPUT_CHARS, READ_DEFAULT_LIMIT
 
 SKILL_FILENAME = "SKILL.md"
@@ -241,7 +242,7 @@ def _render_index_name(skill: SkillMeta | SkillInternal) -> str:
 
 def _render_index_line(skill: SkillMeta | SkillInternal, description_limit: int) -> str:
     name = _render_index_name(skill)
-    description = _truncate_description(skill.description, description_limit)
+    description = _truncate_description(escape_text(skill.description), description_limit)
     return f"{name}: {description}" if description else name
 
 
@@ -313,15 +314,16 @@ def format_file_load(
     """Render one bundled-file page."""
     lines = content.splitlines()
     page, start, end, truncated = skill_page(lines, offset, limit)
+    display_file = escape_text(file)
     header = (
-        f"File: {file} (lines {start}-{end} of {len(lines)})"
+        f"File: {display_file} (lines {start}-{end} of {len(lines)})"
         if lines
-        else f"File: {file} (0 lines)"
+        else f"File: {display_file} (0 lines)"
     )
     parts = [
-        f"Skill: {name}",
-        f"Scope: {scope}",
-        f"Base directory: {base}",
+        f"Skill: {escape_text(name)}",
+        f"Scope: {escape_text(scope)}",
+        f"Base directory: {escape_text(str(base))}",
         header,
     ]
     if page:
@@ -347,12 +349,15 @@ def format_skill_load(
 ) -> str:
     """Render a loaded skill: structure plus first page of instructions."""
     parts = [
-        f"Skill: {name}",
-        f"Scope: {scope}",
-        f"Base directory: {skill_directory}",
+        f"Skill: {escape_text(name)}",
+        f"Scope: {escape_text(scope)}",
+        f"Base directory: {escape_text(str(skill_directory))}",
     ]
     if structure.entries:
-        lines = ["Structure:", *(f"  {entry}" for entry in structure.entries)]
+        lines = [
+            "Structure:",
+            *(f"  {escape_text(entry)}" for entry in structure.entries),
+        ]
         if structure.truncated:
             lines.append(f"  ... (structure limited to {len(structure.entries)} entries)")
         if structure.depth_truncated:
