@@ -21,6 +21,7 @@ from ..guards.hooks import (
 )
 from ..input.agent import AgentProfile
 from ..input.messages import (
+    CompactionInternal,
     Messages,
     append_assistant_message,
     append_interrupted_assistant,
@@ -43,6 +44,29 @@ from ..state.checklist import ChecklistCheckpointTracker
 from ..state.types import ApprovalMode, FinishReason, MessageRole
 from .session_bridge import SessionBridge
 from .tool_dispatch import process_tool_calls
+
+
+async def compact_messages(
+    messages: Messages,
+    llm_client: LLMClient,
+    *,
+    hooks: HookDispatcher,
+    session_id: str,
+    parent_session_id: str | None,
+    compaction_prompt: str = COMPACTION_PROMPT,
+) -> CompactionInternal:
+    """Run one compaction pass, honoring the ``pre_compact`` veto hook.
+
+    Shared by automatic compaction in a turn and manual ``Session.compact()``.
+    A truthy hook result (veto reason or handler error) skips summarization and
+    returns a no-op result carrying ``skipped_reason``.
+    """
+    reason = await hooks.emit(
+        PreCompactHookEvent(session_id, parent_session_id=parent_session_id)
+    )
+    if reason:
+        return CompactionInternal(skipped_reason=str(reason))
+    return await summarize_messages(messages, llm_client, compaction_prompt)
 
 
 async def run_turn(
@@ -111,16 +135,14 @@ async def run_turn(
             ensure_agent_status(messages, status)
 
     async def _compact() -> bool:
-        # ----------------------------------------------------------
-        # Hook: pre_compact
-        # ----------------------------------------------------------
-        reason = await hooks.emit(
-            PreCompactHookEvent(session.session_id, parent_session_id=session.parent_id)
+        result = await compact_messages(
+            messages,
+            llm_client,
+            hooks=hooks,
+            session_id=session.session_id,
+            parent_session_id=session.parent_id,
+            compaction_prompt=compaction_prompt,
         )
-        if reason:
-            _notice(f"Context compaction skipped: {reason}")
-            return False
-        result = await summarize_messages(messages, llm_client, compaction_prompt)
         compaction_note = format_compaction_result(result)
         if compaction_note:
             _notice(compaction_note)

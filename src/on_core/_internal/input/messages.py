@@ -445,6 +445,8 @@ class CompactionInternal:
     # The generated summary text on success, so the host can display what the
     # earlier conversation was compacted into (None on failure / no-op).
     summary: str | None = None
+    # Why compaction was skipped (a pre_compact hook veto or handler error).
+    skipped_reason: str | None = None
 
     @property
     def changed(self) -> bool:
@@ -459,6 +461,8 @@ def format_compaction_result(result: CompactionInternal) -> str:
     """
     if result.error:
         return f"Context compaction failed: {result.error}"
+    if result.skipped_reason:
+        return f"Context compaction skipped: {result.skipped_reason}"
     if not result.summarized_messages:
         return ""
     label = "message" if result.summarized_messages == 1 else "messages"

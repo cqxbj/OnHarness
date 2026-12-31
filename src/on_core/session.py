@@ -407,7 +407,8 @@ class Session:
 
         Requires the session to be ``started``. Also emits the formatted
         message through ``on_notice`` when bound (including
-        ``"Nothing to compact"`` when history was not changed).
+        ``"Nothing to compact"`` when history was not changed, or
+        ``"Context compaction skipped: ..."`` when a ``pre_compact`` hook vetoes).
 
         Returns:
             :class:`contracts.CompactionOutput` with structured counts/summary/error

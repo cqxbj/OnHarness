@@ -45,7 +45,6 @@ from ..input.messages import (
     format_compaction_result,
     new_messages,
     restore_messages,
-    summarize_messages,
     update_limits,
     usage,
 )
@@ -93,7 +92,7 @@ from .session_bridge import SessionBridge, silent_bridge
 from .session_environment import SessionEnvironment, SessionOverrides
 from .session_models import SessionArchive, encode_archive
 from .subagent import run_subagent_session
-from .turn import run_turn
+from .turn import compact_messages, run_turn
 
 __all__ = [
     "SessionOrchestrator",
@@ -912,14 +911,18 @@ class SessionOrchestrator:
         """Manual compaction, regardless of threshold.
 
         Emits the result as a NoticeSessionEvent (same channel as automatic
-        compaction), so the host displays a string and never formats it.
+        compaction), so the host displays a string and never formats it. Honors
+        the ``pre_compact`` veto hook through the shared compaction helper.
         """
         self._require_workspace_available()
         with self._operation_scope():
-            result = await summarize_messages(
+            result = await compact_messages(
                 self._messages,
                 self.llm_client,
-                COMPACTION_PROMPT,
+                hooks=self._env.hooks,
+                session_id=self.session_id,
+                parent_session_id=self.parent_id,
+                compaction_prompt=COMPACTION_PROMPT,
             )
             note = format_compaction_result(result) or "Nothing to compact"
             self._emit_notice(note)

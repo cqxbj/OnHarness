@@ -743,6 +743,128 @@ async def test_session_compact_returns_structured_compaction_result(tmp_path: Pa
             await session.close()
 
 
+async def test_manual_compact_emits_pre_compact_hook_and_honors_veto(tmp_path: Path) -> None:
+    """Issue #165: Session.compact() dispatches pre_compact and skips on veto."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    fake = FakeLLM([({"role": "assistant", "content": "answer"}, None, "stop")])
+    hook_events: list[events.HookEvent] = []
+    notices: list[str] = []
+
+    def veto(event: events.HookEvent) -> str | None:
+        hook_events.append(event)
+        return "maintenance window"
+
+    async with Engine() as engine:
+        engine.save_connection(
+            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
+        )
+        engine.add_hook("pre_compact", veto)
+        session = engine.create_session(ws)
+        session._session_orchestrator.llm_client = fake
+        await session.start(
+            on_event=lambda event: notices.append(event.text)
+            if isinstance(event, events.NoticeSessionEvent)
+            else None
+        )
+        try:
+            await session.submit("question")
+            before = deepcopy(session._session_orchestrator._messages.messages)
+            requests_before = len(fake.requests)
+            result = await session.compact()
+            after = deepcopy(session._session_orchestrator._messages.messages)
+            session_id = session.session_id
+        finally:
+            await session.close()
+
+    assert any(
+        isinstance(event, events.PreCompactHookEvent)
+        and event.session_id == session_id
+        and event.parent_session_id is None
+        for event in hook_events
+    )
+    assert result.changed is False
+    assert result.summarized_messages == 0
+    assert result.error is None
+    assert "Context compaction skipped: maintenance window" in result.message
+    assert len(fake.requests) == requests_before
+    assert after == before
+    assert any(
+        "Context compaction skipped: maintenance window" in notice for notice in notices
+    )
+
+
+async def test_manual_compact_hook_error_skips_cleanly(tmp_path: Path) -> None:
+    """Issue #165: a raising pre_compact hook skips compaction instead of running it."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    fake = FakeLLM([({"role": "assistant", "content": "answer"}, None, "stop")])
+
+    def explode(_event: events.HookEvent) -> None:
+        raise RuntimeError("hook boom")
+
+    async with Engine() as engine:
+        engine.save_connection(
+            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
+        )
+        engine.add_hook("pre_compact", explode)
+        session = engine.create_session(ws)
+        session._session_orchestrator.llm_client = fake
+        await session.start()
+        try:
+            await session.submit("question")
+            before = deepcopy(session._session_orchestrator._messages.messages)
+            requests_before = len(fake.requests)
+            result = await session.compact()
+            after = deepcopy(session._session_orchestrator._messages.messages)
+        finally:
+            await session.close()
+
+    assert result.changed is False
+    assert result.summarized_messages == 0
+    assert result.error is None
+    expected_skip = "Context compaction skipped: Error: pre_compact: RuntimeError: hook boom"
+    assert expected_skip in result.message
+    assert any("pre_compact: RuntimeError: hook boom" in err for err in engine.hook_errors())
+    assert len(fake.requests) == requests_before
+    assert after == before
+
+
+async def test_slash_compact_runs_after_pre_compact_hook_allows(tmp_path: Path) -> None:
+    """Issue #165: /compact dispatches pre_compact and compacts when not vetoed."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    fake = FakeLLM(
+        [
+            ({"role": "assistant", "content": "answer 1"}, None, "stop"),
+            ({"role": "assistant", "content": "Short recap."}, None, "stop"),
+        ]
+    )
+    hook_events: list[events.HookEvent] = []
+
+    async with Engine() as engine:
+        engine.save_connection(
+            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
+        )
+        engine.add_hook("pre_compact", hook_events.append)
+        session = engine.create_session(ws)
+        session._session_orchestrator.llm_client = fake
+        await session.start()
+        try:
+            await session.submit("question 1")
+            await session.submit("/compact")
+            contents = [
+                str(message.get("content") or "")
+                for message in session._session_orchestrator._messages.messages
+            ]
+        finally:
+            await session.close()
+
+    assert any(isinstance(event, events.PreCompactHookEvent) for event in hook_events)
+    assert len(fake.requests) == 2
+    assert any("Short recap." in content for content in contents)
+
+
 def test_tool_schema_descriptions_are_strings() -> None:
     def check(node: object, path: str) -> None:
         assert isinstance(node, dict), path
