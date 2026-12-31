@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import math
 import os
@@ -505,6 +506,21 @@ def _prompt_sort_key(entry: MemoryEntry) -> tuple[object, ...]:
     )
 
 
+_TAG_ESCAPE_TABLE = str.maketrans(
+    {
+        "%": "%25",
+        "&": "%26",
+        "<": "%3C",
+        ">": "%3E",
+        "[": "%5B",
+        "]": "%5D",
+        ";": "%3B",
+        ",": "%2C",
+        "=": "%3D",
+    }
+)
+
+
 def format_memory_entry(entry: MemoryEntry, *, bullet: bool = False) -> str:
     """Render one memory in the shared provenance-tagged text format."""
     parts = [
@@ -513,10 +529,12 @@ def format_memory_entry(entry: MemoryEntry, *, bullet: bool = False) -> str:
         f"kind={entry.kind.value}",
     ]
     if entry.tags:
-        parts.append(f"tags={','.join(entry.tags)}")
+        tags = ",".join(tag.translate(_TAG_ESCAPE_TABLE) for tag in entry.tags)
+        parts.append(f"tags={tags}")
     if entry.pinned:
         parts.append("pinned")
-    line = f"[{'; '.join(parts)}] {entry.content}"
+    content = html.escape(entry.content, quote=False)
+    line = f"[{'; '.join(parts)}] {content}"
     return f"- {line}" if bullet else line
 
 
@@ -611,7 +629,11 @@ def load_entries(
                 raise ValueError(
                     f"expected scope '{expected_scope.value}', got '{entry.scope.value}'"
                 )
-            if project_key is not None and entry.project != project_key:
+            if (
+                project_key is not None
+                and entry.scope is MemoryScope.PROJECT
+                and entry.project != project_key
+            ):
                 raise ValueError(
                     f"record project '{entry.project}' does not match '{project_key}'"
                 )
@@ -769,6 +791,14 @@ def _unique_project_refs(
     return tuple((key, refs[key]) for key in ordered)
 
 
+def _same_directory(first: Path, second: Path) -> bool:
+    """Whether two paths refer to the same directory without requiring it to exist."""
+    try:
+        return _directory_key(first) == _directory_key(second)
+    except OSError:
+        return first == second
+
+
 def _load_combined(
     user_dir: Path,
     *,
@@ -779,30 +809,68 @@ def _load_combined(
 
     Project directories are loaded first so records stored directly inside the
     workspace take precedence over any legacy record with the same ID.
+
+    In development runs ``user_dir`` is ``<repo>/.on-harness``, so a session
+    opened on the repository itself has a project memory directory equal to the
+    user memory directory. That shared directory is scanned once and split by
+    scope instead of being loaded twice with conflicting expectations.
     """
     entries_map: dict[str, MemoryEntry] = {}
     dir_map: dict[str, Path] = {}
     warnings: list[str] = []
+    user_path = Path(user_dir)
+    project_refs = _unique_project_refs(workspace, workspaces)
 
-    for _project_key, project_ref in _unique_project_refs(workspace, workspaces):
-        proj_dir = project_memories_dir(project_ref)
-        found, proj_warnings = load_entries(
-            proj_dir,
-            expected_scope=MemoryScope.PROJECT,
-            expected_project=project_ref,
+    shared_key: str | None = None
+    shared_ref: RootInput | None = None
+    for project_key, project_ref in project_refs:
+        if _same_directory(project_memories_dir(project_ref), user_path):
+            shared_key = project_key
+            shared_ref = project_ref
+            break
+
+    shared_entries: tuple[MemoryEntry, ...] = ()
+    pending_user_entries: list[MemoryEntry] = []
+    if shared_ref is not None and shared_key is not None:
+        shared_entries, shared_warnings = load_entries(
+            user_path,
+            expected_project=shared_ref,
         )
-        warnings.extend(proj_warnings)
+        warnings.extend(shared_warnings)
+
+    for project_key, project_ref in project_refs:
+        proj_dir = project_memories_dir(project_ref)
+        if shared_ref is not None and _same_directory(proj_dir, user_path):
+            found = tuple(
+                entry
+                for entry in shared_entries
+                if entry.scope is MemoryScope.PROJECT and entry.project == project_key
+            )
+            pending_user_entries.extend(
+                entry for entry in shared_entries if entry.scope is MemoryScope.USER
+            )
+        else:
+            found, proj_warnings = load_entries(
+                proj_dir,
+                expected_scope=MemoryScope.PROJECT,
+                expected_project=project_ref,
+            )
+            warnings.extend(proj_warnings)
         for entry in found:
             if entry.id not in entries_map:
                 entries_map[entry.id] = entry
                 dir_map[entry.id] = proj_dir
 
-    user_found, user_warnings = load_entries(Path(user_dir))
-    warnings.extend(user_warnings)
-    for entry in user_found:
+    if shared_ref is None:
+        user_found, user_warnings = load_entries(user_path)
+        warnings.extend(user_warnings)
+        pending_user_entries.extend(
+            entry for entry in user_found if entry.scope is MemoryScope.USER
+        )
+    for entry in pending_user_entries:
         if entry.id not in entries_map:
             entries_map[entry.id] = entry
-            dir_map[entry.id] = Path(user_dir)
+            dir_map[entry.id] = user_path
 
     return entries_map, dir_map, tuple(warnings)
 
