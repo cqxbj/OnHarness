@@ -14,6 +14,8 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
+from .confined_fs import PinnedRoot, verify_pinned_root
+
 _PROBE_TIMEOUT_S = 3.0
 _FIXED_BWRAP = Path("/usr/bin/bwrap")
 _TRUE_CANDIDATES = (Path("/usr/bin/true"), Path("/bin/true"))
@@ -56,20 +58,24 @@ def _validate_path(raw: Path | str) -> str:
 
 
 def _dedupe_resolved(
-    paths: Sequence[Path | str],
+    paths: Sequence[Path | str | PinnedRoot],
     *,
     existing_only: bool = False,
 ) -> tuple[Path, ...]:
     seen: set[str] = set()
     result: list[Path] = []
     for raw in paths:
-        text = _validate_path(raw)
-        if not text:
-            continue
-        try:
-            resolved = Path(text).expanduser().resolve()
-        except OSError:
-            continue
+        if isinstance(raw, PinnedRoot):
+            resolved = verify_pinned_root(raw)
+            _validate_path(resolved)
+        else:
+            text = _validate_path(raw)
+            if not text:
+                continue
+            try:
+                resolved = Path(text).expanduser().resolve()
+            except OSError:
+                continue
         if existing_only and not resolved.is_dir():
             continue
         key = str(resolved)
@@ -105,13 +111,17 @@ def linux_temp_writable_dirs() -> tuple[Path, ...]:
 # ---------------------------------------------------------------------------
 
 
-def bwrap_args(writable_dirs: Sequence[Path | str]) -> tuple[str, ...]:
-    """Build ``bwrap`` arguments allowing reads/network and limiting writes."""
+def _build_bwrap_args(resolved_dirs: Sequence[Path]) -> tuple[str, ...]:
     args = list(_BASE_ARGS)
-    for directory in _dedupe_resolved(writable_dirs):
+    for directory in resolved_dirs:
         path_str = str(directory)
         args.extend(("--bind", path_str, path_str))
     return tuple(args)
+
+
+def bwrap_args(writable_dirs: Sequence[Path | str | PinnedRoot]) -> tuple[str, ...]:
+    """Build ``bwrap`` arguments allowing reads/network and limiting writes."""
+    return _build_bwrap_args(_dedupe_resolved(writable_dirs))
 
 
 def probe_bwrap() -> tuple[bool, str, str | None]:
@@ -142,8 +152,16 @@ def probe_bwrap() -> tuple[bool, str, str | None]:
 def wrap_bwrap(
     executable: str,
     argv: Sequence[str],
-    writable_dirs: Sequence[Path | str],
+    writable_dirs: Sequence[Path | str | PinnedRoot],
 ) -> tuple[str, ...]:
     """Wrap a POSIX command argv with ``bwrap <args> -- <argv>``."""
-    roots = (*linux_temp_writable_dirs(), *writable_dirs)
-    return (executable, *bwrap_args(roots), "--", *argv)
+    temp_roots = linux_temp_writable_dirs()
+    resolved_dirs = _dedupe_resolved(writable_dirs)
+    seen: set[str] = set()
+    roots: list[Path] = []
+    for directory in (*temp_roots, *resolved_dirs):
+        key = str(directory)
+        if key not in seen:
+            seen.add(key)
+            roots.append(directory)
+    return (executable, *_build_bwrap_args(roots), "--", *argv)

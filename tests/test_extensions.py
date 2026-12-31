@@ -1432,3 +1432,37 @@ def test_memory_write_rejects_swapped_workspace_root(tmp_path: Path) -> None:
         )
     assert not (victim / ".on-harness").exists()
 
+    # Read path (_load_combined / load_entries) and delete_entry also fail closed.
+    victim_mem_dir = victim / ".on-harness" / "memories"
+    victim_mem_dir.mkdir(parents=True)
+    victim_entry = memory_mod.MemoryEntry(
+        id="deadbeef1234",
+        scope=memory_mod.MemoryScope.PROJECT,
+        project=str(victim.resolve()),
+        content="secret victim memory",
+        kind=memory_mod.MemoryKind.FACT,
+        tags=(),
+        pinned=False,
+        source=memory_mod.MemorySource.AGENT,
+        source_session_id="sess-v",
+        created_at=1.0,
+        updated_at=1.0,
+    )
+    memory_mod.write_entry(victim_mem_dir, victim_entry)
+    with pytest.raises(ValueError, match="Root directory"):
+        memory_mod._load_combined(user_dir, workspace=pin.path, workspace_pin=pin)
+    with pytest.raises(ValueError, match="Root directory"):
+        memory_mod.load_entries(
+            pin.path / ".on-harness" / "memories",
+            expected_scope=memory_mod.MemoryScope.PROJECT,
+            expected_project=str(pin.path),
+            workspace_pin=pin,
+        )
+    with pytest.raises(ValueError, match="Root directory"):
+        memory_mod.delete_entry(
+            pin.path / ".on-harness" / "memories",
+            victim_entry.id,
+            workspace=pin.path,
+            root_pin=pin,
+        )
+

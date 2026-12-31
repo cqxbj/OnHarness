@@ -32,6 +32,7 @@ from . import _sandbox_windows as _windows
 from ._sandbox_linux import bwrap_args
 from ._sandbox_macos import seatbelt_profile
 from ._sandbox_windows import MXC_CONFIG_ENV_VAR, WXC_EXEC_ENV_VAR, mxc_request
+from .confined_fs import PinnedRoot
 
 __all__ = [
     "MXC_CONFIG_ENV_VAR",
@@ -169,7 +170,7 @@ def _require_enabled_backend(
 
 def wrap_command(
     argv: Sequence[str],
-    writable_dirs: Sequence[Path | str],
+    writable_dirs: Sequence[Path | str | PinnedRoot],
 ) -> tuple[str, ...]:
     """Wrap POSIX ``argv`` with the active sandbox; fail closed when unavailable."""
     status, exe = _require_enabled_backend(("seatbelt", "bwrap"))
@@ -180,8 +181,8 @@ def wrap_command(
 
 def wrap_windows_shell(
     command: str,
-    cwd: Path | str,
-    writable_dirs: Sequence[Path | str],
+    cwd: Path | str | PinnedRoot,
+    writable_dirs: Sequence[Path | str | PinnedRoot],
     *,
     comspec: str | None = None,
 ) -> tuple[tuple[str, ...], dict[str, str]]:

@@ -1626,7 +1626,6 @@ async def _assert_posix_sandbox_isolation(shell_bin: str) -> None:
         assert res_exec_blocked.exit_code != 0
         assert not via_workdir.exists()
 
-
         via_exec_in = ws / "via_executor.txt"
         res_exec_in = await run_local_shell(
             f"printf 'exec_ok' > {q(str(via_exec_in))}",
@@ -1826,4 +1825,121 @@ async def test_seatbelt_blocks_renaming_workspace_root_under_temp(tmp_path: Path
     assert swap_res.exit_code != 0
     assert ws.exists() and not ws.is_symlink()
     assert not (parent / "ws.real").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX symlinks")
+def test_sandbox_wrappers_verify_pinned_root_without_reresolving(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #200 follow-up: all sandbox backends reject swapped pins and avoid re-resolve."""
+    from on_core._internal.primitives import _sandbox_linux, _sandbox_macos, _sandbox_windows
+    from on_core._internal.primitives.confined_fs import pin_directory
+
+    ws = tmp_path / "ws"
+    ws_real = tmp_path / "ws.real"
+    victim = tmp_path / "victim"
+    ws.mkdir()
+    victim.mkdir()
+    pin = pin_directory(ws)
+    assert pin is not None
+
+    # Valid pin: backend wrappers must verify via pin without calling non-strict Path.resolve()
+    # on the pinned root (_open_verified_root_fd calls resolve(strict=True)).
+    orig_resolve = Path.resolve
+
+    def guard_non_strict_resolve(self: Path, strict: bool = False) -> Path:
+        if not strict and self == pin.path:
+            raise AssertionError(f"unexpected non-strict resolve on pinned root: {self}")
+        return orig_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", guard_non_strict_resolve)
+    _sandbox_macos.wrap_seatbelt("/usr/bin/sandbox-exec", ("/bin/sh", "-c", "true"), (pin,))
+    _sandbox_linux.wrap_bwrap("/usr/bin/bwrap", ("/bin/sh", "-c", "true"), (pin,))
+    req = _sandbox_windows.mxc_request("echo ok", pin, (pin,))
+    assert str(pin.path) in req["filesystem"]["readwritePaths"]
+    assert req["process"]["cwd"] == str(pin.path)
+    monkeypatch.undo()
+
+    # Swapped pin: every backend fails closed before emitting victim into sandbox rules.
+    ws.rename(ws_real)
+    ws.symlink_to(victim)
+    with pytest.raises(PermissionError, match="Root directory"):
+        _sandbox_macos.wrap_seatbelt("/usr/bin/sandbox-exec", ("/bin/sh", "-c", "true"), (pin,))
+    with pytest.raises(PermissionError, match="Root directory"):
+        _sandbox_linux.wrap_bwrap("/usr/bin/bwrap", ("/bin/sh", "-c", "true"), (pin,))
+    with pytest.raises(PermissionError, match="Root directory"):
+        _sandbox_windows.mxc_request("echo ok", pin, (pin,))
+
+
+async def test_run_local_shell_validates_cwd_and_writable_roots_against_pin(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #200 follow-up: run_local_shell validates cwd/writable_roots instead of overriding."""
+    from on_core._internal.actions.tools.shell import _executor as _exec_mod
+    from on_core._internal.primitives.confined_fs import pin_directory
+
+    ws = tmp_path / "ws"
+    sub = ws / "sub"
+    outside = tmp_path / "outside"
+    sub.mkdir(parents=True)
+    outside.mkdir()
+    pin = pin_directory(ws)
+    assert pin is not None
+
+    with pytest.raises(PermissionError, match="Writable root is outside pinned workspace"):
+        await _exec_mod.run_local_shell(
+            "echo nope",
+            cwd=ws,
+            timeout_s=5.0,
+            writable_roots=(outside,),
+            workspace_pin=pin,
+        )
+
+    with pytest.raises(PermissionError, match="Working directory is outside pinned workspace"):
+        await _exec_mod.run_local_shell(
+            "echo nope",
+            cwd=outside,
+            timeout_s=5.0,
+            writable_roots=(ws,),
+            workspace_pin=pin,
+        )
+
+    seen: dict[str, object] = {}
+
+    class _FakeProc:
+        returncode = 0
+
+        async def wait(self) -> int:
+            return 0
+
+    async def fake_create_subprocess_exec(*argv, **kwargs):
+        seen["argv"] = argv
+        seen["cwd"] = kwargs["cwd"]
+        return _FakeProc()
+
+    async def fake_wait_for_process(_proc, _timeout_s, spill_path=None):
+        return _exec_mod.ShellResult(output="ok", exit_code=0)
+
+    def fake_wrap(argv, writable_dirs):
+        seen["writable_dirs"] = tuple(writable_dirs)
+        return argv
+
+    monkeypatch.setattr(_exec_mod.asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
+    monkeypatch.setattr(_exec_mod, "_wait_for_process", fake_wait_for_process)
+    monkeypatch.setattr(_exec_mod, "wrap_command", fake_wrap)
+    monkeypatch.setattr(_exec_mod, "wrap_windows_shell", lambda cmd, cwd, roots: ((cmd,), {}))
+
+    if sys.platform != "win32":
+        res = await _exec_mod.run_local_shell(
+            "pwd",
+            cwd=sub,
+            timeout_s=5.0,
+            writable_roots=(ws,),
+            workspace_pin=pin,
+        )
+        assert res.exit_code == 0
+        assert seen["cwd"] == sub
+        assert seen["writable_dirs"] == (pin,)
 

@@ -576,12 +576,43 @@ async def run_local_shell(
     # uses taskkill /T instead. The environment is the cached login-shell
     # snapshot (or the inherited environment on Windows / when disabled).
     env = await shell_environment()
+    roots: Sequence[Path | PinnedRoot]
+    win_cwd: Path | PinnedRoot
     if workspace_pin is not None:
         pinned_path = verify_pinned_root(workspace_pin)
-        roots: Sequence[Path] = (pinned_path,)
-        cwd = pinned_path
+        if writable_roots is None:
+            roots = (workspace_pin,)
+        else:
+            validated_roots: list[Path | PinnedRoot] = []
+            for root in writable_roots:
+                if root == pinned_path:
+                    validated_roots.append(workspace_pin)
+                    continue
+                resolved_root = root.resolve(strict=False)
+                if resolved_root == pinned_path:
+                    validated_roots.append(workspace_pin)
+                elif resolved_root.is_relative_to(pinned_path):
+                    validated_roots.append(root)
+                else:
+                    raise PermissionError(
+                        f"Writable root is outside pinned workspace: {root}"
+                    )
+            roots = tuple(validated_roots)
+        if cwd == pinned_path:
+            cwd = pinned_path
+            win_cwd = workspace_pin
+        else:
+            resolved_cwd = cwd.resolve(strict=False)
+            if resolved_cwd == pinned_path:
+                cwd = pinned_path
+                win_cwd = workspace_pin
+            elif resolved_cwd.is_relative_to(pinned_path):
+                win_cwd = cwd
+            else:
+                raise PermissionError(f"Working directory is outside pinned workspace: {cwd}")
     else:
         roots = writable_roots or (cwd,)
+        win_cwd = cwd
     kwargs = {
         "cwd": cwd,
         # Non-interactive contract: never inherit the harness's fd 0, so a
@@ -596,7 +627,7 @@ async def run_local_shell(
 
     # --- Windows shell execution (MXC ProcessContainer sandbox) ---
     if sys.platform == "win32":
-        argv, extra_env = wrap_windows_shell(command, cwd, roots)
+        argv, extra_env = wrap_windows_shell(command, win_cwd, roots)
         kwargs["env"] = {**env, **extra_env}
         proc = await asyncio.create_subprocess_exec(*argv, **kwargs)
     # --- POSIX shell execution (macOS Seatbelt / Linux bwrap sandbox) ---
