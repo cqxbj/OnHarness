@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Protocol
 from uuid import uuid4
 
+from ...primitives.confined_fs import PinnedRoot
 from ...primitives.tasks import TaskRegistry
 from ...state.constants import MAX_OUTPUT_CHARS
 from ...state.types import ToolCapability
@@ -75,6 +76,8 @@ class SessionToolView:
     # Optional hook invoked when a tool claims/cancels a task by id so any
     # queued automatic completion notification can be discarded immediately.
     on_task_claimed: Callable[[str], None] | None = None
+    # Session-start directory identity pin guarding against workspace root swaps.
+    workspace_pin: PinnedRoot | None = None
 
 
 @dataclass(frozen=True)

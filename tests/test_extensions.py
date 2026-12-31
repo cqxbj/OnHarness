@@ -1400,3 +1400,35 @@ def test_list_skill_structure_skips_symlinks_before_file_checks(
     structure = skills_mod.list_skill_structure(skill_dir)
     assert structure.entries == ("real.txt",)
     assert link not in checked
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX symlinks")
+def test_memory_write_rejects_swapped_workspace_root(tmp_path: Path) -> None:
+    """Issue #200: memory_write refuses to write into a swapped workspace symlink."""
+    from on_core._internal.primitives.confined_fs import pin_directory
+    from on_core._internal.state import memory as memory_mod
+
+    ws = tmp_path / "ws"
+    ws_real = tmp_path / "ws.real"
+    victim = tmp_path / "victim"
+    user_dir = tmp_path / "user_memories"
+    ws.mkdir()
+    victim.mkdir()
+    user_dir.mkdir()
+
+    pin = pin_directory(ws)
+    assert pin is not None
+
+    ws.rename(ws_real)
+    ws.symlink_to(victim)
+
+    with pytest.raises(ValueError, match="Root directory"):
+        memory_mod.create_agent(
+            user_dir,
+            "sess-1",
+            pin.path,
+            {"scope": "project", "content": "escaped memory"},
+            workspace_pin=pin,
+        )
+    assert not (victim / ".on-harness").exists()
+

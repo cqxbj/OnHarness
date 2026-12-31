@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
+from ....primitives.confined_fs import PinnedRoot, verify_pinned_root
 from ....primitives.sandbox import wrap_command, wrap_windows_shell
 from ....primitives.shell_env import shell_environment
 
@@ -557,6 +558,7 @@ async def run_local_shell(
     *,
     spill_path: Path | None = None,
     writable_roots: Sequence[Path] | None = None,
+    workspace_pin: PinnedRoot | None = None,
 ) -> ShellResult:
     """Run one command in the local shell inside the active OS sandbox.
 
@@ -574,7 +576,12 @@ async def run_local_shell(
     # uses taskkill /T instead. The environment is the cached login-shell
     # snapshot (or the inherited environment on Windows / when disabled).
     env = await shell_environment()
-    roots = writable_roots or (cwd,)
+    if workspace_pin is not None:
+        pinned_path = verify_pinned_root(workspace_pin)
+        roots: Sequence[Path] = (pinned_path,)
+        cwd = pinned_path
+    else:
+        roots = writable_roots or (cwd,)
     kwargs = {
         "cwd": cwd,
         # Non-interactive contract: never inherit the harness's fd 0, so a

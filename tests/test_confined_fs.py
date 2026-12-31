@@ -258,3 +258,105 @@ def test_relative_to_root_does_not_follow_symlink_ancestor(tmp_path: Path) -> No
     assert confined_fs.relative_to_root(link / "file.txt", ws.resolve()) is None
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX symlinks and dir_fd")
+def test_pinned_root_blocks_root_and_ancestor_swap_for_write_and_edit(
+    tmp_path: Path,
+) -> None:
+    """Issue #200: swapping workspace root or ancestor fails closed for write/edit."""
+    from on_core._internal.actions.tools.files.edit import edit_file, write_file
+
+    parent = tmp_path / "proj"
+    ws = parent / "ws"
+    victim = tmp_path / "victim"
+    fake = tmp_path / "fake"
+    ws.mkdir(parents=True)
+    victim.mkdir()
+    fake.mkdir()
+    target_real = ws / "note.txt"
+    target_real.write_text("real", encoding="utf-8")
+    (victim / "note.txt").write_text("victim", encoding="utf-8")
+    (fake / "note.txt").write_text("fake", encoding="utf-8")
+
+    pin = confined_fs.pin_directory(ws)
+    assert pin is not None
+
+    # 1. Replace workspace root with a symlink to victim.
+    ws_backup = parent / "ws.real"
+    ws.rename(ws_backup)
+    ws.symlink_to(victim)
+    with pytest.raises(PermissionError):
+        write_file(str(ws / "pwn.txt"), "bad", workspace=pin)
+    with pytest.raises(PermissionError):
+        edit_file(str(ws / "note.txt"), "victim", "bad", workspace=pin)
+    assert not (victim / "pwn.txt").exists()
+    assert (victim / "note.txt").read_text(encoding="utf-8") == "victim"
+
+    # 2. Replace workspace root with a different real directory (no symlink).
+    ws.unlink()
+    fake.rename(ws)
+    with pytest.raises(PermissionError):
+        write_file(str(ws / "pwn.txt"), "bad", workspace=pin)
+    assert not (ws / "pwn.txt").exists()
+
+    # Restore real workspace, then swap its parent directory with a symlink.
+    ws.rename(fake)
+    ws_backup.rename(ws)
+    parent_backup = tmp_path / "proj.real"
+    victim_parent = tmp_path / "victim_parent"
+    (victim_parent / "ws").mkdir(parents=True)
+    parent.rename(parent_backup)
+    parent.symlink_to(victim_parent)
+    with pytest.raises(PermissionError):
+        confined_fs.verify_pinned_root(pin)
+    with pytest.raises(PermissionError):
+        write_file(str(ws / "pwn.txt"), "bad", workspace=pin)
+    assert not (victim_parent / "ws" / "pwn.txt").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX symlinks and dir_fd")
+def test_pinned_root_write_survives_concurrent_swap_race(tmp_path: Path) -> None:
+    """Issue #200: concurrent root swap loop can never redirect writes into victim."""
+    import threading
+
+    from on_core._internal.actions.tools.files.edit import write_file
+
+    ws = tmp_path / "ws"
+    ws_real = tmp_path / "ws.real"
+    victim = tmp_path / "victim"
+    ws.mkdir()
+    victim.mkdir()
+    pin = confined_fs.pin_directory(ws)
+    assert pin is not None
+
+    stop = threading.Event()
+
+    def churn() -> None:
+        while not stop.is_set():
+            try:
+                ws.rename(ws_real)
+                ws.symlink_to(victim)
+                ws.unlink()
+                ws_real.rename(ws)
+            except OSError:
+                if not ws.exists() and ws_real.exists():
+                    try:
+                        ws_real.rename(ws)
+                    except OSError:
+                        pass
+
+    worker = threading.Thread(target=churn, daemon=True)
+    worker.start()
+    try:
+        for index in range(150):
+            try:
+                write_file(str(ws / f"ok_{index}.txt"), "ok", workspace=pin)
+            except PermissionError:
+                pass
+    finally:
+        stop.set()
+        worker.join(timeout=2.0)
+
+    assert list(victim.iterdir()) == []
+
+
+

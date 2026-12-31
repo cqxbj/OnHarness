@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from .confined_fs import confined_target, read_confined_bytes
+from .confined_fs import PinnedRoot, confined_target, read_confined_bytes
 
 APP_DIR = ".on-harness"  # checkout-local dir in dev and per-project data
 APP_NAME = "OnHarness"  # packaged per-user dir on macOS / Windows
@@ -242,7 +242,7 @@ def sanitize_utf8_value(value: object) -> object:
 def load_json_mapping(
     path: Path,
     *,
-    confined_root: Path | None = None,
+    confined_root: Path | PinnedRoot | None = None,
     max_bytes: int | None = None,
 ) -> tuple[Mapping[str, object] | None, str | None]:
     """Read one JSON object with ``utf-8-sig`` (BOM-safe) and optional confinement.
@@ -296,7 +296,7 @@ def write_json(
     mode: WriteMode = "replace",
     drop_keys: Sequence[str] = (),
     max_bytes: int | None = None,
-    confined_root: Path | None = None,
+    confined_root: Path | PinnedRoot | None = None,
     strict_utf8: bool = False,
 ) -> None:
     """Write one JSON document atomically (``0600`` file, ``0700`` dir).
@@ -384,7 +384,7 @@ def _atomic_write_bytes(
     *,
     mode: int = 0o600,
     dir_mode: int = 0o700,
-    confined_root: Path | None = None,
+    confined_root: Path | PinnedRoot | None = None,
 ) -> None:
     """Atomically write ``data`` to ``path`` via a private temporary file."""
     temp_name = f".{path.name}.{os.getpid()}.{uuid4().hex}.tmp"

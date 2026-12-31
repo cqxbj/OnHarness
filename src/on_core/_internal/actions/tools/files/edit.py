@@ -10,7 +10,7 @@ from pathlib import Path
 
 from on_core.contracts import ToolName
 
-from ....primitives.confined_fs import ConfinedTarget, confined_target
+from ....primitives.confined_fs import ConfinedTarget, PinnedRoot, confined_target
 from ....state.types import ToolCapability
 from .._base import SessionToolView, Tool, ToolMode, absolute_path
 from ._line_endings import (
@@ -106,7 +106,7 @@ def edit_file(
     newString: str,
     replaceAll: bool = False,
     *,
-    workspace: Path | None = None,
+    workspace: Path | PinnedRoot | None = None,
 ) -> str:
     """Exact string replacement; oldString must be unique unless replaceAll=True."""
     if not isinstance(replaceAll, bool):
@@ -172,7 +172,7 @@ async def run_edit(
         oldString,
         newString,
         replaceAll,
-        workspace=view.workspace,
+        workspace=view.workspace_pin or view.workspace,
     )
 
 
@@ -277,7 +277,7 @@ def write_file(
     path: str,
     content: str,
     *,
-    workspace: Path | None = None,
+    workspace: Path | PinnedRoot | None = None,
 ) -> str:
     """Write a file (overwrite existing content, create parent directories)."""
     if not isinstance(content, str):
@@ -306,7 +306,12 @@ async def run_write(
     view: SessionToolView,
 ) -> str:
     """Tool entry: run the synchronous write in a worker thread."""
-    return await asyncio.to_thread(write_file, path, content, workspace=view.workspace)
+    return await asyncio.to_thread(
+        write_file,
+        path,
+        content,
+        workspace=view.workspace_pin or view.workspace,
+    )
 
 
 WRITE_TOOL = Tool(

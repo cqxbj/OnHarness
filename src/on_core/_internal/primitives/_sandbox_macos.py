@@ -84,12 +84,45 @@ def macos_temp_writable_dirs() -> tuple[Path, ...]:
 # ---------------------------------------------------------------------------
 
 
-def seatbelt_profile(writable_dirs: Sequence[Path | str]) -> str:
+def _protected_unlink_literals(
+    writable_dirs: Sequence[Path],
+    temp_roots: Sequence[Path],
+) -> tuple[Path, ...]:
+    """Return workspace roots and temp-resident ancestors to shield from rename/unlink."""
+    seen: set[str] = set()
+    protected: list[Path] = []
+    temp_set = set(temp_roots)
+    for directory in writable_dirs:
+        if directory in temp_set:
+            continue
+        key = str(directory)
+        if key not in seen:
+            seen.add(key)
+            protected.append(directory)
+        for temp_root in temp_roots:
+            if directory.is_relative_to(temp_root):
+                cur = directory.parent
+                while cur != temp_root and cur != cur.parent:
+                    cur_key = str(cur)
+                    if cur_key not in seen:
+                        seen.add(cur_key)
+                        protected.append(cur)
+                    cur = cur.parent
+    return tuple(protected)
+
+
+def seatbelt_profile(
+    writable_dirs: Sequence[Path | str],
+    *,
+    protected_dirs: Sequence[Path | str] = (),
+) -> str:
     """Build an SBPL profile allowing reads/network and limiting writes."""
-    subpaths = [
-        f'  (subpath "{_escape_sbpl_string(str(d))}")' for d in _dedupe_resolved(writable_dirs)
-    ]
-    return "\n".join((*_PROFILE_HEADER, *subpaths, ")"))
+    resolved_writable = _dedupe_resolved(writable_dirs)
+    subpaths = [f'  (subpath "{_escape_sbpl_string(str(d))}")' for d in resolved_writable]
+    lines = [*_PROFILE_HEADER, *subpaths, ")"]
+    for protected in _dedupe_resolved(protected_dirs):
+        lines.append(f'(deny file-write-unlink (literal "{_escape_sbpl_string(str(protected))}"))')
+    return "\n".join(lines)
 
 
 def probe_seatbelt() -> tuple[bool, str, str | None]:
@@ -120,5 +153,8 @@ def wrap_seatbelt(
     writable_dirs: Sequence[Path | str],
 ) -> tuple[str, ...]:
     """Wrap a POSIX command argv with ``sandbox-exec -p <profile>``."""
-    roots = (*macos_temp_writable_dirs(), *writable_dirs)
-    return (executable, "-p", seatbelt_profile(roots), *argv)
+    temp_roots = macos_temp_writable_dirs()
+    resolved_dirs = _dedupe_resolved(writable_dirs)
+    protected = _protected_unlink_literals(resolved_dirs, temp_roots)
+    roots = (*temp_roots, *resolved_dirs)
+    return (executable, "-p", seatbelt_profile(roots, protected_dirs=protected), *argv)

@@ -123,6 +123,7 @@ async def run_shell(
             timeout_seconds,
             spill_path=spill_path,
             writable_roots=writable_roots,
+            workspace_pin=view.workspace_pin,
         )
         return result, format_shell_result(result, timeout_ms)
 

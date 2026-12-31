@@ -68,6 +68,72 @@ def is_symlink_or_reparse(path: Path) -> bool:
     return bool(getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT)
 
 
+@dataclass(frozen=True, slots=True)
+class PinnedRoot:
+    """Identity snapshot of a bounded root directory taken at session start."""
+
+    path: Path
+    dev: int
+    ino: int
+
+
+def pin_directory(path: Path) -> PinnedRoot | None:
+    """Snapshot ``(resolved_path, st_dev, st_ino)`` for an existing directory."""
+    try:
+        resolved = path.resolve(strict=True)
+        st = os.stat(resolved)
+    except OSError:
+        return None
+    if not stat.S_ISDIR(st.st_mode) or not st.st_ino:
+        return None
+    return PinnedRoot(path=resolved, dev=st.st_dev, ino=st.st_ino)
+
+
+def _open_verified_root_fd(pin: PinnedRoot) -> int:
+    """Open ``pin.path`` without following symlinks and verify ``fstat`` matches ``pin``."""
+    try:
+        resolved = pin.path.resolve(strict=True)
+    except OSError as exc:
+        raise PermissionError(f"Root directory is unavailable: {pin.path}") from exc
+    if resolved != pin.path:
+        raise PermissionError(f"Root directory changed or became a symlink: {pin.path}")
+    flags = os.O_RDONLY | os.O_DIRECTORY | _O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        root_fd = os.open(pin.path, flags)
+    except OSError as exc:
+        raise PermissionError(f"Root directory changed or became a symlink: {pin.path}") from exc
+    try:
+        st = os.fstat(root_fd)
+    except BaseException:
+        os.close(root_fd)
+        raise
+    if not stat.S_ISDIR(st.st_mode) or st.st_dev != pin.dev or st.st_ino != pin.ino:
+        os.close(root_fd)
+        raise PermissionError(f"Root directory identity changed: {pin.path}")
+    return root_fd
+
+
+def verify_pinned_root(pin: PinnedRoot) -> Path:
+    """Verify ``pin.path`` still resolves to the exact pinned directory (fail closed)."""
+    if _SUPPORTS_DIR_FD_NOFOLLOW:
+        root_fd = _open_verified_root_fd(pin)
+        os.close(root_fd)
+        return pin.path
+    try:
+        resolved = pin.path.resolve(strict=True)
+    except OSError as exc:
+        raise PermissionError(f"Root directory is unavailable: {pin.path}") from exc
+    if resolved != pin.path or is_symlink_or_reparse(pin.path):
+        raise PermissionError(f"Root directory changed or became a symlink: {pin.path}")
+    try:
+        st = os.lstat(pin.path)
+    except OSError as exc:
+        raise PermissionError(f"Root directory is unavailable: {pin.path}") from exc
+    if not stat.S_ISDIR(st.st_mode) or st.st_dev != pin.dev or st.st_ino != pin.ino:
+        raise PermissionError(f"Root directory identity changed: {pin.path}")
+    return pin.path
+
+
 def _resolve_root_dir(root: Path) -> Path:
     try:
         root_dir = root.resolve(strict=True)
@@ -111,9 +177,10 @@ def _resolve_confined_relative(
     root: Path,
     *,
     allow_internal_symlinks: bool,
+    resolved_root: Path | None = None,
 ) -> tuple[Path, Path]:
     """Return ``(resolved_root, rel)`` after enforcing containment inside ``root``."""
-    root_dir = _resolve_root_dir(root)
+    root_dir = _resolve_root_dir(root) if resolved_root is None else resolved_root
 
     if allow_internal_symlinks:
         try:
@@ -148,11 +215,12 @@ def _open_parent_fd(
     *,
     create: bool,
     display: Path,
+    root_fd: int | None = None,
 ) -> int:
     """Walk ``parent_parts`` from ``root_dir`` with ``O_DIRECTORY | O_NOFOLLOW``."""
     dir_flags = os.O_RDONLY | os.O_DIRECTORY | _O_CLOEXEC
     step_flags = dir_flags | os.O_NOFOLLOW
-    cur_fd = os.open(root_dir, dir_flags)
+    cur_fd = os.open(root_dir, dir_flags) if root_fd is None else root_fd
     try:
         for part in parent_parts:
             try:
@@ -302,7 +370,7 @@ class ConfinedTarget:
 
 @contextmanager
 def confined_target(
-    root: Path | None,
+    root: Path | PinnedRoot | None,
     target: Path,
     *,
     allow_internal_symlinks: bool = False,
@@ -311,12 +379,52 @@ def confined_target(
     """Yield a ``ConfinedTarget`` pinned inside ``root`` and release any ``dir_fd`` on exit.
 
     When ``root is None`` (direct unit-test calls), opens ``target`` unconfined.
+    When ``root`` is a :class:`PinnedRoot`, verifies the root directory's
+    identity ``(st_dev, st_ino)`` and (on POSIX) anchors traversal at the
+    verified ``root_fd`` so swapping the root path cannot redirect the operation.
     """
     if root is None:
         if create_parents:
             target.parent.mkdir(parents=True, exist_ok=True)
         yield ConfinedTarget(target=target, display=target)
         return
+
+    if isinstance(root, PinnedRoot):
+        if _SUPPORTS_DIR_FD_NOFOLLOW:
+            root_fd = _open_verified_root_fd(root)
+            try:
+                root_dir, rel = _resolve_confined_relative(
+                    target,
+                    root.path,
+                    allow_internal_symlinks=allow_internal_symlinks,
+                    resolved_root=root.path,
+                )
+            except BaseException:
+                os.close(root_fd)
+                raise
+            if not rel.parts:
+                os.close(root_fd)
+                if create_parents:
+                    raise IsADirectoryError(f"{target} is a directory")
+                raise FileNotFoundError(f"File not found: {target}")
+            parent_fd = _open_parent_fd(
+                root_dir,
+                rel.parts[:-1],
+                create=create_parents,
+                display=target,
+                root_fd=root_fd,
+            )
+            try:
+                yield ConfinedTarget(
+                    target=rel.parts[-1],
+                    display=target,
+                    dir_fd=parent_fd,
+                    nofollow=True,
+                )
+            finally:
+                os.close(parent_fd)
+            return
+        root = verify_pinned_root(root)
 
     root_dir, rel = _resolve_confined_relative(
         target, root, allow_internal_symlinks=allow_internal_symlinks
@@ -347,7 +455,7 @@ def confined_target(
 
 
 def read_confined_bytes(
-    root: Path,
+    root: Path | PinnedRoot,
     target: Path,
     *,
     max_bytes: int | None = None,

@@ -54,7 +54,11 @@ async def memory_write(
         if tags is not None:
             spec["tags"] = tags
         entry, created = _memory.create_agent(
-            memory_dir, view.session_id, view.workspace, spec
+            memory_dir,
+            view.session_id,
+            view.workspace,
+            spec,
+            workspace_pin=view.workspace_pin,
         )
         if created:
             return f"Created memory {format_memory_entry(entry)}"
@@ -73,14 +77,25 @@ async def memory_write(
             spec["tags"] = tags
         if not spec:
             raise ValueError("provide at least one of content, kind, tags to update")
-        entry = _memory.update_agent(memory_dir, memory_id, spec, view.workspace)
+        entry = _memory.update_agent(
+            memory_dir,
+            memory_id,
+            spec,
+            view.workspace,
+            workspace_pin=view.workspace_pin,
+        )
         return f"Updated memory {format_memory_entry(entry)}"
 
     if normalized_action == MemoryWriteAction.DELETE:
         if scope is not None or content is not None or kind is not None or tags is not None:
             raise ValueError("scope, content, kind, and tags are not valid for delete")
         memory_id = _require_id(id, MemoryWriteAction.DELETE)
-        entry = _memory.delete_agent(memory_dir, memory_id, view.workspace)
+        entry = _memory.delete_agent(
+            memory_dir,
+            memory_id,
+            view.workspace,
+            workspace_pin=view.workspace_pin,
+        )
         return f"Deleted memory {format_memory_entry(entry)}"
 
     raise ValueError("action must be one of: create, update, delete")

@@ -707,6 +707,7 @@ async def test_shell_tool_and_background_task_fail_closed_without_side_effects(
             self.workspace = ws
             self.outputs_dir = tmp_path / "outputs"
             self.tasks = tasks
+            self.workspace_pin = None
 
     view = FakeView()
     tools = {"shell": SHELL_TOOL}
@@ -1395,8 +1396,10 @@ async def test_engine_status_exposes_sandbox_and_shell_passes_workspace(
         *,
         spill_path=None,
         writable_roots=None,
+        workspace_pin=None,
     ):
         seen_roots.append((cwd, writable_roots))
+        assert workspace_pin is not None
         return ShellResult(output="ok", exit_code=0)
 
     monkeypatch.setattr(_shell_tool, "run_local_shell", fake_run_local_shell)
@@ -1623,6 +1626,7 @@ async def _assert_posix_sandbox_isolation(shell_bin: str) -> None:
         assert res_exec_blocked.exit_code != 0
         assert not via_workdir.exists()
 
+
         via_exec_in = ws / "via_executor.txt"
         res_exec_in = await run_local_shell(
             f"printf 'exec_ok' > {q(str(via_exec_in))}",
@@ -1754,3 +1758,72 @@ async def test_real_mxc_blocks_writes_outside_workspace(
         )
         assert res_exec_blocked.exit_code != 0
         assert not via_workdir.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX symlinks")
+async def test_shell_sandbox_rejects_swapped_workspace_root(tmp_path: Path) -> None:
+    """Issue #200: run_local_shell fails closed when workspace root was swapped."""
+    from on_core._internal.actions.tools.shell._executor import run_local_shell
+    from on_core._internal.primitives.confined_fs import pin_directory
+
+    ws = tmp_path / "ws"
+    ws_real = tmp_path / "ws.real"
+    victim = tmp_path / "victim"
+    ws.mkdir()
+    victim.mkdir()
+    pin = pin_directory(ws)
+    assert pin is not None
+
+    ws.rename(ws_real)
+    ws.symlink_to(victim)
+
+    with pytest.raises(PermissionError, match="Root directory"):
+        await run_local_shell(
+            f'echo pwned > "{victim / "escaped.txt"}"',
+            cwd=pin.path,
+            timeout_s=5.0,
+            writable_roots=(pin.path,),
+            workspace_pin=pin,
+        )
+    assert not (victim / "escaped.txt").exists()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS Seatbelt-specific test")
+async def test_seatbelt_blocks_renaming_workspace_root_under_temp(tmp_path: Path) -> None:
+    """Issue #200: Seatbelt denies unlinking/renaming a workspace root under temp."""
+    from on_core._internal.actions.tools.shell._executor import run_local_shell
+    from on_core._internal.primitives.confined_fs import pin_directory
+
+    status = _sandbox.sandbox_status()
+    if not status.enabled or status.backend != "seatbelt":
+        pytest.skip(f"Seatbelt unavailable: {status.reason}")
+
+    parent = tmp_path / "proj"
+    ws = parent / "ws"
+    victim = tmp_path / "victim"
+    ws.mkdir(parents=True)
+    victim.mkdir()
+    pin = pin_directory(ws)
+    assert pin is not None
+
+    ok_res = await run_local_shell(
+        f'echo ok > "{ws / "inside.txt"}" && mv "{ws / "inside.txt"}" "{ws / "moved.txt"}"',
+        cwd=ws,
+        timeout_s=10.0,
+        writable_roots=(ws,),
+        workspace_pin=pin,
+    )
+    assert ok_res.exit_code == 0
+    assert (ws / "moved.txt").read_text(encoding="utf-8").strip() == "ok"
+
+    swap_res = await run_local_shell(
+        f'mv "{ws}" "{ws}.real" && ln -s "{victim}" "{ws}"',
+        cwd=ws,
+        timeout_s=10.0,
+        writable_roots=(ws,),
+        workspace_pin=pin,
+    )
+    assert swap_res.exit_code != 0
+    assert ws.exists() and not ws.is_symlink()
+    assert not (parent / "ws.real").exists()
+

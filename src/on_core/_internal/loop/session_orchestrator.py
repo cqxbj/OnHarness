@@ -62,6 +62,7 @@ from ..input.tool_schemas import (
 )
 from ..model.llm import LLMClient
 from ..primitives import persistence as _persistence
+from ..primitives.confined_fs import pin_directory
 from ..primitives.sandbox import sandbox_status
 from ..primitives.shell_env import shell_environment
 from ..primitives.tasks import TaskRegistry, TaskResult, TaskSnapshot
@@ -226,6 +227,7 @@ class SessionOrchestrator:
         self.session_id = state.session_id
         self.parent_id = parent.session_id if parent is not None else None
         self.workspace = Path(state.workspace).resolve()
+        self._workspace_pin = pin_directory(self.workspace)
         self.outputs_dir = _resolve_outputs_dir(
             self.session_id,
             is_child=parent is not None,
@@ -417,6 +419,7 @@ class SessionOrchestrator:
             user_skills_dir=self._user_skills_dir,
             tasks=self._tasks,
             on_task_claimed=self._on_task_claimed if self._tasks is not None else None,
+            workspace_pin=self._workspace_pin,
         )
 
     def _init_runtime(self) -> None:
