@@ -78,6 +78,34 @@ def _resolve_root_dir(root: Path) -> Path:
     return root_dir
 
 
+def relative_to_root(target: Path, root: Path) -> Path | None:
+    """Return ``target`` relative to ``root`` using filesystem identity semantics.
+
+    Callers enforcing containment must pass already-resolved paths (so ``..``
+    and symlinks are already collapsed). On case-insensitive volumes such as
+    default macOS APFS, ``Path.is_relative_to()`` compares strings verbatim and
+    can reject a case-variant prefix of the same directory; walking existing
+    ancestors with ``os.lstat()`` + ``os.path.samestat()`` lets the OS decide
+    via ``(st_dev, st_ino)`` without guessing filesystem folding rules.
+    """
+    if target.is_relative_to(root):
+        return target.relative_to(root)
+    try:
+        root_stat = os.stat(root)
+    except OSError:
+        return None
+    if not root_stat.st_ino:
+        return None
+    for candidate in (target, *target.parents):
+        try:
+            cand_stat = os.lstat(candidate)
+        except OSError:
+            continue
+        if os.path.samestat(cand_stat, root_stat):
+            return target.relative_to(candidate)
+    return None
+
+
 def _resolve_confined_relative(
     target: Path,
     root: Path,
@@ -92,9 +120,10 @@ def _resolve_confined_relative(
             resolved = target.resolve(strict=False)
         except (OSError, RuntimeError) as exc:
             raise PermissionError(f"Cannot safely resolve path inside root: {target}") from exc
-        if not resolved.is_relative_to(root_dir):
+        rel = relative_to_root(resolved, root_dir)
+        if rel is None:
             raise PermissionError(f"Path is outside root: {target}")
-        return root_dir, resolved.relative_to(root_dir)
+        return root_dir, rel
 
     # Strict mode: do NOT call target.resolve(). Keep the lexical relative path
     # so any symlink component below root_dir is rejected by the walk below.
@@ -200,7 +229,7 @@ def _verify_fallback_leaf(leaf: Path, root_dir: Path, display: Path) -> None:
         resolved = leaf.resolve(strict=False)
     except (OSError, RuntimeError) as exc:
         raise PermissionError(f"Cannot safely resolve path inside root: {display}") from exc
-    if not resolved.is_relative_to(root_dir):
+    if relative_to_root(resolved, root_dir) is None:
         raise PermissionError(f"Path is outside root: {display}")
 
 
@@ -377,7 +406,7 @@ def resolve_confined_dir(
         if allow_internal_symlinks:
             target = candidate if candidate.is_absolute() else root_dir / candidate
             resolved = target.resolve(strict=False)
-            if not resolved.is_relative_to(root_dir):
+            if relative_to_root(resolved, root_dir) is None:
                 return None
             return resolved
         raw_root = root.expanduser().absolute()

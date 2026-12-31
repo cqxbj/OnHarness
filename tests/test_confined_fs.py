@@ -191,3 +191,70 @@ def test_confined_fs_typed_errors_replace_message_matching(tmp_path: Path) -> No
             if unreadable_md.exists():
                 unreadable_md.chmod(0o600)
 
+
+def test_relative_to_root_and_workspace_writes_respect_volume_case_sensitivity(
+    tmp_path: Path,
+) -> None:
+    """Issue #137: confined_fs and write/edit follow OS directory identity semantics."""
+    from on_core._internal.actions.tools.files.edit import edit_file, write_file
+
+    ws = tmp_path / "Project"
+    ws.mkdir()
+    variant_dir = tmp_path / "project"
+    case_insensitive = False
+    try:
+        case_insensitive = variant_dir.exists() and variant_dir.samefile(ws)
+    except OSError:
+        case_insensitive = False
+
+    ws_resolved = ws.resolve()
+    variant_resolved = variant_dir.resolve(strict=False)
+    inside_new = variant_resolved / "sub" / "new.txt"
+    sibling = tmp_path / "Projects"
+    sibling.mkdir()
+    outside_variant = (tmp_path / "projects" / "file.txt").resolve(strict=False)
+
+    assert confined_fs.relative_to_root(outside_variant, ws_resolved) is None
+
+    if case_insensitive:
+        assert confined_fs.relative_to_root(variant_resolved, ws_resolved) == Path(".")
+        assert confined_fs.relative_to_root(inside_new, ws_resolved) == Path("sub/new.txt")
+        assert (
+            confined_fs.resolve_confined_dir(
+                ws, variant_dir / "sub", allow_internal_symlinks=True
+            )
+            == variant_resolved / "sub"
+        )
+        write_file(str(variant_dir / "sub" / "new.txt"), "hello", workspace=ws)
+        assert (ws / "sub" / "new.txt").read_text(encoding="utf-8") == "hello"
+        edit_file(
+            str(variant_dir / "sub" / "new.txt"),
+            "hello",
+            "world",
+            workspace=ws,
+        )
+        assert (ws / "sub" / "new.txt").read_text(encoding="utf-8") == "world"
+    else:
+        assert confined_fs.relative_to_root(inside_new, ws_resolved) is None
+        assert (
+            confined_fs.resolve_confined_dir(
+                ws, variant_dir / "sub", allow_internal_symlinks=True
+            )
+            is None
+        )
+        with pytest.raises(PermissionError):
+            write_file(str(variant_dir / "sub" / "new.txt"), "hello", workspace=ws)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX symlinks")
+def test_relative_to_root_does_not_follow_symlink_ancestor(tmp_path: Path) -> None:
+    ws = tmp_path / "Project"
+    ws.mkdir()
+    link = tmp_path / "alias_link"
+    try:
+        link.symlink_to(ws)
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform")
+    assert confined_fs.relative_to_root(link / "file.txt", ws.resolve()) is None
+
+

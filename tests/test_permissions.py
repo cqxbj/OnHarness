@@ -668,6 +668,30 @@ def test_permissions_store_round_trip_and_preview(tmp_path: Path) -> None:
         validate_shell_pattern("deny", "   ")
 
 
+def test_save_permissions_rejects_unknown_shell_rule_keys(tmp_path: Path) -> None:
+    """Issue #135: unknown shell rule keys must fail instead of being dropped."""
+    path = tmp_path / "permissions.json"
+    save_permissions_shell(path, {"deny": ["rm -rf /"], "confirm": []})
+    before = path.read_text(encoding="utf-8")
+
+    with pytest.raises(ValueError, match="unknown shell rule.*allow, deni"):
+        save_permissions_shell(
+            path,
+            {
+                "deny": ["rm -rf /"],
+                "confirm": [],
+                "allow": ["ls"],
+                "deni": ["sudo"],
+            },
+        )
+    assert path.read_text(encoding="utf-8") == before
+
+    missing = tmp_path / "missing.json"
+    with pytest.raises(ValueError, match="unknown shell rule"):
+        save_permissions_shell(missing, {"deny": ["rm -rf /"], "allow": ["ls"]})
+    assert not missing.exists()
+
+
 def test_permissions_file_with_bom_loads_and_keeps_unknown_keys_on_save(tmp_path: Path) -> None:
     path = tmp_path / "permissions.json"
     document = {"custom_key": "keep_me", "shell": {"deny": ["terraform destroy"], "confirm": []}}
@@ -1215,6 +1239,46 @@ def test_decide_permission_validates_every_path_arg_for_write_tools(
     assert ws_err.result is ToolPermission.DENY
     assert ws_err.rule_id == "workspace.invalid_target"
     assert ws_err.stage == "workspace_gate"
+
+
+def test_workspace_gate_respects_volume_case_sensitivity(tmp_path: Path) -> None:
+    """Issue #137: case-variant paths inside the workspace follow volume semantics."""
+    ws = tmp_path / "Project"
+    ws.mkdir()
+    variant_dir = tmp_path / "project"
+    case_insensitive = False
+    try:
+        case_insensitive = variant_dir.exists() and variant_dir.samefile(ws)
+    except OSError:
+        case_insensitive = False
+
+    inside_variant = variant_dir / "new.txt"
+    sibling = tmp_path / "Projects"
+    sibling.mkdir()
+    outside_variant = tmp_path / "projects" / "file.txt"
+
+    dec = decide_permission(
+        WRITE_TOOL,
+        {"path": str(inside_variant), "content": "x"},
+        workspace=ws,
+        mode=ApprovalMode.BUILD,
+    )
+    if case_insensitive:
+        assert dec.result is ToolPermission.ALLOW
+        assert dec.rule_id == "default.write"
+    else:
+        assert dec.result is ToolPermission.DENY
+        assert dec.rule_id == "workspace.outside"
+        assert dec.stage == "workspace_gate"
+
+    sibling_dec = decide_permission(
+        WRITE_TOOL,
+        {"path": str(outside_variant), "content": "x"},
+        workspace=ws,
+        mode=ApprovalMode.BUILD,
+    )
+    assert sibling_dec.result is ToolPermission.DENY
+    assert sibling_dec.rule_id == "workspace.outside"
 
 
 async def test_authorize_tool_call_blocks_invalid_multi_path_write_without_prompting(

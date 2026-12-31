@@ -349,6 +349,27 @@ def _resolve_workspace_root(workspace: Path, *, resolved: bool) -> Path | None:
         return None
 
 
+def _is_within_workspace(path: Path, workspace_root: Path) -> bool:
+    """Return True when resolved ``path`` lies inside ``workspace_root`` on disk."""
+    if path.is_relative_to(workspace_root):
+        return True
+    try:
+        root_stat = workspace_root.stat()
+    except OSError:
+        return False
+    if not root_stat.st_ino:
+        return False
+    root_id = (root_stat.st_dev, root_stat.st_ino)
+    for candidate in (path, *path.parents):
+        try:
+            cand_stat = candidate.lstat()
+        except OSError:
+            continue
+        if (cand_stat.st_dev, cand_stat.st_ino) == root_id:
+            return True
+    return False
+
+
 def _tool_file_paths(
     tool,
     args: Mapping[str, object],
@@ -455,7 +476,7 @@ def decide_permission(
                 "workspace.invalid_target",
                 stage=PermissionStage.WORKSPACE_GATE,
             )
-        if not all(path.is_relative_to(workspace_root) for path in file_paths):
+        if not all(_is_within_workspace(path, workspace_root) for path in file_paths):
             return PermissionDecision(
                 ToolPermission.DENY,
                 (
