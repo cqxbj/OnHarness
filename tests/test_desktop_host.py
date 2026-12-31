@@ -1481,3 +1481,64 @@ async def test_failed_startup_clears_prevent_close_and_shuts_down(
     assert page.window.prevent_close is False
     assert page.window.destroyed is True
     assert engine.status().state == contracts.EngineState.TERMINATED
+
+
+async def test_remove_active_project_lands_on_unassociated_new_conversation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #49: removing the active project clears active instead of opening another."""
+    from on_desktop.state.transcript import Transcript
+
+    data = tmp_path / "data"
+    ws_a = tmp_path / "project_a"
+    ws_b = tmp_path / "project_b"
+    ws_a.mkdir()
+    ws_b.mkdir()
+    desktop_path = data / "desktop.json"
+
+    async with Engine(data) as engine:
+        engine.add_project(ws_a)
+        engine.add_project(ws_b)
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            desktop_path,
+        )
+        transcripts: list[Transcript] = []
+        host.bind_ui(
+            set_ui=lambda _fn: None,
+            set_transcript=lambda fn: transcripts.append(fn(Transcript([]))),
+            set_desktop=lambda _cfg: None,
+            set_core=lambda _value: None,
+            set_seed=lambda _fn: None,
+        )
+        try:
+            await host.mount()
+            assert await host._open_session(ws_a)
+            removed_active = host._active_id
+            assert removed_active
+
+            created: list[Path] = []
+            original_create = engine.create_session
+
+            def record_create(workspace, *args, **kwargs):
+                created.append(Path(workspace))
+                return original_create(workspace, *args, **kwargs)
+
+            monkeypatch.setattr(engine, "create_session", record_create)
+            await host.remove_project(ws_a)
+
+            assert created == []
+            assert host._active_id == ""
+            assert removed_active not in host._entries
+            assert host._entries == {}
+            assert transcripts[-1].items == []
+            assert [p.path for p in engine.projects()] == [str(ws_b.resolve())]
+            snap = host._snapshot()
+            assert snap.workspace_path == ""
+            assert snap.workspace_name == ""
+            assert snap.is_draft is True
+        finally:
+            await host._shutdown()

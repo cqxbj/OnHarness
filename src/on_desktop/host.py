@@ -1330,7 +1330,9 @@ class DesktopHost:
     async def remove_project(self, path: str | Path) -> None:
         """Unregister a project and delete its saved conversation records only.
 
-        Never touches files inside the project directory on disk.
+        Removing the project that owns the active conversation clears the active
+        view to the project-less new-conversation state instead of opening
+        another project. Never touches files inside the project directory on disk.
         """
         if self._closing:
             return
@@ -1341,18 +1343,17 @@ class DesktopHost:
 
         remaining = [p.path for p in self.engine.projects() if p.path != target]
         matching_ids = {sid for sid, _ in matching}
-        need_replacement = self._active_id in matching_ids or len(matching_ids) >= len(
-            self._entries
-        )
-        next_workspace = Path(remaining[0]) if remaining else None
-        if need_replacement:
-            if next_workspace is not None:
-                await self._open_session(next_workspace)
-            else:
-                self._active_id = ""
-                if self._set_transcript is not None:
-                    self._set_transcript(lambda _t: Transcript([]))
-                self._seed_composer("")
+
+        def clear_active() -> None:
+            self._active_id = ""
+            if self._set_transcript is not None:
+                self._set_transcript(lambda _t: Transcript([]))
+            self._seed_composer("")
+
+        if self._active_id in matching_ids:
+            # Removing the active project's last view must not jump into another
+            # project's draft: land on the project-less new-conversation state.
+            clear_active()
 
         for sid, item in matching:
             if sid not in self._entries:
@@ -1374,10 +1375,6 @@ class DesktopHost:
             else saved_ws
         )
         self._save_active_workspace(next_saved_ws)
-        if need_replacement and self._active_id in self._entries:
-            if self._set_transcript is not None:
-                self._set_transcript(lambda _t: self.active.transcript)
-            self._seed_composer("")
         self._refresh()
 
     async def _confirm_workspace_access(self, workspace: Path) -> bool:
