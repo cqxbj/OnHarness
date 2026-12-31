@@ -1195,18 +1195,21 @@ class DesktopHost:
         except asyncio.CancelledError:
             # History is replaced only after a successful summary, so a
             # cancelled compaction leaves the conversation untouched.
-            self._event(entry, add_note, "Compaction cancelled")
+            if not self._closing:
+                self._event(entry, add_note, "Compaction cancelled")
             raise
         except Exception as exc:  # noqa: BLE001 - report in the transcript
-            self._event(
-                entry,
-                add_note,
-                f"Context compaction failed: {type(exc).__name__}: {exc}",
-            )
+            if not self._closing:
+                self._event(
+                    entry,
+                    add_note,
+                    f"Context compaction failed: {type(exc).__name__}: {exc}",
+                )
         finally:
-            self._set_busy(entry, False)
-            self._save_entry(entry)
-            self._refresh()
+            if not self._closing:
+                self._set_busy(entry, False)
+                self._save_entry(entry)
+                self._refresh()
 
     async def new_chat(self, workspace: str | Path | None = None) -> None:
         if self._closing:
@@ -1218,6 +1221,8 @@ class DesktopHost:
             if self._page != Page.CHAT:
                 self.close_page()
             await self._discard_drafts()
+            if self._closing:
+                return
             self._active_id = ""
             self._suggestions = None
             self._render_dropdown()
@@ -1235,7 +1240,10 @@ class DesktopHost:
             if matching:
                 self.switch_session(matching[0][0])
             return
-        if await self._open_session(target):
+        opened = await self._open_session(target)
+        if self._closing:
+            return
+        if opened:
             try:
                 key = self.engine.add_project(target).path
             except (OSError, ValueError) as exc:
@@ -1251,7 +1259,10 @@ class DesktopHost:
             return
         if self._page != Page.CHAT:
             self.close_page()
-        if await self._open_session(workspace):
+        opened = await self._open_session(workspace)
+        if self._closing:
+            return
+        if opened:
             try:
                 key = self.engine.add_project(workspace).path
             except (OSError, ValueError) as exc:
@@ -1360,6 +1371,8 @@ class DesktopHost:
                 continue
             item.closing = True
             await self._close_quietly(item.session)
+            if self._closing:
+                return
             self._entries.pop(sid, None)
         try:
             self.engine.remove_project(target, delete_sessions=self._persist)
@@ -1543,10 +1556,14 @@ class DesktopHost:
             entry = self._register_entry(session, draft=True)
             self._active_id = session.session_id
             await self._start_session(entry)
+            if self._closing:
+                return False
             if self._startup_warnings:
                 self._event(entry, add_note, "\n".join(self._startup_warnings))
                 self._startup_warnings.clear()
             await self._discard_drafts(keep=session.session_id)
+            if self._closing:
+                return False
             if self._set_transcript is not None:
                 self._set_transcript(lambda _t: entry.transcript)
             self._page = Page.CHAT
@@ -1556,6 +1573,8 @@ class DesktopHost:
             if session is not None:
                 self._entries.pop(session.session_id, None)
                 await self._close_quietly(session)
+            if self._closing:
+                return False
             if previous_active in self._entries:
                 self._active_id = previous_active
             elif self._entries:
@@ -1569,7 +1588,7 @@ class DesktopHost:
                 self._startup_warnings.append(message)
             return False
         finally:
-            if self._active_id in self._entries:
+            if not self._closing and self._active_id in self._entries:
                 self._refresh()
                 await self._focus_composer()
 
@@ -1625,21 +1644,26 @@ class DesktopHost:
         entry: _SessionEntry,
     ) -> None:
         """Remove one session entry, its record, and keep a clean active draft."""
+        if self._closing:
+            return
         workspace = Path(entry.session.snapshot().workspace)
         was_active = session_id == self._active_id
         # Always land on a fresh blank draft when deleting the active session
         # instead of jumping unexpectedly into another saved conversation.
         if was_active:
             await self._open_session(workspace)
-            if self._active_id == session_id:
-                # Opening the replacement draft failed; keep this session alive.
+            if self._closing or self._active_id == session_id:
+                # Closing, or the replacement draft failed; keep this session alive.
                 return
         entry.closing = True
         if session_id in self._entries:
             try:
                 await entry.session.close()
             except Exception as exc:  # noqa: BLE001 - continue removing entry
-                self._note_active_failure("Session close failed", exc)
+                if not self._closing:
+                    self._note_active_failure("Session close failed", exc)
+            if self._closing:
+                return
             del self._entries[session_id]
         if self._persist and entry.persisted:
             try:
@@ -1738,6 +1762,8 @@ class DesktopHost:
 
         try:
             status = await self.engine.install_shell_sandbox(on_progress=_report)
+            if self._closing:
+                return ("Window is closing", True)
             if status.enabled:
                 self._sandbox_install_message = ""
                 return ("MXC installed and ready", False)
@@ -1745,6 +1771,8 @@ class DesktopHost:
             self._sandbox_install_message = msg
             return (msg, True)
         except Exception as exc:  # noqa: BLE001 - surface network/disk error inline
+            if self._closing:
+                return ("Window is closing", True)
             msg = f"MXC download failed: {exc}"
             self._sandbox_install_message = msg
             return (msg, True)
@@ -2349,7 +2377,11 @@ class DesktopHost:
         try:
             warnings = await action()
         except Exception as exc:  # noqa: BLE001 - surface config/save errors
+            if self._closing:
+                return ("MCP is not available", True)
             return (f"Could not update MCP servers: {exc}", True)
+        if self._closing:
+            return ("MCP is not available", True)
         self._refresh()
         if warnings:
             return ("; ".join(warnings), True)

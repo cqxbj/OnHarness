@@ -1542,3 +1542,315 @@ async def test_remove_active_project_lands_on_unassociated_new_conversation(
             assert snap.is_draft is True
         finally:
             await host._shutdown()
+
+
+async def test_open_session_stops_when_closing_during_start(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #50: _open_session aborts after await when the window closes."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    async with Engine(data) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+
+            async def start_then_close(_entry: object) -> None:
+                host._closing = True
+
+            monkeypatch.setattr(host, "_start_session", start_then_close)
+            assert await host._open_session(ws) is False
+            assert host._startup_warnings == []
+        finally:
+            host._closing = False
+            await host._shutdown()
+
+
+async def test_new_chat_and_activate_workspace_stop_when_closing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #50: post-open engine writes are skipped when closing."""
+    from types import SimpleNamespace
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    async with Engine(data) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+            calls: list[str] = []
+
+            async def open_and_close(_workspace: Path) -> bool:
+                calls.append("open")
+                host._closing = True
+                return True
+
+            def record_add_project(path: Path) -> SimpleNamespace:
+                calls.append("add_project")
+                return SimpleNamespace(path=str(Path(path).resolve()))
+
+            monkeypatch.setattr(host, "_open_session", open_and_close)
+            monkeypatch.setattr(engine, "add_project", record_add_project)
+            await host.new_chat(ws)
+            assert calls == ["open"]
+
+            calls.clear()
+            host._closing = False
+            await host._activate_workspace(ws)
+            assert calls == ["open"]
+        finally:
+            host._closing = False
+            await host._shutdown()
+
+
+async def test_new_chat_none_stops_after_discard_drafts_when_closing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #50: new_chat(None) does not clear active state after closing."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    async with Engine(data) as engine:
+        engine.add_project(ws)
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+            host._active_id = "sentinel"
+
+            async def discard_then_close(*, keep: str = "") -> None:
+                host._closing = True
+
+            monkeypatch.setattr(host, "_discard_drafts", discard_then_close)
+            await host.new_chat(None)
+            assert host._active_id == "sentinel"
+        finally:
+            host._closing = False
+            await host._shutdown()
+
+
+async def test_remove_project_stops_when_closing_after_await(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #50: remove_project does not delete records once closing starts."""
+    data = tmp_path / "data"
+    ws_a = tmp_path / "project_a"
+    ws_b = tmp_path / "project_b"
+    ws_a.mkdir()
+    ws_b.mkdir()
+    async with Engine(data) as engine:
+        engine.add_project(ws_a)
+        engine.add_project(ws_b)
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+            assert await host._open_session(ws_a)
+            sid = host._active_id
+            remove_calls: list[str] = []
+            monkeypatch.setattr(
+                engine,
+                "remove_project",
+                lambda *_a, **_k: remove_calls.append("remove_project"),
+            )
+
+            async def close_then_close(_session: object) -> None:
+                host._closing = True
+
+            monkeypatch.setattr(host, "_close_quietly", close_then_close)
+            await host.remove_project(ws_a)
+            assert host._active_id == ""
+            assert remove_calls == []
+            assert sid in host._entries
+        finally:
+            host._closing = False
+            await host._shutdown()
+
+
+async def test_remove_session_entry_stops_when_closing_during_close(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #50: session deletion stops before removing records when closing."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    async with Engine(data) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+            assert await host._open_session(ws)
+            sid = host._active_id
+            entry = host._entries[sid]
+            entry.persisted = True
+            host._active_id = ""
+            delete_calls: list[str] = []
+            monkeypatch.setattr(
+                engine, "delete_session", lambda session_id: delete_calls.append(session_id)
+            )
+            original_close = entry.session.close
+
+            async def close_then_close() -> None:
+                host._closing = True
+
+            monkeypatch.setattr(entry.session, "close", close_then_close)
+            await host._remove_session_entry(sid, entry)
+            assert sid in host._entries
+            assert delete_calls == []
+            monkeypatch.setattr(entry.session, "close", original_close)
+        finally:
+            host._closing = False
+            await host._shutdown()
+
+
+async def test_compact_current_stops_after_await_when_closing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #50: compaction does not push notes or save after closing."""
+    from on_desktop.state.transcript import Transcript
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    async with Engine(data) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+            assert await host._open_session(ws)
+            entry = host.active
+            entry.draft = False
+            entry.persisted = False
+            saved: list[str] = []
+            monkeypatch.setattr(
+                engine, "save_session", lambda *_a, **_k: saved.append("save")
+            )
+            transcripts: list[Transcript] = []
+            host.bind_ui(
+                set_ui=lambda _fn: None,
+                set_transcript=lambda fn: transcripts.append(fn(Transcript([]))),
+                set_desktop=lambda _cfg: None,
+                set_core=lambda _value: None,
+                set_seed=lambda _fn: None,
+            )
+
+            async def compact_then_close() -> object:
+                host._closing = True
+                raise RuntimeError("Engine is terminated")
+
+            monkeypatch.setattr(entry.session, "compact", compact_then_close)
+            await host.compact_current()
+            assert saved == []
+            texts = [getattr(item, "text", "") for item in transcripts[-1].items]
+            assert not any("Context compaction failed" in text for text in texts)
+        finally:
+            host._closing = False
+            await host._shutdown()
+
+
+async def test_install_sandbox_returns_closed_status_when_closing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #50: install_sandbox reports a closed status after await on close."""
+    data = tmp_path / "data"
+    async with Engine(data) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+
+            async def install_then_close(*, on_progress: object = None) -> object:
+                host._closing = True
+                return contracts.SandboxStatusOutput(enabled=True, backend="mxc")
+
+            monkeypatch.setattr(engine, "install_shell_sandbox", install_then_close)
+            result = await host.install_sandbox()
+            assert result == ("Window is closing", True)
+            assert host._sandbox_installing is False
+
+            async def install_close_error(*, on_progress: object = None) -> object:
+                host._closing = True
+                raise RuntimeError("Engine is terminated")
+
+            monkeypatch.setattr(engine, "install_shell_sandbox", install_close_error)
+            assert await host.install_sandbox() == ("Window is closing", True)
+        finally:
+            host._closing = False
+            await host._shutdown()
+
+
+async def test_mcp_action_returns_closed_status_when_closing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #50: MCP settings actions skip refresh and return closed status."""
+    data = tmp_path / "data"
+    async with Engine(data) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+            refreshes: list[int] = []
+            monkeypatch.setattr(host, "_refresh", lambda: refreshes.append(1))
+
+            async def action_then_close() -> tuple[str, ...]:
+                host._closing = True
+                return ()
+
+            result = await host._run_mcp_action(action_then_close, "Saved")
+            assert result == ("MCP is not available", True)
+            assert refreshes == []
+
+            async def action_close_raise() -> tuple[str, ...]:
+                host._closing = True
+                raise RuntimeError("Engine is terminated")
+
+            result = await host._run_mcp_action(action_close_raise, "Saved")
+            assert result == ("MCP is not available", True)
+            assert refreshes == []
+        finally:
+            host._closing = False
+            await host._shutdown()
