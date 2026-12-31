@@ -652,3 +652,103 @@ def test_archived_workspace_bar_renders_readonly_and_delete_action() -> None:
     assert len(buttons) == 1
     buttons[0].on_click(None)
     assert deleted == [True]
+
+
+def _assert_radius_requires_uniform_border(
+    border: object,
+    border_radius: object,
+    label: str,
+) -> None:
+    """Mirror Flutter BoxBorder's assertion: radius requires a uniform Border."""
+    if border is None or border_radius is None:
+        return
+    sides = [getattr(border, name, None) for name in ("left", "top", "right", "bottom")]
+    if any(side is None for side in sides):
+        return
+    first = sides[0]
+    signature = (first.width, first.color, first.style)
+    uniform = all((side.width, side.color, side.style) == signature for side in sides[1:])
+    assert uniform, f"{label} combines a non-uniform Border with border_radius"
+
+
+def _walk_decoration_checks(control: object) -> None:
+    for item in _walk(control):
+        _assert_radius_requires_uniform_border(
+            getattr(item, "border", None),
+            getattr(item, "border_radius", None),
+            type(item).__name__,
+        )
+        decoration = getattr(item, "decoration", None)
+        if decoration is not None:
+            _assert_radius_requires_uniform_border(
+                getattr(decoration, "border", None),
+                getattr(decoration, "border_radius", None),
+                f"{type(item).__name__} decoration",
+            )
+
+
+def test_rendered_ui_never_pairs_nonuniform_border_with_radius(tmp_path: Path) -> None:
+    """Issue #54: approval, transcript notes, and markdown quotes stay valid."""
+    from on_desktop.state.transcript import NoteItem
+    from on_desktop.ui.approval import approval_content
+    from on_desktop.ui.theme import build_palette
+    from on_desktop.ui.transcript_view import ItemView, _markdown_control
+
+    palette = build_palette("light")
+    target = tmp_path / "note.txt"
+    target.write_text("old line\n", encoding="utf-8")
+    for name, args in (
+        ("write", {"path": str(target), "content": "new line\n"}),
+        (
+            "edit",
+            {"path": str(target), "oldString": "old line", "newString": "new line"},
+        ),
+    ):
+        _walk_decoration_checks(approval_content(palette, name, args, tmp_path))
+
+    item_component = Renderer(None).render(
+        ItemView, NoteItem(1, "first\nsecond"), palette
+    )
+    item_component._state.mounted = True
+    item_body = Renderer(item_component).render(
+        item_component.fn, *item_component.args, **item_component.kwargs
+    )
+    _walk_decoration_checks(item_body)
+    markdown = _markdown_control("> quoted text", palette)
+    blockquote = markdown.md_style_sheet.blockquote_decoration
+    _assert_radius_requires_uniform_border(
+        getattr(blockquote, "border", None),
+        getattr(blockquote, "border_radius", None),
+        "blockquote_decoration",
+    )
+
+
+def test_ui_source_never_pairs_nonuniform_border_with_radius() -> None:
+    """Issue #54: static guard across all desktop UI modules."""
+    import ast
+
+    ui_dir = Path(__file__).resolve().parents[1] / "src" / "on_desktop" / "ui"
+    violations: list[str] = []
+    for path in sorted(ui_dir.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            keywords = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+            if "border" not in keywords or "border_radius" not in keywords:
+                continue
+            border = ast.unparse(keywords["border"])
+            if "Border.only" in border:
+                violations.append(f"{path.name}:{node.lineno}: {border}")
+                continue
+            if isinstance(keywords["border"], ast.Call):
+                func = ast.unparse(keywords["border"].func)
+                side_names = {"left", "top", "right", "bottom"}
+                sides = {
+                    kw.arg: ast.unparse(kw.value)
+                    for kw in keywords["border"].keywords
+                    if kw.arg in side_names
+                }
+                if func.endswith("Border") and len(sides) > 1 and len(set(sides.values())) > 1:
+                    violations.append(f"{path.name}:{node.lineno}: {border}")
+    assert violations == []

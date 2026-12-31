@@ -486,16 +486,27 @@ def _ModeMenu(
             width=menu_width,
             height=footer_height,
             bgcolor=footer_hover_bg if can_install else footer_bg,
-            border=ft.Border.only(top=ft.BorderSide(1, footer_border)),
             border_radius=ft.BorderRadius.only(bottom_left=11, bottom_right=11),
-            padding=ft.Padding.symmetric(horizontal=14),
-            alignment=ft.Alignment.CENTER_LEFT,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             animate=HOVER_ANIM,
             on_hover=(on_sandbox_hover if can_install else None),
-            content=ft.Row(
-                footer_controls,
-                spacing=9,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            content=ft.Column(
+                [
+                    ft.Container(height=1, bgcolor=footer_border),
+                    ft.Container(
+                        height=max(0, footer_height - 1),
+                        padding=ft.Padding.symmetric(horizontal=14),
+                        alignment=ft.Alignment.CENTER_LEFT,
+                        content=ft.Row(
+                            footer_controls,
+                            spacing=9,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                    ),
+                ],
+                spacing=0,
+                tight=True,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
         ),
     )

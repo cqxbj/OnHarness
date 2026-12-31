@@ -192,7 +192,6 @@ def _markdown_control(text: str, palette: Palette) -> ft.Markdown:
         blockquote_decoration=ft.BoxDecoration(
             bgcolor=palette.code_bg,
             border=ft.Border.only(left=ft.BorderSide(2.5, palette.accent)),
-            border_radius=ft.BorderRadius.only(top_right=6, bottom_right=6),
         ),
         horizontal_rule_decoration=ft.BoxDecoration(
             border=ft.Border.only(top=ft.BorderSide(1, palette.border)),
@@ -1582,22 +1581,28 @@ def ItemView(item: UserItem | NoteItem, palette: Palette):
     # a flat left-accented strip; short notices stay a borderless tonal pill.
     if "\n" in item.text or len(item.text) > 100:
         return ft.Container(
-            content=ft.Text(
-                item.text,
-                size=palette.fs(12),
-                color=palette.text_secondary,
-                style=ft.TextStyle(height=1.55),
-                selectable=True,
+            content=ft.Row(
+                [
+                    ft.Container(width=2.5, bgcolor=palette.border_strong),
+                    ft.Container(
+                        content=ft.Text(
+                            item.text,
+                            size=palette.fs(12),
+                            color=palette.text_secondary,
+                            style=ft.TextStyle(height=1.55),
+                            selectable=True,
+                        ),
+                        padding=ft.Padding.symmetric(horizontal=14, vertical=10),
+                        expand=True,
+                    ),
+                ],
+                spacing=0,
+                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
             bgcolor=palette.surface_raised,
-            border=ft.Border(
-                left=ft.BorderSide(2.5, palette.border_strong),
-                top=ft.BorderSide(1, palette.border),
-                right=ft.BorderSide(1, palette.border),
-                bottom=ft.BorderSide(1, palette.border),
-            ),
+            border=ft.Border.all(1, palette.border),
             border_radius=ft.BorderRadius.only(top_right=RADIUS_CARD, bottom_right=RADIUS_CARD),
-            padding=ft.Padding.symmetric(horizontal=14, vertical=10),
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             margin=ft.Margin.symmetric(vertical=4),
         )
     return ft.Row(

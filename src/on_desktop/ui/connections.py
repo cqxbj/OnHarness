@@ -845,14 +845,9 @@ def ConnectionsPanel(
                         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                     ),
                     bgcolor=(palette.surface if palette.is_dark else palette.surface_raised),
-                    border=ft.Border(
-                        left=ft.BorderSide(
-                            3 if is_default else 1,
-                            palette.accent if is_default else palette.border,
-                        ),
-                        top=ft.BorderSide(1, palette.border),
-                        right=ft.BorderSide(1, palette.border),
-                        bottom=ft.BorderSide(1, palette.border),
+                    border=ft.Border.all(
+                        1,
+                        palette.accent if is_default else palette.border,
                     ),
                     border_radius=RADIUS_CARD,
                     padding=ft.Padding.symmetric(horizontal=16, vertical=13),
