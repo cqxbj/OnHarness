@@ -752,3 +752,92 @@ def test_ui_source_never_pairs_nonuniform_border_with_radius() -> None:
                 if func.endswith("Border") and len(sides) > 1 and len(set(sides.values())) > 1:
                     violations.append(f"{path.name}:{node.lineno}: {border}")
     assert violations == []
+
+
+def test_large_write_diff_skips_sequence_matcher_and_shows_summary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #59: oversized write content never reaches SequenceMatcher."""
+    from on_desktop.ui import approval as approval_mod
+    from on_desktop.ui.approval import approval_content
+    from on_desktop.ui.theme import build_palette
+
+    def fail_matcher(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("SequenceMatcher must not run on oversized diffs")
+
+    monkeypatch.setattr(approval_mod.difflib, "SequenceMatcher", fail_matcher)
+    palette = build_palette("light")
+
+    # Repeated blocks with >100 distinct tokens (the quadratic repro shape).
+    content = "\n".join(f"tok_{index % 150}" for index in range(20_000))
+    control = approval_content(
+        palette,
+        "write",
+        {"path": str(tmp_path / "big.txt"), "content": content},
+        tmp_path,
+    )
+    texts = "\n".join(_texts(control))
+    assert "Diff preview omitted" in texts
+    assert "After write: 20000 lines" in texts
+
+    # Line-count cap triggers even when the character budget is small.
+    many_lines = "\n".join("x" for _ in range(2_001))
+    line_control = approval_content(
+        palette,
+        "write",
+        {"path": str(tmp_path / "lines.txt"), "content": many_lines},
+        tmp_path,
+    )
+    line_texts = "\n".join(_texts(line_control))
+    assert "Diff preview omitted" in line_texts
+    assert "After write: 2001 lines" in line_texts
+
+
+def test_large_edit_diff_skips_sequence_matcher_and_bounds_replacement(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #59: oversized edit args and exploding replacements stay bounded."""
+    from on_desktop.ui import approval as approval_mod
+    from on_desktop.ui.approval import approval_content
+    from on_desktop.ui.theme import build_palette
+
+    def fail_matcher(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("SequenceMatcher must not run on oversized diffs")
+
+    monkeypatch.setattr(approval_mod.difflib, "SequenceMatcher", fail_matcher)
+    palette = build_palette("light")
+
+    # Oversized oldString/newString: summary without touching the target file.
+    huge_args_control = approval_content(
+        palette,
+        "edit",
+        {
+            "path": str(tmp_path / "missing.txt"),
+            "oldString": "a" * 100_001,
+            "newString": "b",
+        },
+        tmp_path,
+    )
+    huge_texts = "\n".join(_texts(huge_args_control))
+    assert "Diff preview omitted" in huge_texts
+    assert "Requested text: 1 lines" in huge_texts
+
+    # replaceAll whose estimated result exceeds the budget is not materialized.
+    target = tmp_path / "repeat.txt"
+    target.write_text("a\n" * 5_000, encoding="utf-8")
+    blowup_control = approval_content(
+        palette,
+        "edit",
+        {
+            "path": str(target),
+            "oldString": "a",
+            "newString": "z" * 100,
+            "replaceAll": True,
+        },
+        tmp_path,
+    )
+    blowup_texts = "\n".join(_texts(blowup_control))
+    assert "Diff preview omitted" in blowup_texts
+    assert "After edit: 5000 lines, 505000 characters" in blowup_texts

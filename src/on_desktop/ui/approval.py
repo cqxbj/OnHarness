@@ -24,6 +24,9 @@ _DIALOG_WIDTH = 760
 _DIALOG_HEIGHT = 440
 _MAX_PREVIEW_BYTES = 1_000_000
 _DIFF_ROW_LIMIT = 80
+# SequenceMatcher is quadratic on some inputs: keep it to bounded previews.
+_DIFF_MAX_LINES = 2_000
+_DIFF_MAX_CHARS = 100_000
 
 
 _APPROVAL_TITLES: dict[str, str] = {
@@ -302,6 +305,43 @@ def _side_row(
     )
 
 
+def _line_count(text: str) -> int:
+    if not text:
+        return 0
+    return text.count("\n") + (0 if text.endswith("\n") else 1)
+
+
+def _diff_summary(
+    palette: Palette,
+    *,
+    left_label: str,
+    right_label: str,
+    left_lines: int,
+    left_chars: int,
+    right_lines: int,
+    right_chars: int,
+) -> ft.Container:
+    body = "\n".join(
+        [
+            "Diff preview omitted: the change is too large to compare safely.",
+            f"{left_label}: {left_lines} lines, {left_chars} characters",
+            f"{right_label}: {right_lines} lines, {right_chars} characters",
+        ]
+    )
+    return ft.Container(
+        content=ft.Text(
+            body,
+            size=palette.fs(11.5),
+            color=palette.text_secondary,
+            style=ft.TextStyle(height=1.5),
+        ),
+        bgcolor=palette.code_bg,
+        border=ft.Border.all(1, palette.border),
+        border_radius=8,
+        padding=ft.Padding.symmetric(horizontal=13, vertical=10),
+    )
+
+
 def _side_by_side(
     old_text: str,
     new_text: str,
@@ -310,8 +350,28 @@ def _side_by_side(
     left_label: str,
     right_label: str,
 ) -> ft.Control:
+    if len(old_text) > _DIFF_MAX_CHARS or len(new_text) > _DIFF_MAX_CHARS:
+        return _diff_summary(
+            palette,
+            left_label=left_label,
+            right_label=right_label,
+            left_lines=_line_count(old_text),
+            left_chars=len(old_text),
+            right_lines=_line_count(new_text),
+            right_chars=len(new_text),
+        )
     old_lines = old_text.splitlines()
     new_lines = new_text.splitlines()
+    if len(old_lines) > _DIFF_MAX_LINES or len(new_lines) > _DIFF_MAX_LINES:
+        return _diff_summary(
+            palette,
+            left_label=left_label,
+            right_label=right_label,
+            left_lines=len(old_lines),
+            left_chars=len(old_text),
+            right_lines=len(new_lines),
+            right_chars=len(new_text),
+        )
     rows: list[ft.Control] = []
     hidden = 0
 
@@ -492,6 +552,17 @@ def _edit_diff(
 ) -> tuple[ft.Control, list[ft.Control]]:
     old = str(args.get("oldString") or "")
     new = str(args.get("newString") or "")
+    if len(old) > _DIFF_MAX_CHARS or len(new) > _DIFF_MAX_CHARS:
+        summary = _diff_summary(
+            palette,
+            left_label="Requested text",
+            right_label="Replacement",
+            left_lines=_line_count(old),
+            left_chars=len(old),
+            right_lines=_line_count(new),
+            right_chars=len(new),
+        )
+        return summary, []
     old_norm = _normalize_newlines(old)
     new_norm = _normalize_newlines(new)
     path = args.get("path")
@@ -532,6 +603,27 @@ def _edit_diff(
         left_text, right_text = old_norm, new_norm
         left_label, right_label = "Requested text", "Replacement"
     else:
+        replacements = count if replace_all else 1
+        estimated_chars = len(file_text) + replacements * (
+            len(new_norm) - len(old_norm)
+        )
+        if estimated_chars > _DIFF_MAX_CHARS:
+            return (
+                _diff_summary(
+                    palette,
+                    left_label="Current file",
+                    right_label="After edit",
+                    left_lines=_line_count(file_text),
+                    left_chars=len(file_text),
+                    right_lines=max(
+                        0,
+                        _line_count(file_text)
+                        + replacements * (new_norm.count("\n") - old_norm.count("\n")),
+                    ),
+                    right_chars=estimated_chars,
+                ),
+                warnings,
+            )
         left_text = file_text
         right_text = (
             file_text.replace(old_norm, new_norm)
