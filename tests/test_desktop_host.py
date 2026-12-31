@@ -1987,3 +1987,206 @@ async def test_model_picker_dismiss_does_not_pop_dialog(
             assert page.popped == 0
         finally:
             await host._shutdown()
+
+
+async def test_concurrent_remove_session_entry_is_idempotent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #42: concurrent removal closes once and deletes one record."""
+    from on_desktop.session_registry import SessionPhase
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    async with Engine(data) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+            assert await host._open_session(ws)
+            sid = host._active_id
+            entry = host._entries[sid]
+            entry.persisted = True
+            host._active_id = ""
+
+            started = asyncio.Event()
+            gate = asyncio.Event()
+            close_calls = 0
+            original_close = entry.session.close
+
+            async def slow_close() -> None:
+                nonlocal close_calls
+                close_calls += 1
+                started.set()
+                await gate.wait()
+                await original_close()
+
+            monkeypatch.setattr(entry.session, "close", slow_close)
+            delete_calls: list[str] = []
+            monkeypatch.setattr(
+                engine,
+                "delete_session",
+                lambda session_id: delete_calls.append(session_id),
+            )
+
+            first = asyncio.create_task(host._remove_session_entry(sid, entry))
+            await started.wait()
+            assert entry.phase is SessionPhase.CLOSING
+            await host._remove_session_entry(sid, entry)
+            assert sid in host._entries
+            gate.set()
+            await first
+
+            assert close_calls == 1
+            assert delete_calls == [sid]
+            assert sid not in host._entries
+            assert entry.phase is SessionPhase.CLOSED
+        finally:
+            await host._shutdown()
+
+
+async def test_submitted_draft_promotes_before_turn_started(
+    tmp_path: Path,
+) -> None:
+    """Issue #44: a submitted draft cannot be discarded before TurnStarted."""
+    from types import SimpleNamespace
+
+    from on_desktop.session_registry import SessionPhase
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    async with Engine(data) as engine:
+        engine.save_connection(
+            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
+        )
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+            assert await host._open_session(ws)
+            entry = host.active
+            assert entry.phase is SessionPhase.DRAFT
+            entry.session._session_orchestrator.llm_client = FakeReplyLLM("hello back")  # noqa: SLF001
+            host.composer_input = SimpleNamespace(value="first message")  # type: ignore[assignment]
+
+            host.submit_current()
+
+            # Promotion is synchronous with Session.submit before the queue drain runs.
+            assert entry.phase is SessionPhase.OPEN
+            assert entry.draft is False
+            await host._discard_drafts()
+            assert entry.id in host._entries
+        finally:
+            await host._shutdown()
+
+
+async def test_remove_project_blocks_while_live_work_exists(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #45: request/remove project reject busy sessions and background tasks."""
+    from dataclasses import replace
+
+    from on_desktop.state.transcript import NoteItem
+
+    ws = tmp_path / "project"
+    ws.mkdir()
+    data = tmp_path / "data"
+    async with Engine(data) as engine:
+        engine.add_project(ws)
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+            assert await host._open_session(ws)
+            entry = host.active
+            entry.draft = False
+            real_snapshot = entry.session.snapshot
+
+            def snapshot_with_task():
+                return replace(
+                    real_snapshot(),
+                    tasks=(
+                        contracts.TaskOutput(
+                            id="t1",
+                            kind="shell",
+                            label="sleep 60",
+                            started_at=0.0,
+                        ),
+                    ),
+                )
+
+            monkeypatch.setattr(entry.session, "snapshot", snapshot_with_task)
+
+            host.request_remove_project(ws)
+            assert host.page.dialogs == []  # type: ignore[attr-defined]
+            notes = [
+                item.text
+                for item in entry.transcript.items
+                if isinstance(item, NoteItem)
+            ]
+            assert any("background tasks" in note for note in notes)
+
+            await host.remove_project(ws)
+            assert entry.id in host._entries
+            assert entry.session.status().state == "started"
+
+            monkeypatch.setattr(entry.session, "snapshot", real_snapshot)
+            await host.remove_project(ws)
+            assert entry.id not in host._entries
+            assert engine.projects() == ()
+        finally:
+            await host._shutdown()
+
+
+async def test_session_registry_phase_transitions(tmp_path: Path) -> None:
+    """Session phases are a one-owner state machine, not independent booleans."""
+    from on_desktop.session_registry import SessionEntry, SessionPhase, SessionRegistry
+    from on_desktop.state.transcript import Transcript
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    async with Engine(data) as engine:
+        session = engine.create_session(ws)
+        entry = SessionEntry(session=session, transcript=Transcript([]), phase=SessionPhase.DRAFT)
+        assert entry.draft is True
+        assert entry.is_discardable_draft() is True
+
+        entry.promote()
+        assert entry.phase is SessionPhase.OPEN
+        assert entry.draft is False
+        assert entry.is_discardable_draft() is False
+
+        assert entry.begin_close() is True
+        assert entry.phase is SessionPhase.CLOSING
+        assert entry.begin_close() is False
+        entry.abort_close()
+        assert entry.phase is SessionPhase.OPEN
+        assert entry.begin_close() is True
+        entry.mark_closed()
+        assert entry.phase is SessionPhase.CLOSED
+
+        registry = SessionRegistry()
+        draft = SessionEntry(session=session, transcript=Transcript([]), phase=SessionPhase.DRAFT)
+        registry.register(draft)
+        registry.set_active_id(draft.id)
+        assert registry.active is draft
+        assert registry.discard_draft(draft) is True
+        assert registry.active is None
+        assert registry.entries == {}
+        await session.close()

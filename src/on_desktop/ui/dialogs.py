@@ -18,6 +18,44 @@ from .approval import approval_content, approval_title
 from .theme import DISPLAY_FONT, DISPLAY_FONT_FALLBACK, Palette, mono_style
 
 
+class DialogSlot:
+    """Own one modal dialog entry on the Flet page dialog stack.
+
+    Flet 1.2 removes a dismissed dialog before invoking ``on_dismiss``. Call
+    :meth:`dismissed` from that callback instead of :meth:`close` so cleanup
+    never pops the dialog underneath (#76/#217). Explicit button paths and
+    ``finally`` blocks call :meth:`close`, which pops at most once.
+    """
+
+    def __init__(self, page: ft.Page) -> None:
+        self._page = page
+        self._open = False
+
+    @property
+    def is_open(self) -> bool:
+        return self._open
+
+    def show(self, dialog: ft.AlertDialog) -> None:
+        """Mount ``dialog`` on the page and remember that this slot owns it."""
+        if self._open:
+            raise RuntimeError("DialogSlot is already showing a dialog")
+        self._page.show_dialog(dialog)
+        self._open = True
+
+    def close(self) -> None:
+        """Pop the dialog if this slot still owns it; no-op after a dismiss."""
+        if not self._open:
+            return
+        self._open = False
+        self._page.pop_dialog()
+
+    def dismissed(self) -> None:
+        """Record Flet-owned dismissal without popping another dialog."""
+        if not self._open:
+            return
+        self._open = False
+
+
 def _outlined_button(
     palette: Palette,
     label: str,

@@ -607,6 +607,14 @@ async def test_desktop_host_tasks_event_clear_and_remove_project(tmp_path: Path)
         assert len(host._snapshot().tasks) == 1
         assert entry.session.snapshot().tasks[0].kind == "subagent"
 
+        # Issue #45: live background tasks block project removal.
+        await host.remove_project(ws)
+        assert child_llm.closed is False
+        assert entry.session.status().state == "started"
+        assert entry.session.snapshot().tasks
+
+        # Once the background task is cancelled, removal can close the session.
+        await entry.session.cancel_background_tasks()
         await host.remove_project(ws)
         assert child_llm.closed is True
         assert entry.session.status().state == "closed"

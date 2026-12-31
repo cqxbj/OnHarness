@@ -428,7 +428,7 @@ async def _startup(
     # Engine.restore_sessions() keeps the original path clamped to plan mode
     # so the home directory never becomes a silent Build-mode workspace.
     startup_warnings = list(await engine.start(include_sandbox_warning=False))
-    restored, warnings = load_restored(engine)
+    restored, warnings = await load_restored(engine)
     legacy_projects = extract_legacy_projects(desktop_path)
     if legacy_projects is not None:
         migrated_ok = True

@@ -359,7 +359,7 @@ async def test_restore_missing_workspace_clamps_to_plan_mode_and_rejects_build(
     shutil.rmtree(proj_deleted)
 
     async with Engine(data_dir=data) as engine_desktop:
-        restored_items, warnings = load_restored(engine_desktop)
+        restored_items, warnings = await load_restored(engine_desktop)
         by_id = {item.session.session_id: item.session for item in restored_items}
         s_missing = by_id[del_id]
         s_ok = by_id[alive_id]
@@ -442,3 +442,36 @@ async def test_turn_queue_and_session_bridge_isolate_unexpected_exceptions() -> 
     await asyncio.wait_for(queue.wait_until_idle(), timeout=2.0)
     assert queue.active is False
     assert calls == [("boom",), ("/ok",)]
+
+
+async def test_load_restored_closes_sessions_with_invalid_desktop_metadata(
+    tmp_path: Path,
+) -> None:
+    """Issue #43: skipping bad desktop metadata must close the wrapped Session."""
+    from on_desktop.restore import load_restored
+    from on_desktop.state.transcript import Transcript
+    from on_desktop.state.transcript_codec import encode_transcript
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    async with Engine(data_dir=data) as engine:
+        session = engine.create_session(ws)
+        engine.save_session(
+            session,
+            metadata={
+                "title": 123,
+                "transcript": encode_transcript(Transcript(items=[])),
+            },
+        )
+        session_id = session.session_id
+        await session.close()
+
+    async with Engine(data_dir=data) as engine_desktop:
+        restored, warnings = await load_restored(engine_desktop)
+        assert restored == []
+        assert any(
+            session_id in warning and "Skipped saved session" in warning
+            for warning in warnings
+        )
+        assert session_id not in engine_desktop._sessions  # noqa: SLF001
