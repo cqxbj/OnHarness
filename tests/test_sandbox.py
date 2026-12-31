@@ -1943,3 +1943,25 @@ async def test_run_local_shell_validates_cwd_and_writable_roots_against_pin(
         assert seen["cwd"] == sub
         assert seen["writable_dirs"] == (pin,)
 
+        # Issue #137: case-variant cwd/writable_roots follow volume identity semantics.
+        cased_ws = tmp_path / "Project"
+        cased_ws.mkdir()
+        cased_pin = pin_directory(cased_ws)
+        assert cased_pin is not None
+        variant_ws = tmp_path / "project"
+        try:
+            case_insensitive = variant_ws.exists() and variant_ws.samefile(cased_ws)
+        except OSError:
+            case_insensitive = False
+        if case_insensitive:
+            res_case = await _exec_mod.run_local_shell(
+                "pwd",
+                cwd=variant_ws,
+                timeout_s=5.0,
+                writable_roots=(variant_ws,),
+                workspace_pin=cased_pin,
+            )
+            assert res_case.exit_code == 0
+            assert seen["cwd"] == cased_pin.path
+            assert seen["writable_dirs"] == (cased_pin,)
+

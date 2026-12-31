@@ -518,6 +518,19 @@ def load_entries(
     active_pin = workspace_pin if expected_project is not None else None
     if active_pin is not None:
         _verify_workspace_pin(active_pin)
+        if (
+            resolve_confined_dir(
+                active_pin.path,
+                PROJECT_MEMORIES_PATH,
+                allow_internal_symlinks=False,
+            )
+            is None
+        ):
+            _verify_workspace_pin(active_pin)
+            return (), (
+                f"memories: project memory directory must not contain symlinks "
+                f"or escape workspace: {directory}; skipped",
+            )
         confined_root: Path | PinnedRoot = active_pin
     else:
         try:
