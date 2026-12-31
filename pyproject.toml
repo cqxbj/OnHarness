@@ -18,7 +18,7 @@ dependencies = [
     "trafilatura>=2.4.0,<3",
     "PySocks>=1.7.1,<2",
     "mcp>=2.3.0,<3",
-    "regex>=2024.11.6",
+    "regex>=2026.12.28",
 ]
 
 [project.scripts]
