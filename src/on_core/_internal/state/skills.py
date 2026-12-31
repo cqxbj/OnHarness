@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 from collections.abc import Mapping, Sequence
@@ -579,6 +580,53 @@ def _resolved_skill_roots(
     return resolved
 
 
+def _find_skill_directory(root: Path, name: str) -> tuple[Path | None, str | None]:
+    """Resolve one skill directory by its exact on-disk entry name.
+
+    Returns ``(directory, None)`` when ``root`` has an entry named exactly
+    ``name``; ``(None, existing)`` when ``root / name`` still resolves to an
+    existing entry on case- or normalization-insensitive filesystems, where
+    ``existing`` is the real entry name when identity lookup finds it and
+    ``""`` otherwise; and ``(None, None)`` when no such path exists.
+    """
+    try:
+        if not root.is_dir():
+            return None, None
+        entries = list(root.iterdir())
+    except OSError as exc:
+        raise ValueError(f"could not read skills directory: {exc}") from exc
+    for entry in entries:
+        if entry.name == name:
+            return entry.absolute(), None
+    candidate = root / name
+    if not os.path.lexists(candidate):
+        return None, None
+    return None, _filesystem_entry_name(entries, candidate)
+
+
+def _filesystem_entry_name(entries: Sequence[Path], candidate: Path) -> str:
+    """Return the entry name sharing ``candidate``'s dev/ino, else ``""``."""
+    try:
+        candidate_stat = os.lstat(candidate)
+    except OSError:
+        return ""
+    if not candidate_stat.st_ino:
+        return ""
+    for entry in entries:
+        try:
+            entry_stat = os.lstat(entry)
+        except OSError:
+            continue
+        if os.path.samestat(entry_stat, candidate_stat):
+            return entry.name
+    return ""
+
+
+def _collision_error(name: str, existing: str) -> ValueError:
+    detail = f"existing skill '{existing}'" if existing else "an existing entry"
+    return ValueError(f"skill name '{name}' collides with {detail} on this filesystem")
+
+
 def entries(
     workspace: RootInput | None = None,
     *,
@@ -639,8 +687,16 @@ def load_skill(
     workspace_path = _normalize_workspace(workspace, require_absolute=False)
     errors: list[Exception] = []
     for root, scope in reversed(_resolved_skill_roots(workspace_path, directory)):
-        skill_directory = root / name
-        if is_symlink_or_reparse(skill_directory) or not skill_directory.is_dir():
+        try:
+            skill_directory, _collision = _find_skill_directory(root, name)
+        except ValueError:
+            # Unreadable root: skip it rather than failing the whole lookup.
+            continue
+        if (
+            skill_directory is None
+            or is_symlink_or_reparse(skill_directory)
+            or not skill_directory.is_dir()
+        ):
             continue
         try:
             text = _read_skill_md(root, skill_directory / SKILL_FILENAME)
@@ -713,7 +769,11 @@ def save_skill(
     scope = _parse_scope(spec.get("scope", SKILL_SCOPE_USER))
     workspace_path = _normalize_workspace(workspace)
     root = _skill_root_for(scope, workspace_path, directory=directory)
-    skill_dir = root / name
+    skill_dir, collision = _find_skill_directory(root, name)
+    if collision is not None:
+        raise _collision_error(name, collision)
+    if skill_dir is None:
+        skill_dir = root / name
     if is_symlink_or_reparse(skill_dir):
         raise SymlinkPathError("skill directory must not be a symlink")
     if skill_dir.exists() and not skill_dir.is_dir():
@@ -774,10 +834,16 @@ def delete_skill(
     normalized_scope = _parse_scope(scope)
     workspace_path = _normalize_workspace(workspace)
     root = _skill_root_for(normalized_scope, workspace_path, directory=directory)
-    target = resolve_confined_dir(root, normalized_name, allow_internal_symlinks=False)
-    if target is None or not target.is_dir():
+    skill_dir, collision = _find_skill_directory(root, normalized_name)
+    if collision is not None:
+        raise _collision_error(normalized_name, collision)
+    if (
+        skill_dir is None
+        or is_symlink_or_reparse(skill_dir)
+        or not skill_dir.is_dir()
+    ):
         raise ValueError(f"unknown skill '{normalized_name}'")
-    skill_file = target / SKILL_FILENAME
+    skill_file = skill_dir / SKILL_FILENAME
     if is_symlink_or_reparse(skill_file):
         raise SymlinkPathError("SKILL.md must not be a symlink")
     if not skill_file.is_file():
@@ -793,7 +859,7 @@ def delete_skill(
     except (OSError, UnicodeError, ValueError):
         pass
     try:
-        shutil.rmtree(target)
+        shutil.rmtree(skill_dir)
     except OSError as exc:
         raise ValueError(f"could not delete skill '{normalized_name}': {exc}") from exc
     return SkillInternal(normalized_name, description, normalized_scope)

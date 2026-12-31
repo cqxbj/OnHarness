@@ -1596,3 +1596,93 @@ def test_memory_agent_ops_survive_concurrent_root_swap_race(tmp_path: Path) -> N
 
     assert [p.name for p in victim_mem_dir.iterdir()] == ["deadbeef9999.json"]
 
+
+def test_skill_case_collision_is_rejected_across_save_delete_and_load(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #84: folded skill names never overwrite, delete, or load another skill."""
+    import os
+
+    from on_core._internal.state import skills as skills_mod
+
+    skills_root = tmp_path / "skills"
+    skills_root.mkdir()
+    existing = skills_root / "MySkill"
+    existing.mkdir()
+    original = "---\nname: MySkill\ndescription: original\n---\n\nbody\n"
+    (existing / "SKILL.md").write_text(original, encoding="utf-8")
+    bundled = existing / "notes.md"
+    bundled.write_text("keep\n", encoding="utf-8")
+
+    case_insensitive = (skills_root / "myskill").exists()
+    if not case_insensitive:
+        # Simulate a folding filesystem on case-sensitive hosts.
+        folded = skills_root / "myskill"
+        original_lexists = os.path.lexists
+
+        def fake_lexists(path: object, *args: object, **kwargs: object) -> bool:
+            if Path(path) == folded:  # type: ignore[arg-type]
+                return True
+            return original_lexists(path, *args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(skills_mod.os.path, "lexists", fake_lexists)
+
+    # 1. save with a case-colliding name is rejected without touching MySkill.
+    with pytest.raises(ValueError, match="collides") as excinfo:
+        skills_mod.save_skill(
+            {"name": "myskill", "description": "new", "body": "new body"},
+            directory=skills_root,
+        )
+    if case_insensitive:
+        assert "MySkill" in str(excinfo.value)
+    assert [entry.name for entry in skills_root.iterdir()] == ["MySkill"]
+    assert (existing / "SKILL.md").read_text(encoding="utf-8") == original
+    assert bundled.read_text(encoding="utf-8") == "keep\n"
+    assert [skill.name for skill in skills_mod.entries(directory=skills_root)] == ["MySkill"]
+
+    # 2. delete with a case-colliding name must not remove MySkill.
+    with pytest.raises(ValueError, match="collides"):
+        skills_mod.delete_skill("myskill", directory=skills_root)
+    assert existing.is_dir()
+    assert bundled.read_text(encoding="utf-8") == "keep\n"
+
+    # 3. load with a case-colliding name does not load MySkill.
+    with pytest.raises(ValueError, match="unknown skill"):
+        skills_mod.load_skill("myskill", directory=skills_root)
+
+    # 4. The exact on-disk name still updates, loads, and deletes normally.
+    saved = skills_mod.save_skill(
+        {"name": "MySkill", "description": "updated", "body": "updated body"},
+        directory=skills_root,
+    )
+    assert saved.description == "updated"
+    loaded = skills_mod.load_skill("MySkill", directory=skills_root)
+    assert "updated body" in loaded
+    deleted = skills_mod.delete_skill("MySkill", directory=skills_root)
+    assert deleted.name == "MySkill"
+    assert [entry.name for entry in skills_root.iterdir()] == []
+
+
+def test_load_skill_skips_folded_project_skill_for_exact_user_skill(tmp_path: Path) -> None:
+    """Issue #84: a case-colliding project skill does not shadow an exact user skill."""
+    from on_core._internal.state import skills as skills_mod
+
+    user_root = tmp_path / "user_skills"
+    user_root.mkdir()
+    user_skill = user_root / "myskill"
+    user_skill.mkdir()
+    (user_skill / "SKILL.md").write_text(
+        "---\nname: myskill\ndescription: user\n---\n\nuser body\n", encoding="utf-8"
+    )
+    ws = tmp_path / "ws"
+    project_skill = ws / ".on-harness" / "skills" / "MySkill"
+    project_skill.mkdir(parents=True)
+    (project_skill / "SKILL.md").write_text(
+        "---\nname: MySkill\ndescription: project\n---\n\nproject body\n",
+        encoding="utf-8",
+    )
+
+    loaded = skills_mod.load_skill("myskill", ws, directory=user_root)
+    assert "user body" in loaded
+    assert "project body" not in loaded
