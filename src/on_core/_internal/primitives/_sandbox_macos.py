@@ -19,11 +19,35 @@ from .confined_fs import PinnedRoot, RootInput, verify_pinned_root
 _PROBE_TIMEOUT_S = 3.0
 _FIXED_SANDBOX_EXEC = Path("/usr/bin/sandbox-exec")
 _FIXED_TRUE = Path("/usr/bin/true")
-_PROBE_PROFILE = "(version 1)(allow default)(deny file-write*)"
+
+# Issue #158: ``(allow default)`` alone leaves IPC paths that let a sandboxed
+# process delegate work to unsandboxed host services. Deny the ones that turn
+# into writes or code execution outside the workspace:
+# - lsopen: LaunchServices ``open`` of an app bundle runs it unsandboxed.
+# - appleevent-send: scripting other apps (e.g. Terminal ``do script``).
+# - user-preference-write: cfprefsd writes ~/Library/Preferences on our behalf.
+# - job-creation: launchd job submission (launchd already refuses sandboxed
+#   callers; kept as defense in depth).
+# - signal: only processes in this same sandbox (the command and its children)
+#   may be signalled, so job control and ``terminate()`` keep working.
+_IPC_HARDENING: tuple[str, ...] = (
+    "(deny lsopen)",
+    "(deny appleevent-send)",
+    "(deny user-preference-write)",
+    "(deny job-creation)",
+    "(deny signal)",
+    "(allow signal (target same-sandbox))",
+)
+
+# Probe with the same hardening rules the real profile uses so a macOS release
+# that rejects any of them reports the sandbox as unavailable instead of
+# failing every wrapped command later.
+_PROBE_PROFILE = "".join(("(version 1)", "(allow default)", *_IPC_HARDENING, "(deny file-write*)"))
 
 _PROFILE_HEADER: tuple[str, ...] = (
     "(version 1)",
     "(allow default)",
+    *_IPC_HARDENING,
     "(deny file-write*)",
     "(allow file-write*",
     '  (literal "/dev/null")',
@@ -135,7 +159,7 @@ def seatbelt_profile(
     *,
     protected_dirs: Sequence[RootInput] = (),
 ) -> str:
-    """Build an SBPL profile allowing reads/network and limiting writes."""
+    """Build an SBPL profile allowing reads/network, limiting writes, and denying IPC escapes."""
     return _build_seatbelt_profile(
         _dedupe_resolved(writable_dirs),
         _dedupe_resolved(protected_dirs),
