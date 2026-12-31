@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import html
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -62,6 +61,7 @@ from ..input.tool_schemas import (
 from ..model.llm import LLMClient
 from ..primitives import persistence as _persistence
 from ..primitives.confined_fs import RootRef, pin_directory
+from ..primitives.prompt_framing import render_untrusted_block
 from ..primitives.sandbox import sandbox_status
 from ..primitives.shell_env import shell_environment
 from ..primitives.tasks import TaskRegistry, TaskResult, TaskSnapshot
@@ -138,13 +138,15 @@ def _short_task_label(text: str) -> str:
 
 def _format_task_prompt(item: TaskResult) -> str:
     """Wrap one background task completion as untrusted harness-delivered data."""
-    label = html.escape(_short_task_label(item.label), quote=True)
-    body = item.output.rstrip()
-    return (
-        f'<task-result id="{html.escape(item.id, quote=True)}" '
-        f'kind="{html.escape(item.kind, quote=True)}" '
-        f'status="{html.escape(item.status, quote=True)}" '
-        f'label="{label}">\n{body}\n</task-result>'
+    return render_untrusted_block(
+        "task-result",
+        item.output.rstrip(),
+        attrs={
+            "id": item.id,
+            "kind": item.kind,
+            "status": item.status,
+            "label": _short_task_label(item.label),
+        },
     )
 
 

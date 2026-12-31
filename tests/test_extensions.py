@@ -155,12 +155,15 @@ def test_memory_rendering_escapes_content_and_tag_delimiters() -> None:
     )
 
     line = memory.format_memory_entry(entry)
+    assert line.startswith("<entry ")
+    assert "[id=" not in line
     assert "</memories>" not in line
     assert "&lt;/memories&gt;" in line
     assert "&lt;memories&gt;" in line
     assert "&amp; more" in line
     assert "foo%3B pinned%5D spoof" in line
     assert "a%2Cb%3Dc%3Ctag%3E" in line
+    assert line.endswith("</entry>")
 
     block = memory.render_memory_block([entry], project="")
     assert block.count("</memories>") == 1
