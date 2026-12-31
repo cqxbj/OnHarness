@@ -2033,8 +2033,15 @@ def test_checklist_tracker_resets_via_revision_flag_not_output_text() -> None:
     assert tracker.observe(non_checklist, items, checklist_updated=True) is None
     for _ in range(CHECKLIST_CHECKPOINT_REPLY_THRESHOLD - 1):
         assert tracker.observe(non_checklist, items, checklist_updated=False) is None
-    notice = tracker.observe(non_checklist, items, checklist_updated=False)
-    assert notice is not None and "CHECKLIST CHECKPOINT" in notice
+    checkpoint = tracker.observe(non_checklist, items, checklist_updated=False)
+    assert checkpoint is not None
+    from on_core._internal.input.prompt_checklist import format_checklist_checkpoint
+
+    notice = format_checklist_checkpoint(
+        checkpoint.items,
+        tool_calls_since_update=checkpoint.tool_calls_since_update,
+    )
+    assert "CHECKLIST CHECKPOINT" in notice
 
 
 async def test_tool_result_session_event_sets_is_error_flag(tmp_path: Path) -> None:

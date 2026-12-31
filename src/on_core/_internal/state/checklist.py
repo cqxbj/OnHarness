@@ -7,8 +7,6 @@ from dataclasses import dataclass
 
 from on_core.contracts import ChecklistStatus, ToolName
 
-from ..primitives.prompt_framing import render_untrusted_block
-
 CHECKLIST_TOOL_NAME = ToolName.CHECKLIST
 
 CHECKLIST_STATUSES: tuple[ChecklistStatus, ...] = tuple(ChecklistStatus)
@@ -34,6 +32,14 @@ class ChecklistItemInternal:
 
     content: str
     status: ChecklistStatus
+
+
+@dataclass(frozen=True, slots=True)
+class ChecklistCheckpoint:
+    """Raw checkpoint decision for the input layer to render."""
+
+    items: tuple[ChecklistItemInternal, ...]
+    tool_calls_since_update: int
 
 
 def _check_fields(
@@ -99,68 +105,6 @@ def parse_checklist_items(raw: object) -> tuple[ChecklistItemInternal, ...]:
     return tuple(items)
 
 
-def _completed_count(items: Sequence[ChecklistItemInternal]) -> int:
-    return sum(1 for item in items if item.status == ChecklistStatus.COMPLETED)
-
-
-def format_checklist_checkpoint(
-    items: Sequence[ChecklistItemInternal],
-    *,
-    tool_calls_since_update: int,
-) -> str:
-    """Render the mid-turn reminder appended to the latest tool result."""
-    completed = _completed_count(items)
-    unfinished = len(items) - completed
-    current_index = next(
-        (
-            index
-            for index, item in enumerate(items, start=1)
-            if item.status == ChecklistStatus.IN_PROGRESS
-        ),
-        None,
-    )
-    pending_index = next(
-        (
-            index
-            for index, item in enumerate(items, start=1)
-            if item.status == ChecklistStatus.PENDING
-        ),
-        None,
-    )
-    if tool_calls_since_update > 0:
-        summary = (
-            f"CHECKLIST CHECKPOINT: {tool_calls_since_update} tool call(s) since "
-            f"the last checklist update, and {unfinished} item(s) are unfinished."
-        )
-    else:
-        summary = (
-            "CHECKLIST CHECKPOINT: the checklist has not been updated recently, "
-            f"and {unfinished} item(s) are unfinished."
-        )
-    progress = f"Progress: {completed}/{len(items)} completed"
-    if current_index is None:
-        progress += "; no item is in_progress"
-    else:
-        current = items[current_index - 1]
-        progress += f"; in_progress: {current_index}. {current.content}"
-    if pending_index is not None:
-        pending = items[pending_index - 1]
-        progress += f"; next pending: {pending_index}. {pending.content}"
-    numbered = _numbered_lines(items)
-    body = "\n".join(
-        [
-            summary,
-            f"{progress}.",
-            "Current checklist:",
-            *numbered,
-            "Update the checklist with a `checklist` call now, passing the full "
-            "updated `items` list (mark finished items completed, set the next "
-            "item in_progress), in the same reply as your next action if possible.",
-        ]
-    )
-    return render_untrusted_block("harness-notice", body)
-
-
 def _tool_call_name(call: Mapping[str, object]) -> str:
     function = call.get("function")
     if isinstance(function, Mapping):
@@ -196,8 +140,8 @@ class ChecklistCheckpointTracker:
         *,
         checklist_updated: bool,
         enabled: bool = True,
-    ) -> str | None:
-        """Record one tool round and return an optional checkpoint notice."""
+    ) -> ChecklistCheckpoint | None:
+        """Record one tool round and return an optional checkpoint decision."""
         if checklist_updated:
             self._calls_since_update = 0
             self._replies_since_update = 0
@@ -220,8 +164,8 @@ class ChecklistCheckpointTracker:
                 or self._replies_since_update >= self._reply_threshold
             )
         ):
-            notice = format_checklist_checkpoint(
-                checklist,
+            checkpoint = ChecklistCheckpoint(
+                items=tuple(checklist),
                 tool_calls_since_update=self._calls_since_update,
             )
             self._calls_since_update = 0
@@ -235,33 +179,5 @@ class ChecklistCheckpointTracker:
                 self._reply_threshold * 2,
                 CHECKLIST_CHECKPOINT_MAX_REPLY_THRESHOLD,
             )
-            return notice
+            return checkpoint
         return None
-
-
-def _numbered_lines(items: Sequence[ChecklistItemInternal]) -> list[str]:
-    return [f"{index}. [{item.status}] {item.content}" for index, item in enumerate(items, start=1)]
-
-
-def _next_item_index(items: Sequence[ChecklistItemInternal]) -> int | None:
-    """Return the 1-based index of the item to work on next, if any."""
-    for status in (ChecklistStatus.IN_PROGRESS, ChecklistStatus.PENDING):
-        for index, item in enumerate(items, start=1):
-            if item.status == status:
-                return index
-    return None
-
-
-def format_checklist_result(items: Sequence[ChecklistItemInternal]) -> str:
-    """Render the model-facing tool result after changing the list."""
-    if not items:
-        return "Cleared checklist."
-    completed = _completed_count(items)
-    in_progress = sum(1 for item in items if item.status == ChecklistStatus.IN_PROGRESS)
-    lines = [f"Updated checklist ({completed}/{len(items)} completed, {in_progress} in progress):"]
-    lines.extend(_numbered_lines(items))
-    next_index = _next_item_index(items)
-    if next_index is not None:
-        item = items[next_index - 1]
-        lines.append(f"Next: {next_index}. [{item.status}] {item.content}")
-    return "\n".join(lines)

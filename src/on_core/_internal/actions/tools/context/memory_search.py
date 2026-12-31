@@ -6,9 +6,9 @@ from on_core.contracts import ToolName
 
 from ....state import memory as _memory
 from ....state.constants import MEMORY_SEARCH_MAX_RESULTS
-from ....state.memory import format_memory_entry
 from ....state.types import ToolCapability
 from .._base import SessionToolView, Tool, ToolMode
+from ._memory_format import format_memory_for_tool
 
 MEMORY_SEARCH_TOOL_NAME = ToolName.MEMORY_SEARCH
 
@@ -43,7 +43,7 @@ async def memory_search(
     return "\n".join(
         [
             header,
-            *(format_memory_entry(entry, bullet=True) for entry in entries),
+            *(format_memory_for_tool(view, entry, bullet=True) for entry in entries),
         ]
     )
 

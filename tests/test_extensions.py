@@ -10,6 +10,7 @@ import pytest
 
 from on_core import Engine, contracts, events
 from on_core._internal.actions.mcp import parse_mcp_server_spec
+from on_core._internal.input import prompt_memory
 from on_core._internal.loop.tool_dispatch import call_tool_function
 from on_core._internal.state import memory
 from on_core._internal.state.skills import entries, parse_skill_meta, split_frontmatter
@@ -154,7 +155,7 @@ def test_memory_rendering_escapes_content_and_tag_delimiters() -> None:
         updated_at=2.0,
     )
 
-    line = memory.format_memory_entry(entry)
+    line = prompt_memory.format_memory_entry(entry)
     assert line.startswith("<entry ")
     assert "[id=" not in line
     assert "</memories>" not in line
@@ -165,7 +166,7 @@ def test_memory_rendering_escapes_content_and_tag_delimiters() -> None:
     assert "a%2Cb%3Dc%3Ctag%3E" in line
     assert line.endswith("</entry>")
 
-    block = memory.render_memory_block([entry], project="")
+    block = prompt_memory.render_memory_block([entry], project="")
     assert block.count("</memories>") == 1
     assert block.endswith("\n</memories>")
     assert "&lt;/memories&gt;" in block
@@ -200,8 +201,8 @@ async def test_shared_dev_user_and_project_memory_dir_is_isolated(tmp_path: Path
         assert {m.id for m in engine.memories()} == {user.id}
 
         assert memory.load_warnings(memory_dir) == ()
-        assert "Repo-specific build note" not in memory.prompt_block(memory_dir, other)
-        assert "Repo-specific build note" in memory.prompt_block(memory_dir, repo)
+        assert "Repo-specific build note" not in prompt_memory.prompt_block(memory_dir, other)
+        assert "Repo-specific build note" in prompt_memory.prompt_block(memory_dir, repo)
         assert memory.search(memory_dir, "Repo-specific", project=other) == ()
 
         updated = engine.save_memory(
@@ -1733,7 +1734,7 @@ def test_skill_case_collision_is_rejected_across_save_delete_and_load(
     )
     assert saved.description == "updated"
     loaded = skills_mod.load_skill("MySkill", directory=skills_root)
-    assert "updated body" in loaded
+    assert "updated body" in loaded.body
     deleted = skills_mod.delete_skill("MySkill", directory=skills_root)
     assert deleted.name == "MySkill"
     assert [entry.name for entry in skills_root.iterdir()] == []
@@ -1759,5 +1760,5 @@ def test_load_skill_skips_folded_project_skill_for_exact_user_skill(tmp_path: Pa
     )
 
     loaded = skills_mod.load_skill("myskill", ws, directory=user_root)
-    assert "user body" in loaded
-    assert "project body" not in loaded
+    assert "user body" in loaded.body
+    assert "project body" not in loaded.body

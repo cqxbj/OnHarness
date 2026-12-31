@@ -30,6 +30,7 @@ from ..guards.hooks import (
     SessionStopHookEvent,
 )
 from ..guards.permissions import ShellRule
+from ..input import prompt_memory, prompt_skill
 from ..input.agent import (
     DEFAULT_AGENT_PROFILES,
     DEFAULT_SUBAGENT_PROFILES,
@@ -52,6 +53,7 @@ from ..input.prompt import (
     render_agent_status,
     render_system_prompt,
 )
+from ..input.prompt_task import format_task_result_prompt, short_task_label
 from ..input.tool_schemas import (
     PRIMARY_TOOL_SCHEMA_TOKENS,
     PRIMARY_TOOL_SCHEMAS,
@@ -61,11 +63,9 @@ from ..input.tool_schemas import (
 from ..model.llm import LLMClient
 from ..primitives import persistence as _persistence
 from ..primitives.confined_fs import RootRef, pin_directory
-from ..primitives.prompt_framing import render_untrusted_block
 from ..primitives.sandbox import sandbox_status
 from ..primitives.shell_env import shell_environment
 from ..primitives.tasks import TaskRegistry, TaskResult, TaskSnapshot
-from ..state import memory as _memory
 from ..state import skills as _skills
 from ..state.checklist import (
     ChecklistItemInternal,
@@ -124,30 +124,10 @@ _NO_MODEL_CONNECTION_MESSAGE = "No model connection is configured; add a connect
 _BRIDGE_NOT_BOUND_MESSAGE = (
     "SessionOrchestrator session bridge is not bound; call bind_bridge() first"
 )
-_TASK_LABEL_LIMIT = 80
 
 
 def _noop() -> None:
     """Release hook for sessions that hold no config subscription."""
-
-
-def _short_task_label(text: str) -> str:
-    single = " ".join(text.split())
-    return single if len(single) <= _TASK_LABEL_LIMIT else single[: _TASK_LABEL_LIMIT - 1] + "…"
-
-
-def _format_task_prompt(item: TaskResult) -> str:
-    """Wrap one background task completion as untrusted harness-delivered data."""
-    return render_untrusted_block(
-        "task-result",
-        item.output.rstrip(),
-        attrs={
-            "id": item.id,
-            "kind": item.kind,
-            "status": item.status,
-            "label": _short_task_label(item.label),
-        },
-    )
 
 
 def _resolve_outputs_dir(
@@ -357,7 +337,7 @@ class SessionOrchestrator:
         if parent is None:
             self._agent_profiles = dict(DEFAULT_AGENT_PROFILES)
             self.subagent_profiles = dict(DEFAULT_SUBAGENT_PROFILES)
-            self.startup_skill_index = _skills.render_index(
+            self.startup_skill_index = prompt_skill.render_index(
                 self._workspace_root,
                 directory=self._user_skills_dir,
             )
@@ -420,6 +400,9 @@ class SessionOrchestrator:
             user_skills_dir=self._user_skills_dir,
             tasks=self._tasks,
             on_task_claimed=self._on_task_claimed if self._tasks is not None else None,
+            render_memory_entry=prompt_memory.format_memory_entry,
+            render_skill_listing=prompt_skill.format_skill_listing,
+            render_skill_result=prompt_skill.format_skill_result,
         )
 
     def _init_runtime(self) -> None:
@@ -803,7 +786,7 @@ class SessionOrchestrator:
 
         notice_lines = [
             f"[{item.id}] {item.status} · {item.kind}: "
-            f"{_short_task_label(item.label)}"
+            f"{short_task_label(item.label)}"
             for item in claimed
         ]
         self._emit_notice("\n".join(notice_lines))
@@ -812,7 +795,7 @@ class SessionOrchestrator:
             self._emit_notice(f"Error: {_NO_MODEL_CONNECTION_MESSAGE}")
             return _resolve
 
-        prompts = tuple(_format_task_prompt(item) for item in claimed)
+        prompts = tuple(format_task_result_prompt(item) for item in claimed)
         # Empty user_messages avoids rendering fake user bubbles for task outputs.
         self._bridge.emit(TurnStartedSessionEvent(user_messages=()))
 
@@ -1180,7 +1163,7 @@ class SessionOrchestrator:
     def _render_system_prompt(self) -> str:
         """Compose the active profile with project context and memories."""
         memories = (
-            _memory.prompt_block(self._env.paths.memories_dir, self._workspace_root)
+            prompt_memory.prompt_block(self._env.paths.memories_dir, self._workspace_root)
             if self.parent_id is None
             else ""
         )
@@ -1194,31 +1177,14 @@ class SessionOrchestrator:
 
     def _render_agent_status(self, agent: AgentProfile | None = None) -> str:
         """Environment and policy metadata injected before each request."""
-        sb = sandbox_status()
-        if sb.enabled:
-            sandbox_label = (
-                f"{sb.backend} (shell writes limited to cwd and temp dirs; "
-                "reads and network allowed)"
-            )
-        else:
-            detail = sb.reason or "unavailable"
-            sandbox_label = f"off ({detail}; plan mode only)"
-        active_tasks = (
-            tuple(
-                f"{item.id} [{item.kind}] {item.status}: {_short_task_label(item.label)}"
-                for item in self._tasks.active()
-            )
-            if self._tasks is not None
-            else ()
-        )
         return render_agent_status(
             workspace=self.workspace,
             agent=(self._agent if agent is None else agent),
             web_search_enabled=self.web_search_enabled,
             checklist=self._checklist,
             messages=self._messages,
-            sandbox=sandbox_label,
-            tasks=active_tasks,
+            sandbox=sandbox_status(),
+            tasks=self._tasks.active() if self._tasks is not None else (),
         )
 
     # ------------------------------------------------------------------
