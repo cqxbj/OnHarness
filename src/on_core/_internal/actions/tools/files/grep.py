@@ -39,7 +39,7 @@ GREP_MAX_SEARCH_LINE_CHARS = 1_048_576
 # cancelled worker thread wakes up and returns to the pool promptly; the
 # per-call budget bounds total wall time across many files/lines.
 GREP_LINE_TIMEOUT_S = 0.5
-GREP_SEARCH_TIMEOUT_S = 15.0
+GREP_SEARCH_TIMEOUT_S = 30.0
 # Paths listed in a skip/partial note before it summarizes with "…".
 _NOTE_PATH_LIMIT = 5
 # Bounds on grep `include` brace expansion so short inputs cannot blow memory.
