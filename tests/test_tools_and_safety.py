@@ -1059,3 +1059,89 @@ def test_write_and_edit_preserve_original_on_rlimit_fsize(tmp_path: Path) -> Non
         edit_file(str(long_target), "ok", "done", workspace=long_dir)
         assert long_target.read_text(encoding="utf-8") == "done\n"
 
+
+def test_grep_catastrophic_backtracking_times_out_within_bound(tmp_path: Path) -> None:
+    """Issue #201: ReDoS patterns on long single-char lines abort within bounded time."""
+    import time
+
+    target = tmp_path / "redos.txt"
+    target.write_text("a" * 100_000 + "!\n", encoding="utf-8")
+
+    for pattern in ("(a|aa)+$", r"(a+)+\w*$"):
+        t0 = time.monotonic()
+        with pytest.raises(TimeoutError, match="Regex search timed out"):
+            grep_files(pattern, str(target), line_timeout_s=0.1, search_timeout_s=5.0)
+        elapsed = time.monotonic() - t0
+        assert elapsed < 2.0, f"{pattern} took too long: {elapsed:.2f}s"
+
+    # Nested quantifier pattern from the issue report also stays strictly bounded.
+    t0 = time.monotonic()
+    try:
+        grep_files("(a+)+$", str(target), line_timeout_s=0.1, search_timeout_s=5.0)
+    except TimeoutError:
+        pass
+    assert time.monotonic() - t0 < 2.0
+
+    # Overall search budget fails fast even before per-line timeout expires.
+    with pytest.raises(TimeoutError, match="Grep search timed out"):
+        grep_files("(a|aa)+$", str(target), line_timeout_s=5.0, search_timeout_s=0.05)
+
+    # literal=True uses linear substring search and never backtracks.
+    literal_target = tmp_path / "literal.txt"
+    literal_target.write_text("prefix (A|AA)+$ suffix\n", encoding="utf-8")
+    out = grep_files("(a|aa)+$", str(literal_target), literal=True, caseSensitive=False)
+    assert "Found 1 matches" in out
+    assert "prefix (A|AA)+$ suffix" in out
+
+
+async def test_grep_cancellation_interrupts_backtracking_worker_thread(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #201: setting scan_cancel or cancelling run_grep stops a ReDoS worker promptly."""
+    import threading
+    import time
+
+    from on_core._internal.actions.tools.files import grep as grep_mod
+
+    target = tmp_path / "hang.txt"
+    target.write_text("a" * 50 + "!\n", encoding="utf-8")
+
+    # 1. Direct scan_cancel interrupts mid-backtrack within one line_timeout slice.
+    cancel = threading.Event()
+    result: list[str] = []
+    errors: list[BaseException] = []
+
+    def runner() -> None:
+        try:
+            result.append(
+                grep_files(
+                    "(a|aa)+$",
+                    str(target),
+                    scan_cancel=cancel,
+                    line_timeout_s=0.15,
+                    search_timeout_s=5.0,
+                )
+            )
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    worker = threading.Thread(target=runner, daemon=True)
+    t0 = time.monotonic()
+    worker.start()
+    time.sleep(0.03)
+    cancel.set()
+    worker.join(timeout=2.0)
+    assert not worker.is_alive(), "grep worker thread hung after scan_cancel"
+    assert not errors, f"unexpected error: {errors}"
+    assert result == ["[Search stopped: cancellation requested]"]
+    assert time.monotonic() - t0 < 2.0
+
+    # 2. Async cancellation of run_grep sets scan_cancel and propagates CancelledError.
+    monkeypatch.setattr(grep_mod, "GREP_LINE_TIMEOUT_S", 0.15)
+    task = asyncio.create_task(grep_mod.run_grep("(a|aa)+$", str(target)))
+    await asyncio.sleep(0.03)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+

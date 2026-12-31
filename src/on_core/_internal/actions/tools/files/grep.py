@@ -7,8 +7,11 @@ import fnmatch
 import os
 import re
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
+
+import regex as _regex
 
 from on_core.contracts import ToolName
 
@@ -31,6 +34,12 @@ GREP_MAX_LINE_CHARS = 300  # truncate long grep previews
 # whole would blow memory. 1M characters costs at most ~4 MB (4 bytes/char) -
 # a constant, independent of file size.
 GREP_MAX_SEARCH_LINE_CHARS = 1_048_576
+# Hard ReDoS & cancellation latency bounds for regex matching.
+# Per-line timeout interrupts catastrophic backtracking in C and ensures a
+# cancelled worker thread wakes up and returns to the pool promptly; the
+# per-call budget bounds total wall time across many files/lines.
+GREP_LINE_TIMEOUT_S = 0.5
+GREP_SEARCH_TIMEOUT_S = 15.0
 # Paths listed in a skip/partial note before it summarizes with "…".
 _NOTE_PATH_LIMIT = 5
 # Bounds on grep `include` brace expansion so short inputs cannot blow memory.
@@ -119,14 +128,19 @@ def grep_files(
     limit: int = GREP_DEFAULT_LIMIT,
     *,
     scan_cancel: threading.Event | None = None,
+    line_timeout_s: float | None = None,
+    search_timeout_s: float | None = None,
 ) -> str:
     """Search file contents and return `Line N: text` grouped by file.
 
     Files are scanned as a stream: memory is bounded by the per-line search
     cap and never by file size, so large files are searched rather than
-    skipped. Everything that could not be searched completely (binary files,
-    unreadable files, lines over the search cap) is reported in the result -
-    a silent skip would turn "No matches found" into a half-truth.
+    skipped. Regex matching uses the ``regex`` engine with per-line and
+    per-call hard timeouts so catastrophic backtracking (ReDoS) cannot hang a
+    worker thread or ignore cancellation. Everything that could not be
+    searched completely (binary files, unreadable files, lines over the search
+    cap) is reported in the result - a silent skip would turn "No matches
+    found" into a half-truth.
     """
     if not isinstance(pattern, str):
         raise ValueError("pattern must be a string")
@@ -144,11 +158,16 @@ def grep_files(
         raise ValueError("limit must be >= 1")
     limit = min(limit, GREP_MAX_LIMIT)
 
-    flags = 0 if caseSensitive else re.IGNORECASE
-    try:
-        regex = re.compile(re.escape(pattern) if literal else pattern, flags)
-    except re.error as exc:
-        raise ValueError(f"Invalid regex pattern: {exc}") from exc
+    compiled: _regex.Pattern[str] | None = None
+    literal_needle: str | None = None
+    if literal:
+        literal_needle = pattern if caseSensitive else pattern.casefold()
+    else:
+        flags = _regex.VERSION0 | (0 if caseSensitive else _regex.IGNORECASE)
+        try:
+            compiled = _regex.compile(pattern, flags)
+        except _regex.error as exc:
+            raise ValueError(f"Invalid regex pattern: {exc}") from exc
 
     base = absolute_path(path)
     if not base.exists():
@@ -158,6 +177,13 @@ def grep_files(
         raise ValueError(f"Search path is not a regular file or directory: {base}")
 
     include_patterns = _expand_braces(include) if include else []
+    effective_line_timeout = (
+        GREP_LINE_TIMEOUT_S if line_timeout_s is None else line_timeout_s
+    )
+    effective_search_timeout = (
+        GREP_SEARCH_TIMEOUT_S if search_timeout_s is None else search_timeout_s
+    )
+    deadline = time.monotonic() + max(0.0, effective_search_timeout)
     matches: list[tuple[str, int, str]] = []
     truncated = False
     cancelled = False
@@ -166,13 +192,24 @@ def grep_files(
     partial: list[str] = []
     partial_seen: set[str] = set()
 
+    def _timeout_error() -> TimeoutError:
+        return TimeoutError(
+            f"Grep search timed out after {effective_search_timeout:g}s; "
+            "narrow the search path, simplify the pattern, or set literal=true."
+        )
+
     for target in _iter_files(base):
+        if scan_cancel is not None and scan_cancel.is_set():
+            cancelled = True
+            break
+        if time.monotonic() >= deadline:
+            raise _timeout_error()
         if include_patterns:
             relative_to_base = target.relative_to(base) if base_is_dir else Path(target.name)
             if not any(
-                fnmatch.fnmatch(str(relative_to_base), pattern)
-                or fnmatch.fnmatch(target.name, pattern)
-                for pattern in include_patterns
+                fnmatch.fnmatch(str(relative_to_base), pat)
+                or fnmatch.fnmatch(target.name, pat)
+                for pat in include_patterns
             ):
                 continue
         target_path = str(target)
@@ -195,12 +232,35 @@ def grep_files(
                     ),
                     start=1,
                 ):
+                    if scan_cancel is not None and scan_cancel.is_set():
+                        raise ScanCancelled
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise _timeout_error()
                     if oversized and target_path not in partial_seen:
                         # The line was cut at the search cap; a match past
                         # the cap is invisible, so the file is partial.
                         partial_seen.add(target_path)
                         partial.append(target_path)
-                    if not regex.search(line):
+                    if literal_needle is not None:
+                        haystack = line if caseSensitive else line.casefold()
+                        matched = literal_needle in haystack
+                    else:
+                        assert compiled is not None
+                        step_timeout = min(effective_line_timeout, remaining)
+                        try:
+                            matched = compiled.search(line, timeout=step_timeout) is not None
+                        except TimeoutError as exc:
+                            if scan_cancel is not None and scan_cancel.is_set():
+                                raise ScanCancelled from exc
+                            if time.monotonic() >= deadline:
+                                raise _timeout_error() from exc
+                            raise TimeoutError(
+                                f"Regex search timed out on {target_path}:{lineno} "
+                                "(possible catastrophic backtracking); "
+                                "simplify the pattern or set literal=true."
+                            ) from exc
+                    if not matched:
                         continue
                     shown = line.rstrip()
                     if len(shown) > GREP_MAX_LINE_CHARS:
@@ -218,6 +278,10 @@ def grep_files(
             # they were not searched (paths would be noise: images, archives).
             binary_skipped += 1
             continue
+        except TimeoutError:
+            # TimeoutError is an OSError subclass in Python 3; never swallow it
+            # as an unreadable file.
+            raise
         except OSError:
             unreadable.append(target_path)
             continue
