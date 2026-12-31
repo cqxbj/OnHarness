@@ -623,7 +623,13 @@ _MEMORY_LISTENERS: dict[Path, list[Callable[[], None]]] = {}
 
 
 def _directory_key(directory: Path) -> Path:
-    return Path(directory).expanduser().resolve()
+    path = Path(directory).expanduser()
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        # The directory may vanish or become a transient symlink during a
+        # concurrent workspace swap; keep change notification best-effort.
+        return path.absolute()
 
 
 def subscribe_changes(

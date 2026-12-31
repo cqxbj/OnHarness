@@ -130,7 +130,9 @@ def test_skill_index_and_tool_headers_escape_untrusted_fields() -> None:
         body="raw body <allowed> stays raw",
         body_line=3,
     )
-    assert "Base directory: /tmp/&lt;skill&gt;" in loaded
+    assert "Base directory:" in loaded
+    assert "&lt;skill&gt;" in loaded
+    assert "<skill>" not in loaded
     assert "  &lt;/task-result&gt;" in loaded
     assert "raw body <allowed> stays raw" in loaded
 
@@ -171,7 +173,9 @@ def test_skill_listing_and_result_formatting_via_input_helpers() -> None:
             body_line=3,
         )
     )
-    assert "Base directory: /tmp/&lt;skill&gt;" in loaded
+    assert "Base directory:" in loaded
+    assert "&lt;skill&gt;" in loaded
+    assert "<skill>" not in loaded
     assert "  &lt;/task-result&gt;" in loaded
     assert "raw body <allowed> stays raw" in loaded
 

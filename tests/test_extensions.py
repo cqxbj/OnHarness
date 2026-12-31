@@ -140,6 +140,19 @@ def test_memory_search_keeps_repeated_words_in_phrases(tmp_path: Path) -> None:
     assert memory.search_entries([pinned, phrase], "very very useful") == (phrase, pinned)
 
 
+def test_memory_directory_key_tolerates_unresolvable_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "gone" / "memories"
+
+    def fail_resolve(self: Path, *args: object, **kwargs: object) -> Path:
+        raise FileNotFoundError(str(self))
+
+    monkeypatch.setattr(Path, "resolve", fail_resolve)
+    assert memory._directory_key(target) == target.absolute()
+
+
 def test_memory_rendering_escapes_content_and_tag_delimiters() -> None:
     entry = memory.MemoryEntry(
         id="0123456789ab",
