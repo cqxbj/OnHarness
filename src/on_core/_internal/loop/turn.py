@@ -38,6 +38,7 @@ from ..input.messages import (
     usage as messages_usage,
 )
 from ..input.prompt import COMPACTION_PROMPT, step_budget_notice
+from ..input.prompt_checklist import format_checklist_checkpoint
 from ..input.tool_schemas import build_tool_schemas
 from ..model.llm import LLMClient
 from ..state.checklist import ChecklistCheckpointTracker
@@ -261,11 +262,19 @@ async def run_turn(
 
             # 2.5 Let the progress policy decide whether this round needs a
             # checklist reminder or a step-budget warning.
-            checklist_notice = checklist_tracker.observe(
+            checkpoint = checklist_tracker.observe(
                 tool_calls,
                 session.checklist,
                 checklist_updated=(session.checklist_revision != checklist_rev_before),
                 enabled=agent.approval is not ApprovalMode.PLAN,
+            )
+            checklist_notice = (
+                format_checklist_checkpoint(
+                    checkpoint.items,
+                    tool_calls_since_update=checkpoint.tool_calls_since_update,
+                )
+                if checkpoint is not None
+                else ""
             )
             budget_notice = step_budget_notice(
                 remaining_steps=agent.max_steps - steps,

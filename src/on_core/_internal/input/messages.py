@@ -14,7 +14,6 @@ from dataclasses import dataclass
 
 from on_core.contracts import ReasoningEffort
 
-from ..primitives.prompt_framing import render_untrusted_block
 from ..state.types import (
     AssistantMessage,
     ChatMessage,
@@ -25,6 +24,7 @@ from ..state.types import (
     ToolMessage,
     UserMessage,
 )
+from .prompt_framing import render_untrusted_block
 
 # ===========================================================================
 # Messages data

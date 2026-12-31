@@ -9,9 +9,12 @@ from typing import TYPE_CHECKING
 
 from on_core.contracts import ChecklistStatus
 
-from ..primitives.prompt_framing import render_untrusted_block
+from ..primitives.sandbox import SandboxStatus
+from ..primitives.tasks import TaskResult
 from ..state.checklist import ChecklistItemInternal
 from .messages import Messages, format_context_capacity
+from .prompt_framing import render_untrusted_block
+from .prompt_task import short_task_label
 
 if TYPE_CHECKING:
     from .agent import AgentProfile
@@ -234,8 +237,8 @@ def render_agent_status(
     web_search_enabled: bool,
     checklist: tuple[ChecklistItemInternal, ...],
     messages: Messages,
-    sandbox: str = "",
-    tasks: tuple[str, ...] = (),
+    sandbox: SandboxStatus | None = None,
+    tasks: tuple[TaskResult, ...] = (),
 ) -> str:
     """Return one per-turn snapshot of session environment and state."""
     lines = [
@@ -244,8 +247,16 @@ def render_agent_status(
         f"approval_mode: {agent.approval.value}",
         f"web_search: {'on' if web_search_enabled else 'off'}",
     ]
-    if sandbox:
-        lines.append(f"shell_sandbox: {sandbox}")
+    if sandbox is not None:
+        if sandbox.enabled:
+            sandbox_label = (
+                f"{sandbox.backend} (shell writes limited to cwd and temp dirs; "
+                "reads and network allowed)"
+            )
+        else:
+            detail = sandbox.reason or "unavailable"
+            sandbox_label = f"off ({detail}; plan mode only)"
+        lines.append(f"shell_sandbox: {sandbox_label}")
     if agent.description:
         lines.append(f"description: {agent.description}")
     if checklist:
@@ -257,7 +268,10 @@ def render_agent_status(
         )
     if tasks:
         lines.append(f"background_tasks ({len(tasks)} active):")
-        lines.extend(f"- {entry}" for entry in tasks)
+        lines.extend(
+            f"- {item.id} [{item.kind}] {item.status}: {short_task_label(item.label)}"
+            for item in tasks
+        )
     # Capture capacity once so the stored status remains fixed for this turn.
     lines.append(format_context_capacity(messages))
     return "\n".join(lines)

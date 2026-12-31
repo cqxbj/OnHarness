@@ -1,4 +1,4 @@
-"""Layer-0 prompt framing primitives: escaped untrusted blocks and elements.
+"""Prompt framing: escaped untrusted blocks and elements.
 
 Harness-owned XML-like delimiters (``<memories>...</memories>``,
 ``<project-instructions>...</project-instructions>``, ``<task-result>...``,

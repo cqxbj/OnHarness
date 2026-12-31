@@ -56,6 +56,11 @@ def test_required_layers_and_single_file_modules_exist() -> None:
         "input/messages.py",
         "input/tool_schemas.py",
         "input/prompt.py",
+        "input/prompt_checklist.py",
+        "input/prompt_framing.py",
+        "input/prompt_memory.py",
+        "input/prompt_skill.py",
+        "input/prompt_task.py",
         "input/agent.py",
         "guards/permissions.py",
         "guards/permissions_store.py",
@@ -144,6 +149,29 @@ def test_tool_modules_do_not_import_input_guards_or_loop() -> None:
             if isinstance(node, ast.ImportFrom):
                 parts = set((node.module or "").split("."))
                 assert not (forbidden & parts), f"{path} imports {node.module}"
+
+
+def test_prompt_markup_lives_in_input_layer() -> None:
+    markers = (
+        "<memories>",
+        "</memories>",
+        "<harness-notice>",
+        "</harness-notice>",
+        "<task-result",
+        "<project-instructions>",
+        "</project-instructions>",
+        "<agent status>",
+    )
+    offenders: list[str] = []
+    for layer in ("primitives", "state", "actions", "model", "guards", "loop"):
+        for path in sorted((INTERNAL / layer).rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            text = path.read_text(encoding="utf-8")
+            for marker in markers:
+                if marker in text:
+                    offenders.append(f"{path.relative_to(ROOT)} contains {marker!r}")
+    assert offenders == []
 
 
 def test_core_does_not_import_flet() -> None:

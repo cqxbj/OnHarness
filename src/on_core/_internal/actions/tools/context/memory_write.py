@@ -10,9 +10,10 @@ from ....state.constants import (
     MEMORY_TAG_MAX_CHARS,
     MEMORY_TAGS_MAX,
 )
-from ....state.memory import MemoryKind, format_memory_entry
+from ....state.memory import MemoryKind
 from ....state.types import ToolCapability
 from .._base import SessionToolView, Tool, ToolMode
+from ._memory_format import format_memory_for_tool
 
 MEMORY_WRITE_TOOL_NAME = ToolName.MEMORY_WRITE
 
@@ -60,8 +61,11 @@ async def memory_write(
             spec,
         )
         if created:
-            return f"Created memory {format_memory_entry(entry)}"
-        return f"Memory already exists {format_memory_entry(entry)}. No changes were made."
+            return f"Created memory {format_memory_for_tool(view, entry)}"
+        return (
+            f"Memory already exists {format_memory_for_tool(view, entry)}. "
+            "No changes were made."
+        )
 
     if normalized_action == MemoryWriteAction.UPDATE:
         if scope is not None:
@@ -82,7 +86,7 @@ async def memory_write(
             spec,
             view.workspace,
         )
-        return f"Updated memory {format_memory_entry(entry)}"
+        return f"Updated memory {format_memory_for_tool(view, entry)}"
 
     if normalized_action == MemoryWriteAction.DELETE:
         if scope is not None or content is not None or kind is not None or tags is not None:
@@ -93,7 +97,7 @@ async def memory_write(
             memory_id,
             view.workspace,
         )
-        return f"Deleted memory {format_memory_entry(entry)}"
+        return f"Deleted memory {format_memory_for_tool(view, entry)}"
 
     raise ValueError("action must be one of: create, update, delete")
 

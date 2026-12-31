@@ -77,6 +77,11 @@ class SessionToolView:
     # Optional hook invoked when a tool claims/cancels a task by id so any
     # queued automatic completion notification can be discarded immediately.
     on_task_claimed: Callable[[str], None] | None = None
+    # Prompt rendering callbacks supplied by the loop so tool modules never
+    # import the input layer.
+    render_memory_entry: Callable[..., str] | None = None
+    render_skill_listing: Callable[..., str] | None = None
+    render_skill_result: Callable[..., str] | None = None
 
 
 @dataclass(frozen=True)

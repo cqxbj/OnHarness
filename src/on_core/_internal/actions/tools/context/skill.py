@@ -44,21 +44,28 @@ async def run_skill(
     _validate_skill_args(name, file, offset, limit)
     user_dir = view.user_skills_dir
     if name is None:
-        rendered = await asyncio.to_thread(
-            _skills.render_index,
+        found = await asyncio.to_thread(
+            _skills.entries,
             view.workspace,
             directory=user_dir,
         )
-        return rendered or "No skills available."
-    return await asyncio.to_thread(
+        if not found:
+            return "No skills available."
+        renderer = view.render_skill_listing
+        if renderer is None:
+            raise RuntimeError("skill listing renderer is not configured")
+        return renderer(found)
+    loaded = await asyncio.to_thread(
         _skills.load_skill,
         name,
         view.workspace,
         file=file,
-        offset=offset,
-        limit=limit,
         directory=user_dir,
     )
+    renderer = view.render_skill_result
+    if renderer is None:
+        raise RuntimeError("skill result renderer is not configured")
+    return renderer(loaded, offset=offset, limit=limit)
 
 
 SKILL_TOOL = Tool(
