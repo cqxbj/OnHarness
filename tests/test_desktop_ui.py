@@ -595,6 +595,57 @@ def test_approval_write_diff_handles_exists_oserror(
     assert any("CURRENT (UNREADABLE)" in t for t in texts)
 
 
+def test_link_confirm_dialog_renders_url_and_routes_actions() -> None:
+    """Issue #166: every Markdown link destination is confirmed before opening."""
+    from on_desktop.ui.dialogs import build_link_confirm_dialog
+    from on_desktop.ui.theme import build_palette
+
+    palette = build_palette("light")
+    calls: list[str] = []
+    dialog = build_link_confirm_dialog(
+        palette,
+        url="file:///Users/test/Downloads/report.app",
+        on_cancel=lambda: calls.append("cancel"),
+        on_confirm=lambda: calls.append("confirm"),
+        on_dismiss=lambda: calls.append("dismiss"),
+    )
+    assert any(
+        "file:///Users/test/Downloads/report.app" in text
+        for text in _texts(dialog.content)
+    )
+    assert dialog.scrollable is True
+    dialog.actions[0].on_click(None)
+    dialog.actions[1].on_click(None)
+    dialog.on_dismiss(None)
+    assert calls == ["cancel", "confirm", "dismiss"]
+
+
+def test_markdown_links_never_auto_follow_and_route_to_callback() -> None:
+    """Issue #166: Markdown links require the host confirmation callback."""
+    from on_desktop.ui.theme import build_palette
+    from on_desktop.ui.transcript_view import _markdown_control
+
+    class _LinkEvent:
+        def __init__(self, data: str) -> None:
+            self.data = data
+
+    palette = build_palette("light")
+    opened: list[str] = []
+    control = _markdown_control(
+        "[docs](https://example.com)", palette, opened.append
+    )
+    assert control.auto_follow_links is False
+    assert control.on_tap_link is not None
+    control.on_tap_link(_LinkEvent("file:///tmp/note.txt"))
+    control.on_tap_link(_LinkEvent("smb://host/share"))
+    control.on_tap_link(_LinkEvent(""))
+    assert opened == ["file:///tmp/note.txt", "smb://host/share"]
+
+    no_callback = _markdown_control("[docs](https://example.com)", palette)
+    assert no_callback.auto_follow_links is False
+    assert no_callback.on_tap_link is None
+
+
 def test_workspace_confirm_dialog_renders_modify_warning_and_actions() -> None:
     from on_desktop.ui.dialogs import (
         build_new_project_dialog,

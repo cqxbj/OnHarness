@@ -120,7 +120,11 @@ def _tool_visual(name: str, palette: Palette) -> tuple[ft.IconData, str, str]:
     )
 
 
-def _markdown_control(text: str, palette: Palette) -> ft.Markdown:
+def _markdown_control(
+    text: str,
+    palette: Palette,
+    on_open_link: Callable[[str], None] | None = None,
+) -> ft.Markdown:
     """Render one answer body as crisp flat editorial Markdown."""
     style = ft.MarkdownStyleSheet(
         p_text_style=ft.TextStyle(
@@ -214,6 +218,14 @@ def _markdown_control(text: str, palette: Palette) -> ft.Markdown:
         ),
         table_cells_padding=ft.Padding.symmetric(horizontal=11, vertical=7),
     )
+
+    def handle_tap(event: ft.Event[ft.Markdown]) -> None:
+        if on_open_link is None:
+            return
+        url = str(getattr(event, "data", "") or "")
+        if url:
+            on_open_link(url)
+
     return ft.Markdown(
         text,
         selectable=True,
@@ -223,7 +235,8 @@ def _markdown_control(text: str, palette: Palette) -> ft.Markdown:
             if palette.is_dark
             else ft.MarkdownCodeTheme.ATOM_ONE_LIGHT
         ),
-        auto_follow_links=True,
+        auto_follow_links=False,
+        on_tap_link=handle_tap if on_open_link is not None else None,
         soft_line_break=True,
         fit_content=True,
         shrink_wrap=True,
@@ -290,7 +303,12 @@ def ReasoningPane(text: str, palette: Palette):
 
 
 @ft.component
-def SegmentView(seg: Segment, palette: Palette, markdown: bool):
+def SegmentView(
+    seg: Segment,
+    palette: Palette,
+    markdown: bool,
+    on_open_link: Callable[[str], None] | None = None,
+):
     controls: list[ft.Control] = []
     if seg.thinking.strip():
         # key is consumed by @ft.component, absent from the typed signature.
@@ -298,7 +316,7 @@ def SegmentView(seg: Segment, palette: Palette, markdown: bool):
     if seg.answer.strip():
         # Streaming stays plain Text; only finalized answers pay for Markdown.
         body = (
-            _markdown_control(seg.answer, palette)
+            _markdown_control(seg.answer, palette, on_open_link)
             if seg.done and markdown
             else ft.Text(
                 seg.answer,
@@ -1020,7 +1038,10 @@ def _duration_pill(
 
 
 def _process_segment(
-    seg: Segment, palette: Palette, markdown: bool
+    seg: Segment,
+    palette: Palette,
+    markdown: bool,
+    on_open_link: Callable[[str], None] | None = None,
 ) -> ft.Control:
     """Render one thinking/pre-tool segment cleanly inside the work thread.
 
@@ -1041,7 +1062,7 @@ def _process_segment(
         )
     if seg.answer.strip():
         controls.append(
-            _markdown_control(seg.answer, palette)
+            _markdown_control(seg.answer, palette, on_open_link)
             if seg.done and markdown
             else ft.Text(
                 seg.answer,
@@ -1070,6 +1091,7 @@ def WorkFoldView(
     duration_seconds: int | None = None,
     expanded: bool | None = None,
     on_toggle: Callable[[], None] | None = None,
+    on_open_link: Callable[[str], None] | None = None,
 ):
     """Turn-level collapsible thread for reasoning and tool calls.
 
@@ -1250,7 +1272,9 @@ def WorkFoldView(
         body_controls: list[ft.Control] = []
         for part_index, part in enumerate(parts):
             if isinstance(part, Segment):
-                body_controls.append(_process_segment(part, palette, markdown))
+                body_controls.append(
+                    _process_segment(part, palette, markdown, on_open_link)
+                )
             else:
                 body_controls.append(
                     ToolGroupView(
@@ -1402,6 +1426,7 @@ def AssistantTurnView(
     turn_key: str = "",
     expanded: bool | None = None,
     on_toggle_turn: Callable[[str], None] | None = None,
+    on_open_link: Callable[[str], None] | None = None,
 ):
     """One assistant identity for a whole turn, including its tool loop.
 
@@ -1454,6 +1479,7 @@ def AssistantTurnView(
                 duration_seconds=duration_seconds,
                 expanded=expanded,
                 on_toggle=on_toggle_fold,
+                on_open_link=on_open_link,
                 key="work-fold",  # pyright: ignore[reportCallIssue]
             )
         )
@@ -1474,6 +1500,7 @@ def AssistantTurnView(
                 answer_segment,
                 palette,
                 markdown,
+                on_open_link,
                 key=f"ans-{answer_segment.id}",  # pyright: ignore[reportCallIssue]
             )
         )
@@ -1808,6 +1835,7 @@ def TranscriptView(
     tasks_now: int = 0,
     tasks_expanded: bool = False,
     on_close_tasks: Callable[[], None] | None = None,
+    on_open_link: Callable[[str], None] | None = None,
     show_work: bool = True,
 ):
     # Per-turn manual overrides relative to the `show_work` default:
@@ -1895,6 +1923,7 @@ def TranscriptView(
                         turn_key,
                         is_expanded,
                         on_toggle_turn,
+                        on_open_link=on_open_link,
                         key=turn_key,
                     )
                 )
@@ -1916,6 +1945,7 @@ def TranscriptView(
                         turn_key,
                         (turn_key in toggled_turns) != show_work,
                         on_toggle_turn,
+                        on_open_link=on_open_link,
                         key=turn_key,
                     )
                 )

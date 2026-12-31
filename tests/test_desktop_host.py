@@ -1922,6 +1922,59 @@ async def test_dismissing_modal_dialogs_never_pops_underlying_dialog(tmp_path: P
             await host._shutdown()
 
 
+async def test_request_open_link_confirms_before_opening(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #166: no Markdown link reaches the OS without confirmation."""
+    import on_desktop.host as host_module
+
+    opened: list[str] = []
+    monkeypatch.setattr(host_module, "_open_target", opened.append)
+    data = tmp_path / "data"
+    page = FakePage()
+
+    async with Engine(data) as engine:
+        host = DesktopHost(
+            page,  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+
+            host.request_open_link("file:///tmp/note.txt")
+            assert len(page.dialogs) == 1
+            assert opened == []
+            page.dialogs[-1].actions[0].on_click(None)  # type: ignore[attr-defined]
+            assert page.popped == 1
+            assert opened == []
+
+            host.request_open_link("https://example.com/docs")
+            assert len(page.dialogs) == 2
+            page.dialogs[-1].actions[1].on_click(None)  # type: ignore[attr-defined]
+            assert page.popped == 2
+            assert opened == ["https://example.com/docs"]
+
+            # Dismissing the modal closes only its state; it never opens or pops.
+            host.request_open_link("smb://host/share")
+            assert len(page.dialogs) == 3
+            page.dialogs[-1].on_dismiss(None)  # type: ignore[attr-defined]
+            assert page.popped == 2
+            assert opened == ["https://example.com/docs"]
+
+            host.request_open_link("   ")
+            assert len(page.dialogs) == 3
+
+            host._closing = True
+            host.request_open_link("https://example.com/ignored")
+            assert len(page.dialogs) == 3
+        finally:
+            host._closing = False
+            await host._shutdown()
+
+
 def test_connection_dialog_dismiss_does_not_call_close_handler() -> None:
     """Issue #76: dismissing the connection editor does not invoke on_close/pop."""
     from on_desktop.ui.connections import build_connection_dialog

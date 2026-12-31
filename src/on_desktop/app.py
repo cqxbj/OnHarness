@@ -260,6 +260,7 @@ def App(host: DesktopHost):
             tasks_now=ui.tasks_now,
             tasks_expanded=tasks_expanded,
             on_close_tasks=lambda: set_tasks_expanded(False),
+            on_open_link=host.request_open_link,
             show_work=desktop.show_work,
         )
         title, subtitle = ui.title, ui.workspace_name

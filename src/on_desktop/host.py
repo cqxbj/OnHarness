@@ -71,6 +71,7 @@ from .state.ui_state import (
 from .ui.dialogs import (
     build_approval_dialog,
     build_ask_user_dialog,
+    build_link_confirm_dialog,
     build_new_project_dialog,
     build_remove_project_dialog,
     build_workspace_confirm_dialog,
@@ -115,18 +116,23 @@ def _resolve_new_project_dir(parent: str | Path, name: str) -> Path:
     return target
 
 
-def _open_directory(path: Path) -> None:
-    """Open ``path`` in the platform's file manager."""
+def _open_target(target: str) -> None:
+    """Open a local path or URL with the platform's default handler."""
     if os.name == "nt":
-        os.startfile(str(path))  # type: ignore[attr-defined] - Windows only
+        os.startfile(target)  # type: ignore[attr-defined] - Windows only
         return
-    command = ["open" if sys.platform == "darwin" else "xdg-open", str(path)]
+    command = ["open" if sys.platform == "darwin" else "xdg-open", target]
     subprocess.Popen(
         command,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+
+
+def _open_directory(path: Path) -> None:
+    """Open ``path`` in the platform's file manager."""
+    _open_target(str(path))
 
 
 def configure_window(page: ft.Page, config: DesktopConfig) -> None:
@@ -1276,6 +1282,48 @@ class DesktopHost:
         target = Path(path).expanduser()
         if target.is_dir():
             _open_directory(target)
+
+    def request_open_link(self, url: str) -> None:
+        """Confirm a Markdown link's real target before handing it to the OS."""
+        if self._closing:
+            return
+        target = url.strip()
+        if not target:
+            return
+        closed = False
+
+        def mark_closed() -> None:
+            nonlocal closed
+            closed = True
+
+        def close_dialog() -> None:
+            if closed:
+                return
+            mark_closed()
+            self.page.pop_dialog()
+
+        def confirm() -> None:
+            close_dialog()
+            self._open_link(target)
+
+        self.page.show_dialog(
+            build_link_confirm_dialog(
+                self._palette(),
+                url=target,
+                on_cancel=close_dialog,
+                on_confirm=confirm,
+                on_dismiss=mark_closed,
+            )
+        )
+
+    def _open_link(self, url: str) -> None:
+        try:
+            _open_target(url)
+        except Exception as exc:  # noqa: BLE001 - best-effort OS launcher
+            logger.warning("Could not open link %s: %s", url, exc)
+            entry = self._entries.get(self._active_id)
+            if entry is not None and not entry.closing:
+                self._event(entry, add_note, f"Could not open link: {exc}")
 
     def _project_key(self, path: str | Path) -> str:
         candidate = Path(path).expanduser()

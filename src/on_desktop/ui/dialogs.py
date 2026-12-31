@@ -138,6 +138,55 @@ def build_tool_detail_dialog(
     )
 
 
+def build_link_confirm_dialog(
+    palette: Palette,
+    *,
+    url: str,
+    on_cancel: Callable[[], None],
+    on_confirm: Callable[[], None],
+    on_dismiss: Callable[[], None] | None = None,
+) -> ft.AlertDialog:
+    """Confirm the real destination before handing any link to the OS."""
+    body = ft.Container(
+        width=420,
+        content=ft.Column(
+            [
+                ft.Text(
+                    "This link will be opened with your system's default handler:",
+                    size=palette.fs(13),
+                    color=palette.text_secondary,
+                    style=ft.TextStyle(height=1.5),
+                ),
+                ft.Container(
+                    content=ft.Text(
+                        url,
+                        size=palette.fs(12),
+                        style=mono_style(palette, size=12, color=palette.text),
+                        selectable=True,
+                    ),
+                    bgcolor=palette.code_bg,
+                    border_radius=8,
+                    padding=ft.Padding.symmetric(horizontal=11, vertical=9),
+                ),
+            ],
+            spacing=12,
+            tight=True,
+        ),
+    )
+    dismiss = on_dismiss if on_dismiss is not None else on_cancel
+    return _modal_dialog(
+        palette,
+        title="Open link?",
+        content=body,
+        actions=[
+            _outlined_button(palette, "Cancel", lambda _e: on_cancel(), subtle=True),
+            _filled_button(palette, "Open link", lambda _e: on_confirm()),
+        ],
+        on_dismiss=lambda _e: dismiss(),
+        scrollable=True,
+    )
+
+
 def build_approval_dialog(
     palette: Palette,
     *,
