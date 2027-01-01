@@ -114,31 +114,6 @@ def resolve_wxc_exec() -> str | None:
     return None
 
 
-def _windows_system_dir() -> Path | None:
-    """Return the OS ``System32`` directory from the kernel, never from PATH/CWD."""
-    if os.name != "nt":
-        return None
-    try:
-        import ctypes
-
-        buf = ctypes.create_unicode_buffer(260)
-        length = int(ctypes.windll.kernel32.GetSystemDirectoryW(buf, len(buf)))
-    except Exception:  # noqa: BLE001 - fail closed below
-        return None
-    if not 0 < length < len(buf):
-        return None
-    return Path(buf.value)
-
-
-def _trusted_powershell_exe() -> Path | None:
-    """Absolute ``System32\\WindowsPowerShell\\v1.0\\powershell.exe``, or ``None``."""
-    system_dir = _windows_system_dir()
-    if system_dir is None or not system_dir.is_absolute():
-        return None
-    candidate = system_dir / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-    return candidate if candidate.is_file() else None
-
-
 def windows_temp_writable_dirs() -> tuple[str, ...]:
     """Canonical Windows temp directories needed by shells and dev tools."""
     candidates = [tempfile.gettempdir()]
@@ -196,12 +171,21 @@ def _probe_payload_error(stdout: str) -> str | None:
 
 
 def probe_mxc() -> tuple[bool, str, str | None, bool]:
-    """Probe Windows MXC ``wxc-exec.exe --probe``: ``(enabled, reason, exe, installable)``."""
+    """Probe Windows MXC ``wxc-exec.exe --probe``: ``(enabled, reason, exe, installable)``.
+
+    Verifies the Authenticode signature of the resolved binary before running
+    ``--probe`` or returning it as enabled, so a tampered pre-existing binary
+    (or an unsigned ``ON_HARNESS_WXC_EXEC`` override) fails closed.
+    """
     exe = resolve_wxc_exec()
     if exe is None:
         if os.environ.get(WXC_EXEC_ENV_VAR, "").strip():
             return False, f"{WXC_EXEC_ENV_VAR} not found", None, False
         return False, "MXC (wxc-exec.exe) is not installed", None, True
+    try:
+        verify_wxc_signature(Path(exe))
+    except RuntimeError as exc:
+        return False, str(exc), None, False
     try:
         completed = subprocess.run(
             [exe, "--probe"],
@@ -409,61 +393,198 @@ def _find_wxc_entry(zf: zipfile.ZipFile, arch: str, source_label: object) -> str
     raise RuntimeError(f"{target_suffix!r} not found in {source_label}")
 
 
-_VERIFY_TIMEOUT_S = 15.0
-_VERIFY_PATH_ENV = "ON_HARNESS_VERIFY_PATH"
-_VERIFY_PS_SCRIPT = (
-    "$s = Get-AuthenticodeSignature -LiteralPath $env:ON_HARNESS_VERIFY_PATH; "
-    "@{ Status = [string]$s.Status; Subject = [string]$s.SignerCertificate.Subject } "
-    "| ConvertTo-Json -Compress"
+# Authenticode verification runs in-process through wintrust.dll/crypt32.dll:
+# no PowerShell or other helper binary is launched, so nothing can be spoofed
+# via CWD/PATH/PSModulePath. A binary is accepted only when WinVerifyTrust
+# reports a valid code-signing chain, the leaf certificate's CN is exactly
+# ``Microsoft Corporation``, and the chain terminates at a pinned Microsoft root.
+_MICROSOFT_SIGNER_CN = "Microsoft Corporation"
+# SHA-256 of "Microsoft Root Certificate Authority 2011" (valid until 2036-03-22),
+# the root of the MXC release chain (leaf -> Microsoft Code Signing PCA 2024 -> root).
+_PINNED_ROOT_SHA256 = frozenset(
+    {"847df6a78497943f27fc72eb93f9a637320a02b561d0a91b09e87a7807ed7c61"}
 )
 
+_WTD_UI_NONE = 2
+_WTD_REVOKE_NONE = 0
+_WTD_CHOICE_FILE = 1
+_WTD_STATEACTION_VERIFY = 1
+_WTD_STATEACTION_CLOSE = 2
+_WTD_REVOCATION_CHECK_NONE = 0x10
+_WTD_CACHE_ONLY_URL_RETRIEVAL = 0x1000
+_CERT_NAME_ATTR_TYPE = 3
+_SZ_OID_COMMON_NAME = b"2.5.4.3"
+_LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x00000800
 
-def _has_microsoft_cn(subject: str) -> bool:
-    """Return True only when an exact ``CN=Microsoft Corporation`` RDN is present."""
-    return any(
-        part.strip().lower() == "cn=microsoft corporation"
-        for part in re.split(r',(?=(?:[^"]*"[^"]*")*[^"]*$)', subject)
+
+def _authenticode_signer(path: Path) -> tuple[int, str, str]:
+    """Run ``WinVerifyTrust`` on ``path`` and return ``(status, leaf_cn, root_sha256)``.
+
+    ``status`` is the raw WinVerifyTrust result (``0`` means a valid, trusted
+    code-signing chain). ``leaf_cn``/``root_sha256`` are read from the chain
+    WinVerifyTrust itself built, so they describe exactly what was verified.
+    Offline and deterministic: no revocation or URL retrieval.
+    """
+    if os.name != "nt":
+        raise RuntimeError("Authenticode verification is only available on Windows")
+    import ctypes
+    import hashlib
+    from ctypes import wintypes
+
+    class _Guid(ctypes.Structure):
+        _fields_ = [
+            ("Data1", wintypes.DWORD),
+            ("Data2", wintypes.WORD),
+            ("Data3", wintypes.WORD),
+            ("Data4", ctypes.c_ubyte * 8),
+        ]
+
+    class _WintrustFileInfo(ctypes.Structure):
+        _fields_ = [
+            ("cbStruct", wintypes.DWORD),
+            ("pcwszFilePath", wintypes.LPCWSTR),
+            ("hFile", wintypes.HANDLE),
+            ("pgKnownSubject", ctypes.POINTER(_Guid)),
+        ]
+
+    class _WintrustData(ctypes.Structure):
+        _fields_ = [
+            ("cbStruct", wintypes.DWORD),
+            ("pPolicyCallbackData", ctypes.c_void_p),
+            ("pSIPClientData", ctypes.c_void_p),
+            ("dwUIChoice", wintypes.DWORD),
+            ("fdwRevocationChecks", wintypes.DWORD),
+            ("dwUnionChoice", wintypes.DWORD),
+            ("pFile", ctypes.POINTER(_WintrustFileInfo)),
+            ("dwStateAction", wintypes.DWORD),
+            ("hWVTStateData", wintypes.HANDLE),
+            ("pwszURLReference", wintypes.LPWSTR),
+            ("dwProvFlags", wintypes.DWORD),
+            ("dwUIContext", wintypes.DWORD),
+        ]
+
+    class _CertContext(ctypes.Structure):
+        _fields_ = [
+            ("dwCertEncodingType", wintypes.DWORD),
+            ("pbCertEncoded", ctypes.POINTER(ctypes.c_ubyte)),
+            ("cbCertEncoded", wintypes.DWORD),
+            ("pCertInfo", ctypes.c_void_p),
+            ("hCertStore", wintypes.HANDLE),
+        ]
+
+    class _ProviderCert(ctypes.Structure):  # CRYPT_PROVIDER_CERT (leading fields only)
+        _fields_ = [("cbStruct", wintypes.DWORD), ("pCert", ctypes.POINTER(_CertContext))]
+
+    class _ProviderSigner(ctypes.Structure):  # CRYPT_PROVIDER_SGNR (leading fields only)
+        _fields_ = [
+            ("cbStruct", wintypes.DWORD),
+            ("sftVerifyAsOf", wintypes.FILETIME),
+            ("csCertChain", wintypes.DWORD),
+            ("pasCertChain", ctypes.c_void_p),
+        ]
+
+    wintrust = ctypes.WinDLL(  # type: ignore[attr-defined]
+        "wintrust.dll", use_last_error=True, winmode=_LOAD_LIBRARY_SEARCH_SYSTEM32
     )
+    crypt32 = ctypes.WinDLL(  # type: ignore[attr-defined]
+        "crypt32.dll", use_last_error=True, winmode=_LOAD_LIBRARY_SEARCH_SYSTEM32
+    )
+    wintrust.WinVerifyTrust.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Guid), ctypes.c_void_p]
+    wintrust.WinVerifyTrust.restype = wintypes.LONG
+    wintrust.WTHelperProvDataFromStateData.argtypes = [wintypes.HANDLE]
+    wintrust.WTHelperProvDataFromStateData.restype = ctypes.c_void_p
+    wintrust.WTHelperGetProvSignerFromChain.argtypes = [
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        wintypes.BOOL,
+        wintypes.DWORD,
+    ]
+    wintrust.WTHelperGetProvSignerFromChain.restype = ctypes.POINTER(_ProviderSigner)
+    wintrust.WTHelperGetProvCertFromChain.argtypes = [
+        ctypes.POINTER(_ProviderSigner),
+        wintypes.DWORD,
+    ]
+    wintrust.WTHelperGetProvCertFromChain.restype = ctypes.POINTER(_ProviderCert)
+    crypt32.CertGetNameStringW.argtypes = [
+        ctypes.POINTER(_CertContext),
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+    ]
+    crypt32.CertGetNameStringW.restype = wintypes.DWORD
+
+    # WINTRUST_ACTION_GENERIC_VERIFY_V2 {00AAC56B-CD44-11D0-8CC2-00C04FC295EE}
+    action = _Guid(
+        0x00AAC56B,
+        0xCD44,
+        0x11D0,
+        (ctypes.c_ubyte * 8)(0x8C, 0xC2, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE),
+    )
+    file_info = _WintrustFileInfo(ctypes.sizeof(_WintrustFileInfo), str(path), None, None)
+    data = _WintrustData()
+    data.cbStruct = ctypes.sizeof(_WintrustData)
+    data.dwUIChoice = _WTD_UI_NONE
+    data.fdwRevocationChecks = _WTD_REVOKE_NONE
+    data.dwUnionChoice = _WTD_CHOICE_FILE
+    data.pFile = ctypes.pointer(file_info)
+    data.dwStateAction = _WTD_STATEACTION_VERIFY
+    data.dwProvFlags = _WTD_REVOCATION_CHECK_NONE | _WTD_CACHE_ONLY_URL_RETRIEVAL
+    no_ui = wintypes.HANDLE(-1)  # INVALID_HANDLE_VALUE: no interactive user
+
+    status = int(wintrust.WinVerifyTrust(no_ui, ctypes.byref(action), ctypes.byref(data)))
+    try:
+        if status != 0:
+            return status, "", ""
+        prov = wintrust.WTHelperProvDataFromStateData(data.hWVTStateData)
+        signer = wintrust.WTHelperGetProvSignerFromChain(prov, 0, False, 0) if prov else None
+        if not signer or signer.contents.csCertChain < 1:
+            raise RuntimeError("wxc-exec.exe signature has no certificate chain")
+        leaf = wintrust.WTHelperGetProvCertFromChain(signer, 0)
+        root = wintrust.WTHelperGetProvCertFromChain(signer, signer.contents.csCertChain - 1)
+        if not leaf or not leaf.contents.pCert or not root or not root.contents.pCert:
+            raise RuntimeError("wxc-exec.exe signature certificate chain is incomplete")
+        name_buf = ctypes.create_unicode_buffer(256)
+        name_len = int(
+            crypt32.CertGetNameStringW(
+                leaf.contents.pCert,
+                _CERT_NAME_ATTR_TYPE,
+                0,
+                ctypes.c_char_p(_SZ_OID_COMMON_NAME),
+                name_buf,
+                len(name_buf),
+            )
+        )
+        if name_len <= 1:
+            raise RuntimeError("wxc-exec.exe signing certificate has no CN")
+        root_cert = root.contents.pCert.contents
+        if not root_cert.pbCertEncoded or root_cert.cbCertEncoded == 0:
+            raise RuntimeError("wxc-exec.exe root certificate is empty")
+        root_der = ctypes.string_at(root_cert.pbCertEncoded, root_cert.cbCertEncoded)
+        return status, name_buf.value, hashlib.sha256(root_der).hexdigest()
+    finally:
+        data.dwStateAction = _WTD_STATEACTION_CLOSE
+        wintrust.WinVerifyTrust(no_ui, ctypes.byref(action), ctypes.byref(data))
 
 
 def verify_wxc_signature(path: Path) -> None:
-    """Verify a Windows Authenticode signature issued to Microsoft Corporation.
+    """Verify ``path`` carries a valid Microsoft Authenticode signature, or raise.
 
-    PowerShell is resolved strictly from the OS ``System32`` directory so a
-    spoofed ``powershell.exe`` in the CWD or on ``PATH`` cannot forge a
-    ``Valid`` result; verification fails closed when it is missing.
+    Fails closed on any error. See ``_authenticode_signer`` for how the
+    signature is checked without launching external programs.
     """
-    ps_exe = _trusted_powershell_exe()
-    if ps_exe is None:
-        raise RuntimeError(
-            "PowerShell is required to verify wxc-exec.exe Authenticode signature "
-            r"(expected %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe)"
-        )
-    env = {**os.environ, _VERIFY_PATH_ENV: str(path)}
     try:
-        completed = subprocess.run(
-            [str(ps_exe), "-NoProfile", "-NonInteractive", "-Command", _VERIFY_PS_SCRIPT],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=_VERIFY_TIMEOUT_S,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
+        status, leaf_cn, root_sha256 = _authenticode_signer(path)
+    except OSError as exc:
         raise RuntimeError(f"Failed to verify wxc-exec.exe signature: {exc}") from exc
-    if completed.returncode != 0:
-        detail = (completed.stderr or completed.stdout or "").strip()
-        raise RuntimeError(f"wxc-exec.exe signature check failed: {detail or 'unknown error'}")
-    try:
-        payload: Any = json.loads((completed.stdout or "").strip())
-    except ValueError as exc:
-        raise RuntimeError("Invalid JSON from Authenticode signature check") from exc
-    status = str(payload.get("Status") or "") if isinstance(payload, dict) else ""
-    subject = str(payload.get("Subject") or "") if isinstance(payload, dict) else ""
-    if status != "Valid" or not _has_microsoft_cn(subject):
+    if status != 0:
         raise RuntimeError(
-            f"wxc-exec.exe signature rejected (status={status!r}, subject={subject!r})"
+            f"wxc-exec.exe signature rejected (WinVerifyTrust=0x{status & 0xFFFFFFFF:08X})"
+        )
+    if leaf_cn != _MICROSOFT_SIGNER_CN or root_sha256.lower() not in _PINNED_ROOT_SHA256:
+        raise RuntimeError(
+            f"wxc-exec.exe signature rejected (signer={leaf_cn!r}, root={root_sha256!r})"
         )
 
 

@@ -434,6 +434,10 @@ def test_windows_mxc_probe_success_and_wrap_via_config_env(
     monkeypatch.setattr(
         _sandbox_windows, "resolve_wxc_exec", lambda: r"C:\app\bin\wxc-exec.exe"
     )
+    verified_paths: list[Path] = []
+    monkeypatch.setattr(
+        _sandbox_windows, "verify_wxc_signature", lambda p: verified_paths.append(p)
+    )
     probe_json = json.dumps(
         {
             "tier": "base-container",
@@ -443,6 +447,7 @@ def test_windows_mxc_probe_success_and_wrap_via_config_env(
     )
 
     def fake_run(argv, **kwargs):
+        assert verified_paths == [Path(r"C:\app\bin\wxc-exec.exe")]
         assert argv == [r"C:\app\bin\wxc-exec.exe", "--probe"]
         return subprocess.CompletedProcess(argv, returncode=0, stdout=probe_json, stderr="")
 
@@ -489,6 +494,7 @@ def test_windows_mxc_probe_failure_reasons(monkeypatch: pytest.MonkeyPatch) -> N
     # 2. Needs one-time admin host prep -> NOT installable
     _sandbox.clear_sandbox_cache()
     monkeypatch.setattr(_sandbox_windows, "resolve_wxc_exec", lambda: r"C:\wxc-exec.exe")
+    monkeypatch.setattr(_sandbox_windows, "verify_wxc_signature", lambda _p: None)
     monkeypatch.setattr(
         _sandbox_windows.subprocess,
         "run",
@@ -560,6 +566,22 @@ def test_windows_mxc_probe_failure_reasons(monkeypatch: pytest.MonkeyPatch) -> N
         assert st_bad.enabled is False, bad_stdout
         assert st_bad.installable is False, bad_stdout
         assert expected_reason in st_bad.reason, (bad_stdout, st_bad.reason)
+
+    # 5. Tampered / unsigned pre-existing binary fails closed without running --probe.
+    _sandbox.clear_sandbox_cache()
+
+    def _reject_sig(_p: Path) -> None:
+        raise RuntimeError("wxc-exec.exe signature rejected (WinVerifyTrust=0x800B0100)")
+
+    def _must_not_run(argv, **_kw):
+        raise AssertionError(f"must not execute unverified binary: {argv}")
+
+    monkeypatch.setattr(_sandbox_windows, "verify_wxc_signature", _reject_sig)
+    monkeypatch.setattr(_sandbox_windows.subprocess, "run", _must_not_run)
+    st_unsigned = _sandbox.sandbox_status()
+    assert st_unsigned.enabled is False
+    assert st_unsigned.installable is False
+    assert "signature rejected" in st_unsigned.reason
 
 
 def test_windows_resolve_wxc_exec_precedence(
@@ -785,24 +807,16 @@ def test_fetch_mxc_extracts_only_target_arch_binary(tmp_path: Path) -> None:
     assert out_arm.read_bytes() == b"ARM64-BINARY"
 
 
-def _fake_system_powershell(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Point the trusted System32 lookup at a fake dir holding ``powershell.exe``."""
-    system32 = tmp_path / "Windows" / "System32"
-    ps_exe = system32 / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-    ps_exe.parent.mkdir(parents=True, exist_ok=True)
-    ps_exe.write_bytes(b"MZ")
-    monkeypatch.setattr(_sandbox_windows, "_windows_system_dir", lambda: system32)
-    return ps_exe
+_PINNED_ROOT = next(iter(_sandbox_windows._PINNED_ROOT_SHA256))
 
 
-def test_windows_powershell_resolved_only_from_system32(
+def test_windows_signature_never_spawns_external_process(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Issue #63: a spoofed powershell.exe in CWD/PATH must never verify a binary."""
-    real_system_dir = _sandbox_windows._windows_system_dir
+    """Issue #63: signature verification runs in-process and never launches PowerShell."""
     archive = tmp_path / "mxc-release-binaries.zip"
     with zipfile.ZipFile(archive, "w") as zf:
-        zf.writestr("x64/wxc-exec.exe", b"UNSIGNED-EVIL")
+        zf.writestr("x64/wxc-exec.exe", b"SIGNED-BINARY")
 
     spoof_dir = tmp_path / "spoof"
     spoof_dir.mkdir()
@@ -813,47 +827,26 @@ def test_windows_powershell_resolved_only_from_system32(
     monkeypatch.chdir(spoof_dir)
     monkeypatch.setenv("PATH", str(spoof_dir) + os.pathsep + os.environ.get("PATH", ""))
 
-    calls: list[list[str]] = []
+    def _must_not_spawn(argv, **_kwargs):
+        raise AssertionError(f"verify_wxc_signature must not spawn subprocess: {argv}")
 
-    def record_run(argv, **_kwargs):
-        calls.append(list(argv))
-        return subprocess.CompletedProcess(
-            argv,
-            returncode=0,
-            stdout='{"Status":"Valid","Subject":"CN=Microsoft Corporation"}',
-            stderr="",
-        )
-
-    monkeypatch.setattr(_sandbox_windows.subprocess, "run", record_run)
+    monkeypatch.setattr(_sandbox_windows.subprocess, "run", _must_not_spawn)
     out = tmp_path / "out" / "wxc-exec.exe"
 
-    # 1. No trusted System32 dir (or a relative one): fail closed, never spawn anything.
-    for system_dir in (None, Path("Windows") / "System32"):
-        monkeypatch.setattr(_sandbox_windows, "_windows_system_dir", lambda _d=system_dir: _d)
-        assert _sandbox_windows._trusted_powershell_exe() is None
-        with pytest.raises(RuntimeError, match="PowerShell is required"):
+    # 1. Off Windows, real WinVerifyTrust lookup fails closed without spawning anything.
+    if os.name != "nt":
+        with pytest.raises(RuntimeError, match="only available on Windows"):
             _sandbox_windows.extract_wxc_exec(archive, "x64", out, verify_signature=True)
-        assert calls == []
         assert not out.exists()
 
-    # 2. System32 exists but powershell.exe is missing: still fail closed.
-    empty_system32 = tmp_path / "empty" / "System32"
-    empty_system32.mkdir(parents=True)
-    monkeypatch.setattr(_sandbox_windows, "_windows_system_dir", lambda: empty_system32)
-    with pytest.raises(RuntimeError, match="PowerShell is required"):
-        _sandbox_windows.extract_wxc_exec(archive, "x64", out, verify_signature=True)
-    assert calls == []
-
-    # 3. Trusted path present: only the absolute System32 binary is invoked.
-    trusted_ps = _fake_system_powershell(tmp_path, monkeypatch)
-    assert trusted_ps.is_absolute()
+    # 2. With a valid in-process WinVerifyTrust result, install succeeds with zero subprocesses.
+    monkeypatch.setattr(
+        _sandbox_windows,
+        "_authenticode_signer",
+        lambda _p: (0, "Microsoft Corporation", _PINNED_ROOT),
+    )
     _sandbox_windows.extract_wxc_exec(archive, "x64", out, verify_signature=True)
-    assert [c[0] for c in calls] == [str(trusted_ps)]
-    assert all(not c[0].startswith(str(spoof_dir)) for c in calls)
-
-    # 4. The real lookup asks the kernel (never PATH/CWD) and is absent off Windows.
-    if os.name != "nt":
-        assert real_system_dir() is None
+    assert out.read_bytes() == b"SIGNED-BINARY"
 
 
 def test_windows_verify_wxc_signature_and_cleanup(
@@ -863,43 +856,43 @@ def test_windows_verify_wxc_signature_and_cleanup(
     with zipfile.ZipFile(archive, "w") as zf:
         zf.writestr("x64/wxc-exec.exe", b"X64-BINARY")
 
-    trusted_ps = _fake_system_powershell(tmp_path, monkeypatch)
-    seen_paths: list[str] = []
+    seen_paths: list[Path] = []
 
-    def make_runner(status: str, subject: str):
-        def fake_run(argv, **kwargs):
-            seen_paths.append(kwargs["env"][_sandbox_windows._VERIFY_PATH_ENV])
-            assert argv[0] == str(trusted_ps)
-            assert "-NoProfile" in argv and "-NonInteractive" in argv
-            return subprocess.CompletedProcess(
-                argv,
-                returncode=0,
-                stdout=json.dumps({"Status": status, "Subject": subject}),
-                stderr="",
-            )
+    def make_verifier(status: int, leaf_cn: str, root_sha256: str):
+        def fake_verify(path: Path) -> tuple[int, str, str]:
+            seen_paths.append(path)
+            return status, leaf_cn, root_sha256
 
-        return fake_run
+        return fake_verify
 
-    # 1. Valid Microsoft Corporation signature succeeds and passes a .tmp.exe path.
+    # 1. Valid Microsoft Corporation signature rooted at pinned MS Root CA 2011 succeeds.
     out_ok = tmp_path / "ok" / "wxc-exec.exe"
     monkeypatch.setattr(
-        _sandbox_windows.subprocess,
-        "run",
-        make_runner("Valid", 'CN=Microsoft Corporation, O="Microsoft, Inc.", C=US'),
+        _sandbox_windows,
+        "_authenticode_signer",
+        make_verifier(0, "Microsoft Corporation", _PINNED_ROOT.upper()),
     )
     _sandbox_windows.extract_wxc_exec(archive, "x64", out_ok, verify_signature=True)
     assert out_ok.read_bytes() == b"X64-BINARY"
-    assert seen_paths[-1].endswith(".tmp.exe")
+    assert seen_paths[-1].name.endswith(".tmp.exe")
 
-    # 2. Spoofed signer or non-Valid status rejects and removes the temp file.
-    for status, subject in (
-        ("NotSigned", ""),
-        ("HashMismatch", "CN=Microsoft Corporation, C=US"),
-        ("Valid", "CN=Evil Microsoft Corporation, C=US"),
-        ("Valid", "O=Microsoft Corporation, CN=Attacker, C=US"),
+    # 2. Non-zero WinVerifyTrust status, spoofed CN, or unpinned root rejects & cleans temp file.
+    for status, leaf_cn, root_sha in (
+        (-2146762496, "", ""),  # TRUST_E_NOSIGNATURE (0x800B0100)
+        (-2146869232, "Microsoft Corporation", _PINNED_ROOT),  # TRUST_E_BAD_DIGEST (0x80096010)
+        (0, "", _PINNED_ROOT),
+        (0, "Evil Microsoft Corporation", _PINNED_ROOT),
+        (0, "microsoft corporation", _PINNED_ROOT),
+        (0, "Microsoft Corporation Evil", _PINNED_ROOT),
+        (0, "Microsoft Corporation", "0" * 64),
+        (0, "Microsoft Corporation", ""),
     ):
         out_bad = tmp_path / "bad" / "wxc-exec.exe"
-        monkeypatch.setattr(_sandbox_windows.subprocess, "run", make_runner(status, subject))
+        monkeypatch.setattr(
+            _sandbox_windows,
+            "_authenticode_signer",
+            make_verifier(status, leaf_cn, root_sha),
+        )
         with pytest.raises(RuntimeError, match="signature rejected"):
             _sandbox_windows.extract_wxc_exec(archive, "x64", out_bad, verify_signature=True)
         assert not out_bad.exists()
@@ -909,7 +902,7 @@ def test_windows_verify_wxc_signature_and_cleanup(
 def test_windows_signature_edge_cases_and_existing_file_preserved(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Torture-test Authenticode parsing, error paths, special chars, and atomic rollback."""
+    """Torture-test WinVerifyTrust errors, special path chars, and atomic rollback."""
     archive = tmp_path / "mxc-release-binaries.zip"
     with zipfile.ZipFile(archive, "w") as zf:
         zf.writestr("x64/wxc-exec.exe", b"NEW-PAYLOAD")
@@ -920,78 +913,37 @@ def test_windows_signature_edge_cases_and_existing_file_preserved(
     existing = evil_dir / "wxc-exec.exe"
     existing.write_bytes(b"GOOD-EXISTING")
 
-    # 1. Missing PowerShell fails closed and preserves existing binary.
-    monkeypatch.setattr(_sandbox_windows, "_windows_system_dir", lambda: None)
-    with pytest.raises(RuntimeError, match="PowerShell is required"):
-        _sandbox_windows.extract_wxc_exec(archive, "x64", existing, verify_signature=True)
-    assert existing.read_bytes() == b"GOOD-EXISTING"
-    assert list(evil_dir.iterdir()) == [existing]
+    # 1. DLL/OS errors and incomplete-chain errors fail closed and preserve existing binary.
+    def raise_oserror(_path: Path) -> tuple[int, str, str]:
+        raise OSError("wintrust.dll unavailable")
 
-    _fake_system_powershell(tmp_path, monkeypatch)
-
-    # 2. Timeout, non-zero exit, invalid JSON, empty stdout, and wrong JSON shapes.
-    def raise_timeout(argv, **kwargs):
-        raise subprocess.TimeoutExpired(argv, timeout=15.0)
-
-    monkeypatch.setattr(_sandbox_windows.subprocess, "run", raise_timeout)
+    monkeypatch.setattr(_sandbox_windows, "_authenticode_signer", raise_oserror)
     with pytest.raises(RuntimeError, match="Failed to verify"):
         _sandbox_windows.extract_wxc_exec(archive, "x64", existing, verify_signature=True)
     assert existing.read_bytes() == b"GOOD-EXISTING"
+    assert list(evil_dir.iterdir()) == [existing]
 
-    for completed in (
-        subprocess.CompletedProcess(["ps"], returncode=1, stdout="", stderr="access denied"),
-        subprocess.CompletedProcess(["ps"], returncode=0, stdout="not-json", stderr=""),
-        subprocess.CompletedProcess(["ps"], returncode=0, stdout="", stderr=""),
-        subprocess.CompletedProcess(["ps"], returncode=0, stdout="[]", stderr=""),
-        subprocess.CompletedProcess(["ps"], returncode=0, stdout="{}", stderr=""),
-    ):
-        monkeypatch.setattr(_sandbox_windows.subprocess, "run", lambda *_a, _c=completed, **_k: _c)
-        with pytest.raises(RuntimeError):
-            _sandbox_windows.extract_wxc_exec(archive, "x64", existing, verify_signature=True)
-        assert existing.read_bytes() == b"GOOD-EXISTING"
-        assert list(evil_dir.iterdir()) == [existing]
+    def raise_chain_error(_path: Path) -> tuple[int, str, str]:
+        raise RuntimeError("wxc-exec.exe signature certificate chain is incomplete")
 
-    # 3. Special characters in path travel via env var only, never inside -Command text.
-    captured_cmd: list[list[str]] = []
-    captured_env_path: list[str] = []
+    monkeypatch.setattr(_sandbox_windows, "_authenticode_signer", raise_chain_error)
+    with pytest.raises(RuntimeError, match="certificate chain"):
+        _sandbox_windows.extract_wxc_exec(archive, "x64", existing, verify_signature=True)
+    assert existing.read_bytes() == b"GOOD-EXISTING"
+    assert list(evil_dir.iterdir()) == [existing]
 
-    def ok_runner(argv, **kwargs):
-        captured_cmd.append(list(argv))
-        captured_env_path.append(kwargs["env"][_sandbox_windows._VERIFY_PATH_ENV])
-        return subprocess.CompletedProcess(
-            argv,
-            returncode=0,
-            stdout=json.dumps(
-                {
-                    "Status": "Valid",
-                    "Subject": "CN=Microsoft Corporation, O=Microsoft Corporation, C=US",
-                }
-            ),
-            stderr="",
-        )
+    # 2. Valid signature with special characters in target path swaps cleanly.
+    captured_paths: list[Path] = []
 
-    monkeypatch.setattr(_sandbox_windows.subprocess, "run", ok_runner)
+    def ok_verifier(path: Path) -> tuple[int, str, str]:
+        captured_paths.append(path)
+        return 0, "Microsoft Corporation", _PINNED_ROOT
+
+    monkeypatch.setattr(_sandbox_windows, "_authenticode_signer", ok_verifier)
     _sandbox_windows.extract_wxc_exec(archive, "x64", existing, verify_signature=True)
     assert existing.read_bytes() == b"NEW-PAYLOAD"
     assert list(evil_dir.iterdir()) == [existing]
-    assert "$test's" not in " ".join(captured_cmd[-1])
-    assert str(evil_dir) in captured_env_path[-1]
-
-    # 4. Strict RDN checks on tricky Subject strings.
-    assert _sandbox_windows._has_microsoft_cn("CN=Microsoft Corporation") is True
-    assert (
-        _sandbox_windows._has_microsoft_cn('cn=microsoft corporation, o="Microsoft, Inc.", c=us')
-        is True
-    )
-    for spoof in (
-        "",
-        "CN=Microsoft Corporation Evil, C=US",
-        "CN=NotMicrosoft Corporation, C=US",
-        "O=Microsoft Corporation, CN=Attacker, C=US",
-        "OU=CN=Microsoft Corporation, CN=Attacker, C=US",
-        "CN=Microsoft Corporation; O=Evil",
-    ):
-        assert _sandbox_windows._has_microsoft_cn(spoof) is False, spoof
+    assert captured_paths[-1].parent == evil_dir
 
 
 def test_windows_install_enforces_signature_on_all_three_paths(
