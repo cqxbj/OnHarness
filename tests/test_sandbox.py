@@ -157,7 +157,7 @@ def test_linux_bwrap_args_mounts_and_validation(tmp_path: Path) -> None:
     extra.mkdir()
 
     args = _sandbox.bwrap_args((ws, ws, extra))
-    assert args[:11] == (
+    base = (
         "--ro-bind",
         "/",
         "/",
@@ -165,21 +165,167 @@ def test_linux_bwrap_args_mounts_and_validation(tmp_path: Path) -> None:
         "/dev",
         "--tmpfs",
         "/dev/shm",
+        "--tmpfs",
+        "/tmp",
+        "--tmpfs",
+        "/run",
+        "--unshare-ipc",
         "--ro-bind",
         "/proc",
         "/proc",
         "--die-with-parent",
     )
+    assert args[: len(base)] == base
+    # Keep host PID namespace + read-only host /proc for cross-call signalling.
     assert "--unshare-pid" not in args
     assert "--proc" not in args
     assert "--unshare-net" not in args
     ws_str = str(ws.resolve())
     extra_str = str(extra.resolve())
-    # Deduplicated writable bind mounts follow the base read-only root setup.
-    assert args[11:] == ("--bind", ws_str, ws_str, "--bind", extra_str, extra_str)
+    # Deduplicated writable binds follow base/preserved mounts; host temp roots
+    # are never bind-mounted into the sandbox.
+    bind_pairs = [
+        (args[index + 1], args[index + 2])
+        for index in range(len(args) - 2)
+        if args[index] == "--bind"
+    ]
+    assert bind_pairs == [(ws_str, ws_str), (extra_str, extra_str)]
 
     with pytest.raises(ValueError, match="control character"):
         _sandbox.bwrap_args((tmp_path / "bad\npath",))
+
+
+def test_linux_bwrap_isolates_host_tmp_run_and_ipc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #159: bwrap uses private /tmp and /run tmpfs and isolates IPC."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    custom_tmp = tmp_path / "custom-tmp"
+    custom_tmp.mkdir()
+    monkeypatch.setenv("TMPDIR", str(custom_tmp))
+    monkeypatch.setenv("TEMP", str(custom_tmp))
+    monkeypatch.setenv("TMP", str(custom_tmp))
+
+    wrapped = _sandbox_linux.wrap_bwrap("/usr/bin/bwrap", ("/bin/sh", "-c", "true"), (ws,))
+    assert wrapped[0] == "/usr/bin/bwrap"
+    sep = wrapped.index("--")
+    args = list(wrapped[1:sep])
+    for flag, dest in (("--tmpfs", "/tmp"), ("--tmpfs", "/run"), ("--tmpfs", "/dev/shm")):
+        assert any(
+            args[index] == flag and args[index + 1] == dest
+            for index in range(len(args) - 1)
+        )
+    assert "--unshare-ipc" in args
+    assert "--unshare-pid" not in args
+    assert "--proc" not in args
+    assert "--ro-bind" in args and "/proc" in args
+
+    bind_pairs = [
+        (args[index + 1], args[index + 2])
+        for index in range(len(args) - 2)
+        if args[index] == "--bind"
+    ]
+    ws_str = str(ws.resolve())
+    assert bind_pairs == [(ws_str, ws_str)]
+    # Nothing from the host temp roots (including custom TMPDIR/TEMP/TMP) is mounted.
+    flat = " ".join(args)
+    for host_temp in ("/tmp", str(custom_tmp.resolve())):
+        assert f"--bind {host_temp} {host_temp}" not in flat
+    # Private /tmp is mounted before the workspace bind (workspaces may live under /tmp).
+    tmpfs_index = next(
+        index
+        for index in range(len(args) - 1)
+        if args[index] == "--tmpfs" and args[index + 1] == "/tmp"
+    )
+    assert tmpfs_index < args.index("--bind")
+
+
+def test_linux_sanitize_env_strips_host_ipc_and_redirects_temp() -> None:
+    """Issue #159: host IPC/socket env vars are dropped and temp points at /tmp."""
+    original = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": "/home/dev",
+        "LANG": "C.UTF-8",
+        "DISPLAY": ":0",
+        "WAYLAND_DISPLAY": "wayland-0",
+        "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
+        "XDG_RUNTIME_DIR": "/run/user/1000",
+        "TMUX": "/tmp/tmux-1000/default,1,0",
+        "TMUX_PANE": "%1",
+        "SSH_AUTH_SOCK": "/run/user/1000/ssh-agent.sock",
+        "VSCODE_IPC_HOOK_CLI": "/run/user/1000/vscode.sock",
+        "TMPDIR": "/run/user/1000/tmp",
+        "TMP": "/var/tmp",
+        "TEMP": "/var/tmp",
+    }
+    snapshot = dict(original)
+
+    cleaned = _sandbox_linux.sanitize_env(original)
+
+    assert original == snapshot  # input mapping is not mutated
+    for key in (
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_RUNTIME_DIR",
+        "TMUX",
+        "TMUX_PANE",
+        "SSH_AUTH_SOCK",
+        "VSCODE_IPC_HOOK_CLI",
+    ):
+        assert key not in cleaned
+    assert cleaned["PATH"] == "/usr/bin:/bin"
+    assert cleaned["HOME"] == "/home/dev"
+    assert cleaned["LANG"] == "C.UTF-8"
+    assert cleaned["TMPDIR"] == cleaned["TMP"] == cleaned["TEMP"] == "/tmp"
+
+
+def test_sandbox_shell_env_only_filters_on_linux(monkeypatch: pytest.MonkeyPatch) -> None:
+    env = {"PATH": "/bin", "DISPLAY": ":0", "SSH_AUTH_SOCK": "/tmp/ssh.sock"}
+    monkeypatch.setattr(_sandbox.sys, "platform", "darwin")
+    assert _sandbox.sandbox_shell_env(env) == env
+    monkeypatch.setattr(_sandbox.sys, "platform", "linux")
+    cleaned = _sandbox.sandbox_shell_env(env)
+    assert cleaned == {"PATH": "/bin"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX symlink semantics")
+def test_linux_preserves_resolv_conf_and_nixos_profile_binds(tmp_path: Path) -> None:
+    """Issue #159: /run tmpfs re-exposes resolv.conf target and NixOS profile read-only."""
+    run_dir = tmp_path / "run"
+    resolve_dir = run_dir / "systemd" / "resolve"
+    resolve_dir.mkdir(parents=True)
+    etc_dir = tmp_path / "etc"
+    etc_dir.mkdir()
+    target_file = resolve_dir / "stub-resolv.conf"
+    target_file.write_text("nameserver 127.0.0.53\n", encoding="utf-8")
+    resolv = etc_dir / "resolv.conf"
+    resolv.symlink_to("../run/systemd/resolve/stub-resolv.conf")
+    current = run_dir / "current-system"
+    current.mkdir()
+
+    binds = _sandbox_linux._preserved_run_binds(resolv, run_dir, current)
+
+    target = str(target_file.resolve())
+    assert binds == (
+        "--ro-bind",
+        target,
+        target,
+        "--ro-bind",
+        str(current),
+        str(current),
+    )
+
+    # Regular resolv.conf or a symlink outside /run needs no re-bind.
+    regular = etc_dir / "regular.conf"
+    regular.write_text("nameserver 1.1.1.1\n", encoding="utf-8")
+    assert _sandbox_linux._preserved_run_binds(regular, run_dir, tmp_path / "missing") == ()
+    outside = etc_dir / "outside.conf"
+    outside.write_text("nameserver 8.8.8.8\n", encoding="utf-8")
+    link = etc_dir / "outside-link.conf"
+    link.symlink_to(outside.name)
+    assert _sandbox_linux._preserved_run_binds(link, run_dir, tmp_path / "missing") == ()
 
 
 def test_linux_bwrap_wraps_argv_when_probe_succeeds(
@@ -206,6 +352,76 @@ def test_linux_bwrap_wraps_argv_when_probe_succeeds(
     assert ("--bind", ws_str, ws_str) in [
         wrapped[i : i + 3] for i in range(1, sep - 1)
     ]
+
+
+async def test_run_local_shell_linux_strips_host_ipc_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #159: Linux commands spawn with stripped host IPC/socket env."""
+    from on_core._internal.actions.tools.shell import _executor as _exec
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    seen: dict[str, object] = {}
+
+    async def fake_env() -> dict[str, str]:
+        return {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": str(tmp_path),
+            "DISPLAY": ":0",
+            "WAYLAND_DISPLAY": "wayland-0",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
+            "XDG_RUNTIME_DIR": "/run/user/1000",
+            "TMUX": "/tmp/tmux-1000/default,1,0",
+            "SSH_AUTH_SOCK": "/run/user/1000/ssh-agent.sock",
+            "TMPDIR": "/run/user/1000/tmp",
+        }
+
+    class _FakeProc:
+        pass
+
+    async def fake_exec(*argv: object, **kwargs: object) -> object:
+        seen["argv"] = argv
+        seen["env"] = kwargs["env"]
+        return _FakeProc()
+
+    async def fake_wait(
+        _proc: object, _timeout_s: float, *, spill_path: Path | None = None
+    ) -> _exec.ShellResult:
+        return _exec.ShellResult(output="ok", exit_code=0)
+
+    monkeypatch.setattr(_exec, "shell_environment", fake_env)
+    monkeypatch.setattr(_exec, "_wait_for_process", fake_wait)
+    monkeypatch.setattr(_exec, "_shell_argv", lambda cmd, _env: ("/bin/bash", "-c", cmd))
+    monkeypatch.setattr(_exec.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(_exec.sys, "platform", "linux")
+    monkeypatch.setattr(
+        _sandbox,
+        "_cached_probe",
+        (_sandbox.SandboxStatus(enabled=True, backend="bwrap"), "/usr/bin/bwrap"),
+    )
+
+    result = await _exec.run_local_shell("echo hi", ws, 5.0)
+
+    assert result.exit_code == 0
+    argv = seen["argv"]
+    assert isinstance(argv, tuple)
+    assert argv[0] == "/usr/bin/bwrap"
+    assert "--unshare-ipc" in argv
+    env = seen["env"]
+    assert isinstance(env, dict)
+    assert env["PATH"] == os.environ.get("PATH", "/usr/bin:/bin")
+    assert env["HOME"] == str(tmp_path)
+    for key in (
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_RUNTIME_DIR",
+        "TMUX",
+        "SSH_AUTH_SOCK",
+    ):
+        assert key not in env
+    assert env["TMPDIR"] == "/tmp"
 
 
 async def test_windows_kill_process_group_uses_system32_taskkill_and_falls_back(
@@ -1833,6 +2049,138 @@ async def test_real_bwrap_allows_cross_invocation_signal_and_host_proc() -> None
             if sibling.poll() is None:
                 sibling.kill()
                 sibling.wait()
+
+
+async def test_real_bwrap_blocks_tmp_run_and_ipc_escapes() -> None:
+    """Issue #159: host /tmp, /run runtime sockets, and SysV IPC stay outside bwrap."""
+    _require_real_sandbox("linux", "bwrap")
+    import ctypes
+    import socket
+
+    q = shlex.quote
+    with tempfile.TemporaryDirectory(dir="/var/tmp") as root_str:
+        root = Path(root_str).resolve()
+        ws = root / "ws"
+        ws.mkdir()
+
+        def run_sb(cmd: str) -> subprocess.CompletedProcess[str]:
+            argv = _sandbox.wrap_command(("/bin/sh", "-c", cmd), (ws,))
+            return subprocess.run(argv, capture_output=True, text=True, check=False, timeout=30)
+
+        # 1. Host /tmp is hidden; sandboxed /tmp is a private tmpfs.
+        host_file = Path("/tmp") / f"onharness-host-tmp-{uuid.uuid4().hex}.txt"
+        host_file.write_text("host", encoding="utf-8")
+        try:
+            assert run_sb(f"test ! -e {q(str(host_file))}").returncode == 0
+            sb_file = f"/tmp/onharness-sb-tmp-{uuid.uuid4().hex}.txt"
+            res_sb = run_sb(f"echo inside > {q(sb_file)} && cat {q(sb_file)}")
+            assert res_sb.returncode == 0, res_sb.stderr
+            assert res_sb.stdout.strip() == "inside"
+            assert not Path(sb_file).exists()
+        finally:
+            host_file.unlink(missing_ok=True)
+
+        # 2. Host runtime sockets under /run/user/$UID are hidden by tmpfs /run.
+        run_user = Path("/run/user") / str(os.getuid())
+        if run_user.is_dir():
+            res_run = run_sb(f"test ! -e {q(str(run_user))}")
+            assert res_run.returncode == 0, res_run.stderr
+
+        # 3. A host Unix socket under /tmp cannot be reached from the sandbox.
+        sock_path = Path("/tmp") / f"onharness-ipc-{uuid.uuid4().hex}.sock"
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            server.bind(str(sock_path))
+            server.listen(1)
+            probe = (
+                "import socket, sys\n"
+                "s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n"
+                "try:\n"
+                "    s.connect(sys.argv[1])\n"
+                "except OSError:\n"
+                "    print('blocked')\n"
+                "else:\n"
+                "    print('connected')\n"
+                "    raise SystemExit(1)\n"
+            )
+            res_sock = run_sb(f"{q(sys.executable)} -B -c {q(probe)} {q(str(sock_path))}")
+            assert res_sock.returncode == 0, res_sock.stderr
+            assert res_sock.stdout.strip() == "blocked"
+        finally:
+            server.close()
+            sock_path.unlink(missing_ok=True)
+
+        # 4. SysV IPC objects from the host are isolated by --unshare-ipc.
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.semget.restype = ctypes.c_int
+        libc.semget.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int]
+        libc.semctl.restype = ctypes.c_int
+        libc.semctl.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int]
+        semid = libc.semget(0, 1, 0o600 | 0o1000)  # IPC_PRIVATE, IPC_CREAT
+        if semid < 0:
+            pytest.skip("SysV semaphores unavailable on this host")
+        try:
+            probe = (
+                "import ctypes, sys\n"
+                "libc = ctypes.CDLL(None, use_errno=True)\n"
+                "libc.semctl.restype = ctypes.c_int\n"
+                "libc.semctl.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int]\n"
+                "rc = libc.semctl(int(sys.argv[1]), 0, 0)\n"
+                "print('removed' if rc == 0 else 'isolated')\n"
+                "raise SystemExit(1 if rc == 0 else 0)\n"
+            )
+            res_ipc = run_sb(f"{q(sys.executable)} -B -c {q(probe)} {semid}")
+            assert res_ipc.returncode == 0, res_ipc.stderr
+            assert res_ipc.stdout.strip() == "isolated"
+        finally:
+            libc.semctl(semid, 0, 0)
+
+        # 5. Workspaces under /tmp remain usable through their explicit bind.
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp_ws_str:
+            tmp_ws = Path(tmp_ws_str).resolve()
+            argv = _sandbox.wrap_command(
+                ("/bin/sh", "-c", f"echo ok > {q(str(tmp_ws / 'inside.txt'))}"), (tmp_ws,)
+            )
+            res_ws = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=30)
+            assert res_ws.returncode == 0, res_ws.stderr
+            assert (tmp_ws / "inside.txt").read_text(encoding="utf-8").strip() == "ok"
+
+
+async def test_real_bwrap_strips_host_ipc_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #159: run_local_shell spawns Linux commands without host IPC env vars."""
+    _require_real_sandbox("linux", "bwrap")
+    from on_core._internal.actions.tools.shell import _executor as _exec
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    poison = {
+        "DISPLAY": ":99",
+        "WAYLAND_DISPLAY": "wayland-99",
+        "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/0/bus",
+        "XDG_RUNTIME_DIR": "/run/user/0",
+        "TMUX": "/tmp/tmux-0/default,1,0",
+        "SSH_AUTH_SOCK": "/tmp/onharness-ssh-agent.sock",
+        "VSCODE_IPC_HOOK_CLI": "/tmp/onharness-vscode.sock",
+    }
+
+    async def fake_env() -> dict[str, str]:
+        return {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": str(tmp_path),
+            "TMPDIR": "/var/tmp/onharness-poison-tmp",
+            **poison,
+        }
+
+    monkeypatch.setattr(_exec, "shell_environment", fake_env)
+    result = await _exec.run_local_shell("env", ws, timeout_s=15.0, writable_roots=(ws,))
+    assert result.exit_code == 0, result.output
+    seen = dict(line.split("=", 1) for line in result.output.splitlines() if "=" in line)
+    assert seen.get("PATH") == os.environ.get("PATH", "/usr/bin:/bin")
+    for key in poison:
+        assert key not in seen
+    assert seen.get("TMPDIR") == "/tmp"
 
 
 async def test_real_mxc_blocks_writes_outside_workspace(
