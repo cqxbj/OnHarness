@@ -13,7 +13,7 @@ from pathlib import Path
 
 import flet as ft
 
-from on_core import Engine
+from on_core import Engine, contracts
 
 from .config import (
     DESKTOP_CONFIG_NAME,
@@ -405,8 +405,23 @@ def App(host: DesktopHost):
     )
 
 
+# App-level singleton: one Engine per running desktop process. Engine is
+# terminal after shutdown(), so a later page/startup gets a fresh instance.
+_runtime_engine: Engine | None = None
+
+
+def _get_runtime_engine() -> Engine:
+    global _runtime_engine
+    if (
+        _runtime_engine is None
+        or _runtime_engine.status().state == contracts.EngineState.TERMINATED
+    ):
+        _runtime_engine = Engine()
+    return _runtime_engine
+
+
 def _prepare_runtime() -> tuple[Engine, Path, DesktopConfig]:
-    engine = Engine()
+    engine = _get_runtime_engine()
     desktop_path = Path(engine.config_dir) / DESKTOP_CONFIG_NAME
     desktop_config = load_desktop_config(desktop_path)
     return engine, desktop_path, desktop_config

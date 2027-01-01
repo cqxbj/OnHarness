@@ -1475,6 +1475,24 @@ async def test_failed_startup_clears_prevent_close_and_shuts_down(
     assert engine.status().state == contracts.EngineState.TERMINATED
 
 
+async def test_app_runtime_reuses_single_engine_until_terminated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from on_desktop import app as app_module
+
+    monkeypatch.setattr(app_module, "_runtime_engine", None)
+    first, first_path, _ = app_module._prepare_runtime()
+    second, second_path, _ = app_module._prepare_runtime()
+    assert second is first
+    assert second_path == first_path
+
+    await first.shutdown()
+    replacement, _, _ = app_module._prepare_runtime()
+    assert replacement is not first
+    assert replacement.status().state == contracts.EngineState.CREATED
+    await replacement.shutdown()
+
+
 async def test_remove_active_project_lands_on_unassociated_new_conversation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
