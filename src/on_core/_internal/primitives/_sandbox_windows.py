@@ -15,7 +15,6 @@ import json
 import os
 import platform
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -96,15 +95,48 @@ def _bundled_wxc_candidates() -> tuple[Path, ...]:
 
 
 def resolve_wxc_exec() -> str | None:
-    """Locate ``wxc-exec.exe`` via env override, bundled/cached bin, or PATH."""
+    """Locate ``wxc-exec.exe`` via an absolute env override or bundled/cached bin.
+
+    Never searches ``PATH`` or the current working directory: on Windows both
+    are attacker-influenced (e.g. a cloned repo shipping its own
+    ``wxc-exec.exe``), and a pre-existing binary found there is not
+    signature-verified. Relative overrides are rejected for the same reason.
+    """
     override = os.environ.get(WXC_EXEC_ENV_VAR, "").strip()
     if override:
         candidate = Path(override).expanduser()
+        if not candidate.is_absolute():
+            return None
         return str(candidate) if candidate.is_file() else None
     for candidate in _bundled_wxc_candidates():
         if candidate.is_file():
             return str(candidate)
-    return shutil.which("wxc-exec") or shutil.which(_WXC_FILENAME)
+    return None
+
+
+def _windows_system_dir() -> Path | None:
+    """Return the OS ``System32`` directory from the kernel, never from PATH/CWD."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+
+        buf = ctypes.create_unicode_buffer(260)
+        length = int(ctypes.windll.kernel32.GetSystemDirectoryW(buf, len(buf)))
+    except Exception:  # noqa: BLE001 - fail closed below
+        return None
+    if not 0 < length < len(buf):
+        return None
+    return Path(buf.value)
+
+
+def _trusted_powershell_exe() -> Path | None:
+    """Absolute ``System32\\WindowsPowerShell\\v1.0\\powershell.exe``, or ``None``."""
+    system_dir = _windows_system_dir()
+    if system_dir is None or not system_dir.is_absolute():
+        return None
+    candidate = system_dir / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    return candidate if candidate.is_file() else None
 
 
 def windows_temp_writable_dirs() -> tuple[str, ...]:
@@ -395,16 +427,22 @@ def _has_microsoft_cn(subject: str) -> bool:
 
 
 def verify_wxc_signature(path: Path) -> None:
-    """Verify a Windows Authenticode signature issued to Microsoft Corporation."""
-    ps_exe = shutil.which("powershell.exe") or shutil.which("powershell")
+    """Verify a Windows Authenticode signature issued to Microsoft Corporation.
+
+    PowerShell is resolved strictly from the OS ``System32`` directory so a
+    spoofed ``powershell.exe`` in the CWD or on ``PATH`` cannot forge a
+    ``Valid`` result; verification fails closed when it is missing.
+    """
+    ps_exe = _trusted_powershell_exe()
     if ps_exe is None:
         raise RuntimeError(
-            "PowerShell is required to verify wxc-exec.exe Authenticode signature"
+            "PowerShell is required to verify wxc-exec.exe Authenticode signature "
+            r"(expected %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe)"
         )
     env = {**os.environ, _VERIFY_PATH_ENV: str(path)}
     try:
         completed = subprocess.run(
-            [ps_exe, "-NoProfile", "-NonInteractive", "-Command", _VERIFY_PS_SCRIPT],
+            [str(ps_exe), "-NoProfile", "-NonInteractive", "-Command", _VERIFY_PS_SCRIPT],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,

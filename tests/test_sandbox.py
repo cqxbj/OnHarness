@@ -575,7 +575,15 @@ def test_windows_resolve_wxc_exec_precedence(
     monkeypatch.setattr(
         _sandbox_windows, "_bundled_wxc_candidates", lambda: (bundled_bin, cached_bin)
     )
-    monkeypatch.setattr(_sandbox_windows.shutil, "which", lambda _name: r"C:\path\wxc-exec.exe")
+    # Attacker-controlled CWD and PATH entry both ship a spoofed wxc-exec.exe.
+    spoof_dir = tmp_path / "spoof"
+    spoof_dir.mkdir()
+    for name in ("wxc-exec.exe", "wxc-exec"):
+        spoof = spoof_dir / name
+        spoof.write_bytes(b"MZ-EVIL")
+        spoof.chmod(0o755)
+    monkeypatch.chdir(spoof_dir)
+    monkeypatch.setenv("PATH", str(spoof_dir) + os.pathsep + os.environ.get("PATH", ""))
 
     # 1. Explicit env override wins
     monkeypatch.setenv(_sandbox.WXC_EXEC_ENV_VAR, str(env_bin))
@@ -593,9 +601,14 @@ def test_windows_resolve_wxc_exec_precedence(
     bundled_bin.unlink()
     assert _sandbox_windows.resolve_wxc_exec() == str(cached_bin)
 
-    # 5. Falls back to PATH
+    # 5. Never falls back to PATH or CWD (issue #63): fail closed instead.
     cached_bin.unlink()
-    assert _sandbox_windows.resolve_wxc_exec() == r"C:\path\wxc-exec.exe"
+    assert _sandbox_windows.resolve_wxc_exec() is None
+
+    # 6. Relative env overrides would resolve against the CWD, so reject them.
+    monkeypatch.setenv(_sandbox.WXC_EXEC_ENV_VAR, "wxc-exec.exe")
+    assert (spoof_dir / "wxc-exec.exe").is_file()
+    assert _sandbox_windows.resolve_wxc_exec() is None
 
 
 async def test_run_local_shell_windows_dispatches_to_mxc_and_fails_closed(
@@ -772,6 +785,77 @@ def test_fetch_mxc_extracts_only_target_arch_binary(tmp_path: Path) -> None:
     assert out_arm.read_bytes() == b"ARM64-BINARY"
 
 
+def _fake_system_powershell(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point the trusted System32 lookup at a fake dir holding ``powershell.exe``."""
+    system32 = tmp_path / "Windows" / "System32"
+    ps_exe = system32 / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    ps_exe.parent.mkdir(parents=True, exist_ok=True)
+    ps_exe.write_bytes(b"MZ")
+    monkeypatch.setattr(_sandbox_windows, "_windows_system_dir", lambda: system32)
+    return ps_exe
+
+
+def test_windows_powershell_resolved_only_from_system32(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #63: a spoofed powershell.exe in CWD/PATH must never verify a binary."""
+    real_system_dir = _sandbox_windows._windows_system_dir
+    archive = tmp_path / "mxc-release-binaries.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("x64/wxc-exec.exe", b"UNSIGNED-EVIL")
+
+    spoof_dir = tmp_path / "spoof"
+    spoof_dir.mkdir()
+    for name in ("powershell.exe", "powershell"):
+        spoof = spoof_dir / name
+        spoof.write_text('{"Status":"Valid","Subject":"CN=Microsoft Corporation"}')
+        spoof.chmod(0o755)
+    monkeypatch.chdir(spoof_dir)
+    monkeypatch.setenv("PATH", str(spoof_dir) + os.pathsep + os.environ.get("PATH", ""))
+
+    calls: list[list[str]] = []
+
+    def record_run(argv, **_kwargs):
+        calls.append(list(argv))
+        return subprocess.CompletedProcess(
+            argv,
+            returncode=0,
+            stdout='{"Status":"Valid","Subject":"CN=Microsoft Corporation"}',
+            stderr="",
+        )
+
+    monkeypatch.setattr(_sandbox_windows.subprocess, "run", record_run)
+    out = tmp_path / "out" / "wxc-exec.exe"
+
+    # 1. No trusted System32 dir (or a relative one): fail closed, never spawn anything.
+    for system_dir in (None, Path("Windows") / "System32"):
+        monkeypatch.setattr(_sandbox_windows, "_windows_system_dir", lambda _d=system_dir: _d)
+        assert _sandbox_windows._trusted_powershell_exe() is None
+        with pytest.raises(RuntimeError, match="PowerShell is required"):
+            _sandbox_windows.extract_wxc_exec(archive, "x64", out, verify_signature=True)
+        assert calls == []
+        assert not out.exists()
+
+    # 2. System32 exists but powershell.exe is missing: still fail closed.
+    empty_system32 = tmp_path / "empty" / "System32"
+    empty_system32.mkdir(parents=True)
+    monkeypatch.setattr(_sandbox_windows, "_windows_system_dir", lambda: empty_system32)
+    with pytest.raises(RuntimeError, match="PowerShell is required"):
+        _sandbox_windows.extract_wxc_exec(archive, "x64", out, verify_signature=True)
+    assert calls == []
+
+    # 3. Trusted path present: only the absolute System32 binary is invoked.
+    trusted_ps = _fake_system_powershell(tmp_path, monkeypatch)
+    assert trusted_ps.is_absolute()
+    _sandbox_windows.extract_wxc_exec(archive, "x64", out, verify_signature=True)
+    assert [c[0] for c in calls] == [str(trusted_ps)]
+    assert all(not c[0].startswith(str(spoof_dir)) for c in calls)
+
+    # 4. The real lookup asks the kernel (never PATH/CWD) and is absent off Windows.
+    if os.name != "nt":
+        assert real_system_dir() is None
+
+
 def test_windows_verify_wxc_signature_and_cleanup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -779,13 +863,13 @@ def test_windows_verify_wxc_signature_and_cleanup(
     with zipfile.ZipFile(archive, "w") as zf:
         zf.writestr("x64/wxc-exec.exe", b"X64-BINARY")
 
-    monkeypatch.setattr(_sandbox_windows.shutil, "which", lambda _n: "powershell.exe")
+    trusted_ps = _fake_system_powershell(tmp_path, monkeypatch)
     seen_paths: list[str] = []
 
     def make_runner(status: str, subject: str):
         def fake_run(argv, **kwargs):
             seen_paths.append(kwargs["env"][_sandbox_windows._VERIFY_PATH_ENV])
-            assert argv[0] == "powershell.exe"
+            assert argv[0] == str(trusted_ps)
             assert "-NoProfile" in argv and "-NonInteractive" in argv
             return subprocess.CompletedProcess(
                 argv,
@@ -837,13 +921,13 @@ def test_windows_signature_edge_cases_and_existing_file_preserved(
     existing.write_bytes(b"GOOD-EXISTING")
 
     # 1. Missing PowerShell fails closed and preserves existing binary.
-    monkeypatch.setattr(_sandbox_windows.shutil, "which", lambda _n: None)
+    monkeypatch.setattr(_sandbox_windows, "_windows_system_dir", lambda: None)
     with pytest.raises(RuntimeError, match="PowerShell is required"):
         _sandbox_windows.extract_wxc_exec(archive, "x64", existing, verify_signature=True)
     assert existing.read_bytes() == b"GOOD-EXISTING"
     assert list(evil_dir.iterdir()) == [existing]
 
-    monkeypatch.setattr(_sandbox_windows.shutil, "which", lambda _n: "powershell.exe")
+    _fake_system_powershell(tmp_path, monkeypatch)
 
     # 2. Timeout, non-zero exit, invalid JSON, empty stdout, and wrong JSON shapes.
     def raise_timeout(argv, **kwargs):
