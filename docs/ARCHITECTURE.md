@@ -119,7 +119,7 @@ arranged in a strict six-rank downward-only DAG**:
 src/
   main.py                     # Desktop & `flet build` entry point
   assets/                     # Packaged app icons
-  on_desktop/                 # Flet desktop UI (imports only `on_core` root)
+  on_desktop/                 # Flet desktop app: store / controller / ui (see src/on_desktop/ARCHITECTURE.md)
   on_core/
     __init__.py               # Only public entry: Engine / Session / events / contracts / __version__
     engine.py · session.py    # App control plane & per-conversation handle

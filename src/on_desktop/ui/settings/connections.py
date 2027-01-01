@@ -16,7 +16,21 @@ import flet as ft
 
 from on_core import contracts
 
-from ..formatting import format_context_window
+from ...formatting import format_context_window
+from ..theme import (
+    DISPLAY_FONT,
+    DISPLAY_FONT_FALLBACK,
+    MONO_FONT,
+    Palette,
+    mono_style,
+)
+from ..widgets import (
+    action_button,
+    icon_action_button,
+    pill_tabs,
+    provider_badge,
+    provider_logo,
+)
 from .settings_kit import (
     collection_card,
     collection_header,
@@ -28,20 +42,6 @@ from .settings_kit import (
     subtle_tag,
     text_field,
     use_status,
-)
-from .theme import (
-    DISPLAY_FONT,
-    DISPLAY_FONT_FALLBACK,
-    MONO_FONT,
-    Palette,
-    mono_style,
-)
-from .widgets import (
-    action_button,
-    icon_action_button,
-    pill_tabs,
-    provider_badge,
-    provider_logo,
 )
 
 

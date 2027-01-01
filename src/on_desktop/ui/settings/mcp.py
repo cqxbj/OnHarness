@@ -10,6 +10,19 @@ import flet as ft
 
 from on_core import contracts
 
+from ..theme import (
+    DISPLAY_FONT,
+    DISPLAY_FONT_FALLBACK,
+    HOVER_ANIM,
+    Palette,
+    mono_style,
+)
+from ..widgets import (
+    action_button,
+    icon_action_button,
+    pill_tabs,
+    setting_switch,
+)
 from .settings_kit import (
     card_shell,
     collection_card,
@@ -25,19 +38,6 @@ from .settings_kit import (
     subtle_tag,
     text_field,
     use_status,
-)
-from .theme import (
-    DISPLAY_FONT,
-    DISPLAY_FONT_FALLBACK,
-    HOVER_ANIM,
-    Palette,
-    mono_style,
-)
-from .widgets import (
-    action_button,
-    icon_action_button,
-    pill_tabs,
-    setting_switch,
 )
 
 _DEFAULT_TIMEOUT_S = 60.0

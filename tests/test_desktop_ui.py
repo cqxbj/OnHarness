@@ -69,7 +69,7 @@ class _McpPanelHarness:
     """Render ``McpPanel`` headlessly and replay state-driven re-renders."""
 
     def __init__(self, **panel_kwargs: Any) -> None:
-        from on_desktop.ui.mcp import McpPanel
+        from on_desktop.ui.settings.mcp import McpPanel
         from on_desktop.ui.theme import build_palette
 
         self.page = _FakePage()
@@ -456,7 +456,7 @@ def test_approval_write_diff_handles_exists_oserror(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from on_desktop.ui.approval import approval_content
+    from on_desktop.ui.dialogs.approval import approval_content
     from on_desktop.ui.theme import build_palette
 
     palette = build_palette("light")
@@ -512,8 +512,8 @@ def test_link_confirm_dialog_renders_url_and_routes_actions() -> None:
 
 def test_markdown_links_never_auto_follow_and_route_to_callback() -> None:
     """Issue #166: Markdown links require the host confirmation callback."""
+    from on_desktop.ui.chat.transcript_view import _markdown_control
     from on_desktop.ui.theme import build_palette
-    from on_desktop.ui.transcript_view import _markdown_control
 
     class _LinkEvent:
         def __init__(self, data: str) -> None:
@@ -589,7 +589,7 @@ def test_workspace_confirm_dialog_renders_modify_warning_and_actions() -> None:
 
 def test_archived_workspace_bar_renders_readonly_and_delete_action() -> None:
     """PR E: missing workspace replaces composer with read-only archive bar + delete."""
-    from on_desktop.ui.composer import _ArchivedWorkspaceBar
+    from on_desktop.ui.chat.composer import _ArchivedWorkspaceBar
     from on_desktop.ui.theme import build_palette
 
     deleted: list[bool] = []
@@ -646,9 +646,9 @@ def _walk_decoration_checks(control: object) -> None:
 def test_rendered_ui_never_pairs_nonuniform_border_with_radius(tmp_path: Path) -> None:
     """Issue #54: approval, transcript notes, and markdown quotes stay valid."""
     from on_desktop.state.transcript import NoteItem
-    from on_desktop.ui.approval import approval_content
+    from on_desktop.ui.chat.transcript_view import ItemView, _markdown_control
+    from on_desktop.ui.dialogs.approval import approval_content
     from on_desktop.ui.theme import build_palette
-    from on_desktop.ui.transcript_view import ItemView, _markdown_control
 
     palette = build_palette("light")
     target = tmp_path / "note.txt"
@@ -715,8 +715,8 @@ def test_large_write_diff_skips_sequence_matcher_and_shows_summary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Issue #59: oversized write content never reaches SequenceMatcher."""
-    from on_desktop.ui import approval as approval_mod
-    from on_desktop.ui.approval import approval_content
+    from on_desktop.ui.dialogs import approval as approval_mod
+    from on_desktop.ui.dialogs.approval import approval_content
     from on_desktop.ui.theme import build_palette
 
     def fail_matcher(*_args: object, **_kwargs: object) -> None:
@@ -755,8 +755,8 @@ def test_large_edit_diff_skips_sequence_matcher_and_bounds_replacement(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Issue #59: oversized edit args and exploding replacements stay bounded."""
-    from on_desktop.ui import approval as approval_mod
-    from on_desktop.ui.approval import approval_content
+    from on_desktop.ui.dialogs import approval as approval_mod
+    from on_desktop.ui.dialogs.approval import approval_content
     from on_desktop.ui.theme import build_palette
 
     def fail_matcher(*_args: object, **_kwargs: object) -> None:

@@ -1,3 +1,3 @@
-from on_desktop.app import main
+from on_desktop.bootstrap import main
 
 main()

@@ -10,7 +10,19 @@ import flet as ft
 
 from on_core import contracts
 
-from ..formatting import format_sandbox_backend
+from ...formatting import format_sandbox_backend
+from ..theme import (
+    DISPLAY_FONT,
+    DISPLAY_FONT_FALLBACK,
+    RADIUS_CONTROL,
+    Palette,
+    mono_style,
+)
+from ..widgets import (
+    action_button,
+    icon_action_button,
+    pill_tabs,
+)
 from .settings_kit import (
     card_shell,
     field_bg,
@@ -22,18 +34,6 @@ from .settings_kit import (
     subtle_tag,
     use_status,
     well_bg,
-)
-from .theme import (
-    DISPLAY_FONT,
-    DISPLAY_FONT_FALLBACK,
-    RADIUS_CONTROL,
-    Palette,
-    mono_style,
-)
-from .widgets import (
-    action_button,
-    icon_action_button,
-    pill_tabs,
 )
 
 _BUCKETS: tuple[contracts.PermissionAction, ...] = (

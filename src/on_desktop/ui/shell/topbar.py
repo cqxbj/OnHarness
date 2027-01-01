@@ -6,8 +6,8 @@ from collections.abc import Callable
 
 import flet as ft
 
-from .sidebar import SidebarToggleButton, _use_hover
-from .theme import (
+from ..hooks import use_hover
+from ..theme import (
     DEFAULT_CONTENT_WIDTH,
     DISPLAY_FONT,
     DISPLAY_FONT_FALLBACK,
@@ -15,6 +15,7 @@ from .theme import (
     RADIUS_CONTROL,
     Palette,
 )
+from .sidebar import SidebarToggleButton
 
 # Horizontal clearance for the native macOS traffic lights when the sidebar is
 # collapsed inside the framed inset canvas under a hidden titlebar.
@@ -29,7 +30,7 @@ def _BackButton(
     tooltip: str = "Back to conversation",
 ):
     """Compact 28x28 hoverable back button matching SidebarToggleButton."""
-    hovered, hover = _use_hover()
+    hovered, hover = use_hover()
     return ft.Container(
         data="topbar-back",
         width=28,
@@ -53,7 +54,7 @@ def _BackButton(
 @ft.component
 def _NewSessionButton(palette: Palette, on_click: Callable[[], None]):
     """Compact 28x28 hoverable new-session button."""
-    hovered, hover = _use_hover()
+    hovered, hover = use_hover()
     return ft.Container(
         data="topbar-new-session",
         width=28,
@@ -77,7 +78,7 @@ def _NewSessionButton(palette: Palette, on_click: Callable[[], None]):
 @ft.component
 def _SettingsButton(palette: Palette, on_click: Callable[[], None]):
     """Compact 28x28 settings button in the top bar."""
-    hovered, hover = _use_hover()
+    hovered, hover = use_hover()
     return ft.Container(
         data="topbar-settings",
         width=28,
@@ -98,6 +99,7 @@ def _SettingsButton(palette: Palette, on_click: Callable[[], None]):
     )
 
 
+@ft.memo
 @ft.component
 def TopBarView(
     palette: Palette,

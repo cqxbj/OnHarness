@@ -6,8 +6,8 @@ from collections.abc import Callable
 
 import flet as ft
 
-from ..state.ui_state import SuggestionMode, Suggestions
-from .theme import (
+from ...state.ui_state import SuggestionMode, Suggestions
+from ..theme import (
     MONO_FONT,
     SIDEBAR_WIDTH,
     Palette,

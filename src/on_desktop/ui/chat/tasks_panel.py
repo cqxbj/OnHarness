@@ -9,9 +9,9 @@ import flet as ft
 
 from on_core import contracts
 
-from ..formatting import format_elapsed, truncate
-from .sidebar import _use_hover
-from .theme import (
+from ...formatting import format_elapsed, truncate
+from ..hooks import use_hover
+from ..theme import (
     DEFAULT_CONTENT_WIDTH,
     HOVER_ANIM,
     MONO_FONT,
@@ -35,7 +35,7 @@ def TasksTrigger(
     compact: bool = False,
 ):
     """Compact running-tasks entry for the composer top-right utility slot."""
-    hovered, hover = _use_hover()
+    hovered, hover = use_hover()
     count = len(tasks)
     controls: list[ft.Control] = [
         ft.ProgressRing(

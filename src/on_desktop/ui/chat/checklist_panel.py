@@ -8,9 +8,9 @@ import flet as ft
 
 from on_core import contracts
 
-from ..formatting import truncate
-from .sidebar import _use_hover
-from .theme import (
+from ...formatting import truncate
+from ..hooks import use_hover
+from ..theme import (
     DEFAULT_CONTENT_WIDTH,
     HOVER_ANIM,
     MONO_FONT,
@@ -30,7 +30,7 @@ def ChecklistTrigger(
     compact: bool = False,
 ):
     """Compact Checklist entry for the composer top-right utility slot."""
-    hovered, hover = _use_hover()
+    hovered, hover = use_hover()
     total = len(checklist)
     completed = sum(
         1 for item in checklist if item.status == contracts.ChecklistStatus.COMPLETED

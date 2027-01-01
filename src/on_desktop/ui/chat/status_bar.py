@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from on_core import contracts
 
-from ..formatting import activity_headline, compact_tokens
-from ..state.ui_state import ActivitySnapshot
-from .theme import Palette
+from ...formatting import activity_headline, compact_tokens
+from ...state.ui_state import ActivitySnapshot
+from ..theme import Palette
 
 
 def _clock(seconds: int | None) -> str:

@@ -19,8 +19,8 @@ import flet as ft
 
 from on_core import contracts
 
-from ..formatting import format_context_window
-from .theme import (
+from ...formatting import format_context_window
+from ..theme import (
     DISPLAY_FONT,
     DISPLAY_FONT_FALLBACK,
     MONO_FONT,
@@ -28,7 +28,7 @@ from .theme import (
     Palette,
     mono_style,
 )
-from .widgets import (
+from ..widgets import (
     compact_input,
     icon_action_button,
     pill_tabs,

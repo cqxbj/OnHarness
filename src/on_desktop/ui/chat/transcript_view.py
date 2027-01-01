@@ -14,7 +14,7 @@ import flet as ft
 
 from on_core import contracts
 
-from ..formatting import (
+from ...formatting import (
     activity_headline,
     activity_phase_label,
     format_elapsed,
@@ -22,7 +22,7 @@ from ..formatting import (
     preview,
     tool_summary,
 )
-from ..state.transcript import (
+from ...state.transcript import (
     CONTENT_TOOLS,
     AssistantItem,
     Item,
@@ -32,12 +32,10 @@ from ..state.transcript import (
     ToolGroup,
     UserItem,
 )
-from ..state.ui_state import ActivitySnapshot
-from .checklist_panel import ChecklistPanel
-from .dialogs import build_tool_detail_dialog
-from .sidebar import _hover_on, _use_hover
-from .tasks_panel import TasksPanel
-from .theme import (
+from ...state.ui_state import ActivitySnapshot
+from ..dialogs.dialogs import build_tool_detail_dialog
+from ..hooks import hover_on, use_hover
+from ..theme import (
     DEFAULT_CONTENT_WIDTH,
     DISPLAY_FONT,
     DISPLAY_FONT_FALLBACK,
@@ -50,7 +48,9 @@ from .theme import (
     Palette,
     mono_style,
 )
-from .widgets import BRAND_TAGLINE, brand_mark
+from ..widgets import BRAND_TAGLINE, brand_mark
+from .checklist_panel import ChecklistPanel
+from .tasks_panel import TasksPanel
 
 # Transcript rhythm: turns breathe. A tool run lives inside the merged
 # assistant block, so it needs no transcript gap of its own.
@@ -241,7 +241,7 @@ def _markdown_control(
 @ft.component
 def ReasoningPane(text: str, palette: Palette):
     open_, set_open = ft.use_state(True)
-    hovered, hover = _use_hover()
+    hovered, hover = use_hover()
     return ft.Column(
         [
             ft.Container(
@@ -577,7 +577,7 @@ def _detail_block(
 
 @ft.component
 def ToolCallView(call: ToolCall, palette: Palette, preview_chars: int, divided: bool):
-    hovered, hover = _use_hover()
+    hovered, hover = use_hover()
     tool_icon, icon_fg, _icon_bg = _tool_visual(call.name, palette)
     header: list[ft.Control] = [
         ft.Container(
@@ -1047,19 +1047,19 @@ def WorkFoldView(
     """
     local_expanded, set_local_expanded = ft.use_state(False)
     is_expanded = local_expanded if expanded is None else expanded
-    hovered, hover = _use_hover()
+    hovered, hover = use_hover()
     rail_hovered, set_rail_hovered = ft.use_state(False)
     footer_hovered, set_footer_hovered = ft.use_state(False)
     has_content = bool(parts)
     is_open = is_expanded and has_content
 
     def on_rail_hover(event: object) -> None:
-        value = _hover_on(event)
+        value = hover_on(event)
         if value != rail_hovered:
             set_rail_hovered(value)
 
     def on_footer_hover(event: object) -> None:
-        value = _hover_on(event)
+        value = hover_on(event)
         if value != footer_hovered:
             set_footer_hovered(value)
 
@@ -1754,6 +1754,7 @@ def EmptyStateView(
     )
 
 
+@ft.memo
 @ft.component
 def TranscriptView(
     items: list[Item],

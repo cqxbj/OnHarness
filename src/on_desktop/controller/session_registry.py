@@ -1,6 +1,6 @@
 """Session entry state and registry for the desktop frontend.
 
-The host owns several conversations at once. ``SessionRegistry`` is the single
+The controller owns several conversations at once. ``SessionRegistry`` is the single
 owner of their open set and active selection, while ``SessionPhase`` and
 ``SessionEntry`` make the legal lifecycle transitions explicit (draft ->
 open, any -> closing -> closed).
@@ -14,8 +14,8 @@ from pathlib import Path
 
 from on_core import Session
 
-from .state.transcript import Transcript, TranscriptStream
-from .state.ui_state import ActivityPhase
+from ..state.transcript import Transcript, TranscriptStream
+from ..state.ui_state import ActivityPhase
 
 __all__ = ["SessionEntry", "SessionPhase", "SessionRegistry"]
 
@@ -112,7 +112,7 @@ class SessionEntry:
         """Whether a turn, queued input, or background task is still active.
 
         A turn can finish while a background shell task is still running, so
-        the host-local ``busy`` mirror alone is not enough for removal/discard
+        the controller-local ``busy`` mirror alone is not enough for removal/discard
         decisions.
         """
         if self.busy:

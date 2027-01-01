@@ -14,9 +14,9 @@ import flet as ft
 
 from on_core import contracts
 
-from ..formatting import format_tool_args
-from ..state.transcript import CONTENT_TOOLS
-from .theme import MONO_FONT, Palette, mono_style
+from ...formatting import format_tool_args
+from ...state.transcript import CONTENT_TOOLS
+from ..theme import MONO_FONT, Palette, mono_style
 
 _DIALOG_WIDTH = 760
 _DIALOG_HEIGHT = 440

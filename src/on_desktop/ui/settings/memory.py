@@ -10,10 +10,23 @@ import flet as ft
 
 from on_core import contracts
 
-from ..formatting import (
+from ...formatting import (
     format_local_datetime,
     format_memory_times,
     format_workspace,
+)
+from ..theme import (
+    DISPLAY_FONT,
+    DISPLAY_FONT_FALLBACK,
+    HOVER_ANIM,
+    RADIUS_CONTROL,
+    Palette,
+)
+from ..widgets import (
+    action_button,
+    compact_toggle,
+    icon_action_button,
+    pill_tabs,
 )
 from .settings_kit import (
     card_shell,
@@ -27,19 +40,6 @@ from .settings_kit import (
     subtle_tag,
     text_field,
     use_status,
-)
-from .theme import (
-    DISPLAY_FONT,
-    DISPLAY_FONT_FALLBACK,
-    HOVER_ANIM,
-    RADIUS_CONTROL,
-    Palette,
-)
-from .widgets import (
-    action_button,
-    compact_toggle,
-    icon_action_button,
-    pill_tabs,
 )
 
 _KIND_OPTIONS: tuple[tuple[str, str], ...] = (

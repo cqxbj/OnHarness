@@ -8,7 +8,16 @@ import flet as ft
 
 from on_core import contracts
 
-from ..formatting import format_workspace
+from ...formatting import format_workspace
+from ..theme import (
+    RADIUS_CONTROL,
+    Palette,
+    mono_style,
+)
+from ..widgets import (
+    empty_status,
+    icon_action_button,
+)
 from .settings_kit import (
     collection_card,
     collection_header,
@@ -17,15 +26,6 @@ from .settings_kit import (
     list_divider,
     panel_header,
     path_line,
-)
-from .theme import (
-    RADIUS_CONTROL,
-    Palette,
-    mono_style,
-)
-from .widgets import (
-    empty_status,
-    icon_action_button,
 )
 
 

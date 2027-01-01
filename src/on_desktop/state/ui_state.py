@@ -1,8 +1,8 @@
-"""The chrome's view-state snapshot, derived from the live session."""
+"""Passive desktop view-state slices and shared item models (no Flet dependency)."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 from on_core import contracts
@@ -106,52 +106,69 @@ class MemoryRow:
     source_session_title: str = ""
 
 
-@dataclass(frozen=True)
-class UiState:
-    """Everything the chrome displays, derived from the live session."""
+@dataclass(frozen=True, slots=True)
+class ShellState:
+    """Chrome/navigation state shared by the whole window."""
 
-    busy: bool = False
     page: Page = Page.CHAT
     settings_panel: SettingsPanel | str = ""
     sidebar_open: bool = False
     window_fullscreen: bool = False
-    configured: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class WorkspaceViewState:
+    """Sidebar projection of projects and their session lists."""
+
+    projects: tuple[ProjectItem, ...] = ()
+    sessions: tuple[SessionTab, ...] = ()
+    sessions_busy: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationViewState:
+    """State rendered inside the active conversation page."""
+
     active_session_id: str = ""
+    busy: bool = False
     is_draft: bool = False
-    suggestions_open: bool = False
-    viewport_width: float = 0.0
-    viewport_height: float = 0.0
+    title: str = "New conversation"
     workspace_name: str = ""
     workspace_path: str = ""
     workspace_missing: bool = False
-    connection_name: str = ""
-    model_name: str = ""
-    context_window: int = 300_000
-    connections: tuple[contracts.ConnectionOutput, ...] = ()
-    agent_names: tuple[str, ...] = ()
-    agent_name: str = ""
-    effort: str = ""
-    web_search_enabled: bool = False
+    activity: ActivitySnapshot = field(default_factory=ActivitySnapshot)
     usage: contracts.ContextUsageOutput | None = None
     checklist: tuple[contracts.ChecklistItemOutput, ...] = ()
     tasks: tuple[contracts.TaskOutput, ...] = ()
     tasks_now: int = 0
-    # Raw composer inputs waiting behind the running turn, in FIFO order.
     pending_inputs: tuple[str, ...] = ()
-    activity: ActivitySnapshot = ActivitySnapshot()
-    title: str = "New conversation"
-    projects: tuple[ProjectItem, ...] = ()
-    sessions: tuple[SessionTab, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ComposerViewState:
+    """State bound to the composer controls."""
+
+    configured: bool = False
+    connection_name: str = ""
+    model_name: str = ""
+    context_window: int = 300_000
+    agent_names: tuple[str, ...] = ()
+    agent_name: str = ""
+    effort: str = ""
+    web_search_enabled: bool = False
+    suggestions_open: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class SettingsViewState:
+    """State and engine projections used by the Settings page."""
+
+    connections: tuple[contracts.ConnectionOutput, ...] = ()
     skills: tuple[contracts.SkillOutput, ...] = ()
     memories: tuple[MemoryRow, ...] = ()
     memory_projects: tuple[str, ...] = ()
     user_skills_path: str = ""
     config_dir: str = ""
-    # Any session's desktop runner is busy; display-only, not a settings lock.
-    sessions_busy: bool = False
-    # Core settings-group availability snapshot (runtime_config/connections/
-    # permissions/mcp_servers/memories); read-only, derived from core mutation
-    # scopes.
     capabilities: contracts.SettingsCapabilitiesOutput | None = None
     mcp_servers: tuple[contracts.McpServerOutput, ...] = ()
     mcp_config_path: str = ""
