@@ -175,7 +175,11 @@ class SessionOrchestrator:
         self.session_id = state.session_id
         self.workspace = Path(state.workspace).resolve()
         self._workspace_root: RootRef = pin_directory(self.workspace) or self.workspace
-        self.outputs_dir = self._env.paths.outputs_dir(self.session_id).expanduser().resolve()
+        self.outputs_dir = store.outputs_dir(
+            self._env.paths.projects_dir,
+            self.workspace,
+            self.session_id,
+        ).expanduser().resolve()
         self._user_skills_dir = self._env.paths.skills_dir
         self._memory_dir = self._env.paths.memories_dir
 

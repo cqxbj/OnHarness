@@ -12,7 +12,6 @@ import json
 import os
 import re
 import sys
-import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,11 +26,9 @@ XDG_APP_NAME = "on-harness"  # packaged per-user dir on Linux
 CONFIG_NAME = "config.json"
 PERMISSIONS_NAME = "permissions.json"
 MCP_NAME = "mcp.json"
-PROJECTS_NAME = "projects.json"
-SESSIONS_DIR_NAME = "sessions"
+PROJECTS_DIR_NAME = "projects"
 SKILLS_DIR_NAME = "skills"
 MEMORIES_DIR_NAME = "memories"
-OUTPUTS_DIR_NAME = "outputs"
 ROOT_NOT_OBJECT_ERROR = "root must be a JSON object"
 
 WriteMode = Literal["replace", "merge", "create"]
@@ -98,8 +95,9 @@ def mcp_path() -> Path:
     return user_dir() / MCP_NAME
 
 
-def sessions_dir() -> Path:
-    return user_dir() / SESSIONS_DIR_NAME
+def projects_dir() -> Path:
+    """Return the directory holding per-project metadata and sessions."""
+    return user_dir() / PROJECTS_DIR_NAME
 
 
 def skills_dir() -> Path:
@@ -109,16 +107,6 @@ def skills_dir() -> Path:
 def memories_dir() -> Path:
     """Return the directory holding one JSON record per long-term memory."""
     return user_dir() / MEMORIES_DIR_NAME
-
-
-def outputs_dir(session_id: str) -> Path:
-    """Return the per-session scratch directory for spilled tool output."""
-    return sessions_dir() / session_id / OUTPUTS_DIR_NAME
-
-
-def temporary_outputs_dir(session_id: str) -> Path:
-    """Return an OS temp directory for spilled output of a standalone session."""
-    return Path(tempfile.gettempdir()) / f"on-harness-session-{session_id}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,12 +136,8 @@ class DataPaths:
         return self.root / MCP_NAME
 
     @property
-    def projects_path(self) -> Path:
-        return self.root / PROJECTS_NAME
-
-    @property
-    def sessions_dir(self) -> Path:
-        return self.root / SESSIONS_DIR_NAME
+    def projects_dir(self) -> Path:
+        return self.root / PROJECTS_DIR_NAME
 
     @property
     def skills_dir(self) -> Path:
@@ -162,9 +146,6 @@ class DataPaths:
     @property
     def memories_dir(self) -> Path:
         return self.root / MEMORIES_DIR_NAME
-
-    def outputs_dir(self, session_id: str) -> Path:
-        return self.sessions_dir / session_id / OUTPUTS_DIR_NAME
 
 
 _SURROGATE_RE = re.compile(r"[\ud800-\udfff]")

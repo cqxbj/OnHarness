@@ -90,11 +90,13 @@ def new_session_archive(
 
 
 def encode_archive(archive: SessionArchive) -> dict[str, object]:
-    """Return a deep-copied JSON archive for one session."""
+    """Return a deep-copied JSON archive for one session's conversation state.
+
+    Identity (project path and session id) lives in the project store, not in
+    the archive payload; decode_archive receives it from the store on restore.
+    """
     encoded: dict[str, object] = {
         "archive_version": ARCHIVE_VERSION,
-        "session_id": archive.session_id,
-        "workspace": str(archive.workspace),
         "agent": archive.agent,
         "messages": copy.deepcopy(list(archive.messages)),
         "usage": dict(archive.usage),
@@ -111,8 +113,13 @@ def encode_archive(archive: SessionArchive) -> dict[str, object]:
     return encoded
 
 
-def decode_archive(raw: Mapping[str, object]) -> SessionArchive:
-    """Validate and rebuild a ``SessionArchive`` from a raw archive mapping."""
+def decode_archive(
+    raw: Mapping[str, object],
+    *,
+    session_id: str,
+    workspace: Path | str,
+) -> SessionArchive:
+    """Validate and rebuild a ``SessionArchive`` with identity from the store."""
     if not isinstance(raw, Mapping):
         raise SessionArchiveError("archive must be a JSON object")
     version = raw.get("archive_version")
@@ -120,16 +127,12 @@ def decode_archive(raw: Mapping[str, object]) -> SessionArchive:
         raise SessionArchiveError(
             f"unsupported archive_version {version!r}; expected {ARCHIVE_VERSION}"
         )
-
-    session_id = raw.get("session_id")
     if not is_valid_session_id(session_id):
         raise SessionArchiveError("session_id is not a safe session identifier")
-    assert isinstance(session_id, str)
+    if not isinstance(workspace, (str, Path)) or not str(workspace).strip():
+        raise SessionArchiveError("workspace must be a non-empty path")
 
-    workspace = raw.get("workspace")
     agent = raw.get("agent")
-    if not isinstance(workspace, str) or not workspace.strip():
-        raise SessionArchiveError("workspace must be a non-empty string")
     if not isinstance(agent, str) or not agent:
         raise SessionArchiveError("agent must be a non-empty string")
 

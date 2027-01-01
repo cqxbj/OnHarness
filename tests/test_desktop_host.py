@@ -1035,7 +1035,7 @@ async def test_desktop_host_build_mode_gated_by_sandbox(
             host.set_agent("build")
             assert host.session.snapshot().agent_name == "plan"
             assert host._snapshot().agent_name == "plan"
-            assert not (root / "sessions").exists()
+            assert not (root / "projects").exists()
 
             # Once sandbox becomes available, build is selectable and persisted.
             monkeypatch.setattr(
@@ -1045,7 +1045,7 @@ async def test_desktop_host_build_mode_gated_by_sandbox(
             )
             host.set_agent("build")
             assert host.session.snapshot().agent_name == "build"
-            assert (root / "sessions").exists()
+            assert (root / "projects").exists()
         finally:
             await host._shutdown()
 
@@ -1247,47 +1247,38 @@ async def test_desktop_host_install_sandbox_shutdown_and_retry_stress(
             await host._shutdown()
 
 
-async def test_save_projects_config_oserror_in_on_turn_started_preserves_turn_and_config(
+async def test_turn_start_does_not_write_desktop_json(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Issue #41 & PR D: turn start writes projects.json (not desktop.json) and isolates errors."""
+    """Issue #41: turn start never writes desktop.json; project registration is separate."""
     from on_desktop import host as host_mod
-    from on_desktop.state.transcript import NoteItem
 
-    ws = tmp_path / "untracked-ws"
+    ws = tmp_path / "ws"
     ws.mkdir()
 
     async with Engine(tmp_path / "data") as engine:
         engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
-        initial_cfg = DesktopConfig()
         host = DesktopHost(
             FakePage(),  # type: ignore[arg-type]
             engine,
-            initial_cfg,
+            DesktopConfig(),
             tmp_path / "data" / "desktop.json",
         )
         try:
             await host.mount()
             await host._activate_workspace(ws)
+            assert [p.path for p in engine.projects()] == [str(ws.resolve())]
 
-            # Turn start must NOT touch desktop.json, and errors in engine.add_project
-            # must never kill TurnQueue or drop the turn.
             desktop_writes: list[Path] = []
 
             def fail_desktop(path: Path, _cfg: DesktopConfig) -> None:
                 desktop_writes.append(path)
                 raise AssertionError("desktop.json must not be written on turn start")
 
-            def fail_add_project(_path: str | Path):
-                raise PermissionError("read-only disk")
-
             monkeypatch.setattr(host_mod, "save_desktop_config", fail_desktop)
-            monkeypatch.setattr(engine, "add_project", fail_add_project)
             before_config = host.desktop_config
-
             entry = host.active
-            assert entry.draft is True
             entry.session._session_orchestrator.llm_client = FakeReplyLLM("hello back")
 
             reply = await entry.session.submit("first message")
@@ -1297,70 +1288,79 @@ async def test_save_projects_config_oserror_in_on_turn_started_preserves_turn_an
             assert desktop_writes == []
             assert entry.busy is False
             assert host.desktop_config == before_config
-            notes = [item.text for item in entry.transcript.items if isinstance(item, NoteItem)]
-            assert any("Could not save project list" in n and "read-only disk" in n for n in notes)
         finally:
             await host._shutdown()
 
 
-async def test_core_project_registry_migration_atomic_desktop_and_failed_open(
+async def test_core_project_store_crud_corruption_and_failed_open(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """PR D (#48, #78): core owns projects.json; desktop migrates once & skips failed opens."""
+    """Per-project store: CRUD, corruption isolation, save/remove, and failed opens."""
     import json
 
-    from on_core._internal.state import projects as projects_mod
-    from on_desktop.config import extract_legacy_projects, save_desktop_config
+    from on_core._internal.loop import session_store as store
 
-    # 1. Core projects.json CRUD, BOM, corrupt refusal, and Linux surrogate round-trip.
-    pfile = tmp_path / "projects.json"
+    root = tmp_path / "projects-root"
     proj_a = tmp_path / "proj-a"
     proj_b = tmp_path / "proj-b"
     proj_a.mkdir()
-    assert projects_mod.load_projects(pfile) == ()
-    assert projects_mod.add_project(pfile, f"{proj_a}/") == (str(proj_a.resolve()),)
-    assert projects_mod.add_project(pfile, proj_a) == (str(proj_a.resolve()),)
-    pfile.write_bytes(b"\xef\xbb\xbf" + pfile.read_bytes())
-    assert projects_mod.load_projects(pfile) == (str(proj_a.resolve()),)
-    # Non-UTF-8 Linux-style path survives round-trip because strict_utf8=False.
-    weird = str(tmp_path / "bad-\udcff-dir")
-    assert weird in projects_mod.add_project(pfile, weird)
-    assert projects_mod.remove_project(pfile, weird) == (str(proj_a.resolve()),)
-    pfile.write_text("{broken json", encoding="utf-8")
-    assert projects_mod.load_projects(pfile) == ()
-    with pytest.raises(ValueError, match="cannot be parsed"):
-        projects_mod.add_project(pfile, proj_b)
-
-    # 2. Engine API: add/save auto-register, remove(delete_sessions=True), busy protection.
-    data = tmp_path / "engine-data"
     proj_b.mkdir()
+
+    # 1. Per-project metadata CRUD, BOM tolerance, and Linux surrogate round-trip.
+    assert store.load_projects(root) == ()
+    record = store.add_project(root, f"{proj_a}/")
+    assert record.path == str(proj_a.resolve())
+    assert store.add_project(root, proj_a).path == str(proj_a.resolve())
+    meta_path = store.project_meta_path(root, proj_a)
+    metadata = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert metadata["version"] == 1
+    assert metadata["path"] == str(proj_a.resolve())
+    assert metadata["sessions"] == []
+    meta_path.write_bytes(b"\xef\xbb\xbf" + meta_path.read_bytes())
+    assert [r.path for r in store.load_projects(root)] == [str(proj_a.resolve())]
+    weird = str(tmp_path / "bad-\udcff-dir")
+    store.add_project(root, weird)
+    assert weird in [r.path for r in store.load_projects(root)]
+
+    # Corrupt project metadata is skipped with a warning and refuses overwrite.
+    corrupt_dir = root / store.project_id(proj_b)
+    corrupt_dir.mkdir()
+    (corrupt_dir / "project.json").write_text("{broken json", encoding="utf-8")
+    warnings: list[str] = []
+    loaded = store.load_projects(root, warnings=warnings)
+    assert {r.path for r in loaded} == {str(proj_a.resolve()), weird}
+    assert any(corrupt_dir.name in warning for warning in warnings)
+    with pytest.raises(ValueError, match="Could not read project metadata"):
+        store.add_project(root, proj_b)
+
+    # 2. Engine API: save creates the project + session in one store, remove clears both.
+    data = tmp_path / "engine-data"
     async with Engine(data) as engine:
         s_a = engine.create_session(proj_a)
         engine.save_session(s_a, metadata={"title": "A"})
         assert [p.path for p in engine.projects()] == [str(proj_a.resolve())]
         assert engine.projects()[0].exists is True
+        projects_root = data / "projects"
+        assert store.record_path(projects_root, proj_a, s_a.session_id).is_file()
+        project_meta = json.loads(
+            store.project_meta_path(projects_root, proj_a).read_text(encoding="utf-8")
+        )
+        assert [entry["id"] for entry in project_meta["sessions"]] == [s_a.session_id]
         await s_a.close()
-        engine.remove_project(proj_a, delete_sessions=True)
+        engine.remove_project(proj_a)
         assert engine.projects() == ()
         assert engine.restore_sessions().sessions == ()
+        assert not store.project_dir(projects_root, proj_a).exists()
 
-    # 3. Legacy desktop.json projects migrate cleanly and strip "projects" key (#48 atomic).
-    desktop_path = data / "desktop.json"
-    desktop_path.write_text(
-        json.dumps({"accent": "teal", "projects": [str(proj_a), str(proj_b)]}),
-        encoding="utf-8",
-    )
-    assert extract_legacy_projects(desktop_path) == (str(proj_a), str(proj_b))
-    cfg = DesktopConfig(accent="teal")
-    save_desktop_config(desktop_path, cfg)
-    saved_doc = json.loads(desktop_path.read_text(encoding="utf-8"))
-    assert "projects" not in saved_doc
-    assert saved_doc["accent"] == "teal"
-
-    # 4. Failed _open_session never registers the workspace (#78).
+    # 3. Failed _open_session never registers the workspace (#78).
     async with Engine(data) as engine:
-        host = DesktopHost(FakePage(), engine, cfg, desktop_path)  # type: ignore[arg-type]
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
         try:
             await host.mount()
 

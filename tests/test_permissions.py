@@ -791,7 +791,14 @@ def test_archive_preserves_plan_and_build(tmp_path: Path) -> None:
             {"role": "system", "content": "sys"},
             {"role": "user", "content": "hi"},
         ]
-        assert decode_archive(payload).agent == mode
+        assert (
+            decode_archive(
+                payload,
+                session_id=archive.session_id,
+                workspace=archive.workspace,
+            ).agent
+            == mode
+        )
 
 
 async def test_engine_preview_and_mcp_ignores_legacy_auto_approve(tmp_path: Path) -> None:

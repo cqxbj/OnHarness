@@ -98,7 +98,7 @@ Or launch directly with `python start.py`.
 
 | Scope | Path | Contents |
 | :--- | :--- | :--- |
-| App data | `<repo>/.on-harness/` *(dev)* / platform user data dir *(packaged)* | `config.json`, `desktop.json`, `mcp.json`, `permissions.json`, `memories/`, `skills/`, `sessions/`, `bin/wxc-exec.exe` *(Windows)* |
+| App data | `<repo>/.on-harness/` *(dev)* / platform user data dir *(packaged)* | `config.json`, `desktop.json`, `mcp.json`, `permissions.json`, `memories/`, `skills/`, `projects/`, `bin/wxc-exec.exe` *(Windows)* |
 | Project data | `<project>/.on-harness/` | `memories/`, `skills/` |
 
 </details>

@@ -273,17 +273,6 @@ class DesktopHost:
             )
         self.desktop_config = desktop_config
         self.desktop_path = desktop_path
-        # Seed legacy desktop_config.workspace into Engine if projects.json is empty
-        # and callers constructed DesktopHost directly without app.py migration.
-        if desktop_config.workspace:
-            try:
-                existing_keys = {p.path for p in self.engine.projects()}
-                if desktop_config.workspace not in existing_keys and Path(
-                    desktop_config.workspace
-                ).expanduser().is_dir():
-                    self.engine.add_project(desktop_config.workspace)
-            except (OSError, ValueError):
-                pass
         self.composer_input: ft.TextField | None = None
         self._persist = bool(persist)
         self._startup_warnings: list[str] = [warning for warning in startup_warnings if warning]
@@ -500,7 +489,7 @@ class DesktopHost:
     ) -> bool:
         """Persist only the last focused workspace tab in ``desktop.json``.
 
-        Project registry ownership lives in ``on_core`` (``projects.json``).
+        Project registry ownership lives in the core per-project store.
         Mutates ``self.desktop_config`` only after the atomic write succeeds.
         """
         updated = replace(self.desktop_config, workspace=workspace)
@@ -551,14 +540,9 @@ class DesktopHost:
             )
             tabs.append(tab)
             sessions_by_key.setdefault(item_key, []).append(tab)
-        core_projects = self.engine.projects()
-        exists_by_key = {p.path: p.exists for p in core_projects}
-        ordered_keys: list[str] = [p.path for p in core_projects]
-        for key in sessions_by_key:
-            if key not in ordered_keys:
-                ordered_keys.append(key)
         projects: list[ProjectItem] = []
-        for key in ordered_keys:
+        for project in self.engine.projects():
+            key = project.path
             ws_path = Path(key)
             proj_tabs = tuple(
                 sorted(
@@ -575,7 +559,7 @@ class DesktopHost:
                         any(t.active for t in proj_tabs)
                         or (bool(active_ws_key) and key == active_ws_key)
                     ),
-                    exists=exists_by_key.get(key, ws_path.is_dir()),
+                    exists=project.exists,
                     sessions=proj_tabs,
                 )
             )
@@ -1107,17 +1091,10 @@ class DesktopHost:
     ) -> None:
         if entry.closing:
             return
-        session = entry.session
         # Sending the first message promotes a blank draft into a real session
         # so it immediately appears in the sidebar and persists at turn end.
-        # Project registration is owned by on_core (projects.json), so turn
-        # callbacks no longer write desktop.json (#41).
+        # Project registration belongs to workspace activation / core save.
         entry.promote()
-        try:
-            self.engine.add_project(session.snapshot().workspace)
-        except (OSError, ValueError) as exc:
-            logger.warning("Could not register project: %s", exc)
-            self._event(entry, add_note, f"Could not save project list: {exc}")
         for text in user_messages:
             self._event(entry, add_user, text)
         if entry.title is None and user_messages:
@@ -1492,7 +1469,7 @@ class DesktopHost:
                 return
             self._registry.detach_closing(sid, item)
         try:
-            self.engine.remove_project(target, delete_sessions=self._persist)
+            self.engine.remove_project(target)
         except Exception as exc:  # noqa: BLE001 - report store failure without crashing UI
             self._note_active_failure("Could not remove project", exc)
 

@@ -46,7 +46,6 @@ def test_required_layers_and_single_file_modules_exist() -> None:
         "state/constants.py",
         "state/config.py",
         "state/memory.py",
-        "state/projects.py",
         "state/skills.py",
         "state/checklist.py",
         "actions/mcp.py",

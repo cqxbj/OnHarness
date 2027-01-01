@@ -131,7 +131,11 @@ async def test_session_connection_and_model_decoupling_busy_deferral(
 
         # Persisting session never leaks ephemeral secrets.
         engine.save_session(trial, metadata={"title": "Trial"})
-        session_file = _persistence.sessions_dir() / trial.session_id / "session.json"
+        from on_core._internal.loop import session_store as _store
+
+        session_file = _store.record_path(
+            _persistence.projects_dir(), ws, trial.session_id
+        )
         assert "eph-secret-1" not in session_file.read_text(encoding="utf-8")
 
         # Switching while busy updates snapshot immediately and rebinds after exit.

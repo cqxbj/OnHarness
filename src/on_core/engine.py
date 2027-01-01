@@ -9,9 +9,7 @@ Frontends never import ``on_core._internal``.
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import replace
 from enum import Enum
 from pathlib import Path
 
@@ -27,7 +25,6 @@ _permissions = _internal.permissions
 _permissions_store = _internal.permissions_store
 _HookDispatcher = _internal.HookDispatcher
 _memory = _internal.memory
-_projects = _internal.projects
 _skills = _internal.skills
 _config = _internal.config
 _constants = _internal.constants
@@ -35,8 +32,6 @@ _persistence = _internal.persistence
 _sandbox = _internal.sandbox
 
 __all__ = ["Engine"]
-
-_logger = logging.getLogger(__name__)
 
 
 class _MutationScope(Enum):
@@ -474,21 +469,32 @@ class Engine:
     def restore_sessions(self) -> contracts.RestoreSessionsOutput:
         """Load persisted sessions newest-first; skip corrupt records with warnings.
 
+        Projects and their session references come from the per-project
+        metadata store; session payloads are read only for referenced ids.
         Reuses already-tracked live handles. Sessions whose workspace no longer
         exists keep their original path, are clamped to ``plan`` mode, and emit
         a warning.
         """
         self._require_running()
         warnings: list[str] = []
-        sessions_dir = self._paths.sessions_dir
-        order = _session_store.discover_session_ids(sessions_dir)
+        projects_root = self._paths.projects_dir
+        projects = _session_store.load_projects(projects_root, warnings=warnings)
+        ordered: list[tuple[float, str, str]] = [
+            (session.created_at, project.path, session.id)
+            for project in projects
+            for session in project.sessions
+        ]
+        ordered.sort(key=lambda item: (-item[0], item[2]))
         sessions: list[contracts.RestoredSessionOutput] = []
 
-        for session_id in order:
-            loaded = _session_store.read_record(sessions_dir, session_id, warnings)
+        for _created_at, project_path, session_id in ordered:
+            loaded = _session_store.read_session(
+                projects_root, project_path, session_id, warnings
+            )
             if loaded is None:
                 continue
-            workspace, archive, metadata = loaded
+            archive, metadata = loaded
+            workspace = Path(project_path).expanduser()
 
             existing = self._sessions.get(session_id)
             if existing is not None:
@@ -502,8 +508,11 @@ class Engine:
                 )
 
             try:
-                state = _session.decode_archive(archive)
-                state = replace(state, workspace=Path(workspace).expanduser())
+                state = _session.decode_archive(
+                    archive,
+                    session_id=session_id,
+                    workspace=workspace,
+                )
                 session = self._wrap(self._create_session_orchestrator(state))
             except Exception as exc:  # noqa: BLE001 - skip one bad archive
                 warnings.append(
@@ -518,49 +527,40 @@ class Engine:
         """Return tracked project directories managed by this ``Engine``."""
         self._require_running()
         return tuple(
-            _projectors.project_view(path)
-            for path in _projects.load_projects(self._paths.projects_path)
+            _projectors.project_view(record.path)
+            for record in _session_store.load_projects(self._paths.projects_dir)
         )
 
     def add_project(self, path: str | Path) -> contracts.ProjectOutput:
-        """Idempotently register a project directory in ``projects.json``."""
+        """Idempotently register a project directory in the project store."""
         self._require_running()
         key = _persistence.normalize_project_path(path)
-        _projects.add_project(self._paths.projects_path, key)
+        _session_store.add_project(self._paths.projects_dir, key)
         return _projectors.project_view(key)
 
-    def remove_project(
-        self,
-        path: str | Path,
-        *,
-        delete_sessions: bool = False,
-    ) -> None:
-        """Unregister a project directory from ``projects.json`` without touching project files.
+    def remove_project(self, path: str | Path) -> None:
+        """Remove a project and its persisted sessions without touching project files.
 
-        With ``delete_sessions=True``, refuses if any live session for that
-        project is busy, then deletes its persisted session records first.
+        Refuses if any live session for that project is busy. The project
+        metadata and all its session references are removed together by
+        deleting the project's storage directory.
         """
         self._require_running()
         target = _persistence.normalize_project_path(path)
-        if delete_sessions:
-            for live in self._sessions.values():
-                if not live.busy:
-                    continue
-                try:
-                    live_key = _persistence.normalize_project_path(
-                        live._session_orchestrator.snapshot().workspace
-                    )
-                except ValueError:
-                    continue
-                if live_key == target:
-                    raise RuntimeError(
-                        "Stop running conversations in this project before removing it."
-                    )
-            for session_id in _session_store.session_ids_for_workspace(
-                self._paths.sessions_dir, target
-            ):
-                _session_store.remove(self._paths.sessions_dir, session_id)
-        _projects.remove_project(self._paths.projects_path, target)
+        for live in self._sessions.values():
+            if not live.busy:
+                continue
+            try:
+                live_key = _persistence.normalize_project_path(
+                    live._session_orchestrator.snapshot().workspace
+                )
+            except ValueError:
+                continue
+            if live_key == target:
+                raise RuntimeError(
+                    "Stop running conversations in this project before removing it."
+                )
+        _session_store.remove_project(self._paths.projects_dir, target)
 
     def save_session(
         self,
@@ -574,16 +574,12 @@ class Engine:
             raise RuntimeError("Cannot save a session while a turn is running")
         workspace = live._session_orchestrator.snapshot().workspace
         _session_store.save(
-            self._paths.sessions_dir,
+            self._paths.projects_dir,
             live.session_id,
             workspace,
             live._session_orchestrator.export_archive(),
             metadata,
         )
-        try:
-            _projects.add_project(self._paths.projects_path, workspace)
-        except (OSError, ValueError) as exc:
-            _logger.warning("Could not register project %s in projects.json: %s", workspace, exc)
 
     def delete_session(self, session_id: str) -> None:
         """Delete a persisted session record unless its tracked live session is busy."""
@@ -591,7 +587,7 @@ class Engine:
         live = self._sessions.get(session_id)
         if live is not None and live.busy:
             raise RuntimeError("Cannot delete a session while a turn is running")
-        _session_store.remove(self._paths.sessions_dir, session_id)
+        _session_store.delete(self._paths.projects_dir, session_id)
 
     def _require_live_session(self, session: Session | str) -> Session:
         """Resolve a Session handle or id to this Engine's tracked live handle."""
