@@ -202,8 +202,13 @@ def _preserved_run_binds(
     NetworkManager, resolvconf); hiding ``/run`` would leave DNS configuration
     dangling. Bind the resolved file back read-only at the symlink target (and
     at the resolved path for multi-hop links). NixOS also keeps its system
-    profile (including PATH entries) under ``/run/current-system``.
+    profile (including PATH entries) under ``/run/current-system`` and setuid
+    wrappers under ``/run/wrappers``.
     """
+    try:
+        resolved_run = run_dir.resolve()
+    except OSError:
+        resolved_run = run_dir
     mounts: list[tuple[str, str]] = []
     if resolv.is_symlink():
         try:
@@ -215,12 +220,15 @@ def _preserved_run_binds(
             pass
         else:
             if target.is_file():
-                if hop.is_relative_to(run_dir):
+                if hop.is_relative_to(resolved_run):
                     mounts.append((str(target), str(hop)))
-                if target.is_relative_to(run_dir) and target != hop:
+                if target.is_relative_to(resolved_run) and target != hop:
                     mounts.append((str(target), str(target)))
     if current_system.exists():
         mounts.append((str(current_system), str(current_system)))
+    wrappers = run_dir / "wrappers"
+    if wrappers.is_dir():
+        mounts.append((str(wrappers), str(wrappers)))
 
     args: list[str] = []
     seen: set[str] = set()

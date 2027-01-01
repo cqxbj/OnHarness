@@ -327,6 +327,27 @@ def test_linux_preserves_resolv_conf_and_nixos_profile_binds(tmp_path: Path) -> 
     link.symlink_to(outside.name)
     assert _sandbox_linux._preserved_run_binds(link, run_dir, tmp_path / "missing") == ()
 
+    # NixOS setuid wrappers under /run/wrappers survive the private /run tmpfs.
+    wrappers = run_dir / "wrappers"
+    wrappers.mkdir()
+    wrappers_binds = _sandbox_linux._preserved_run_binds(resolv, run_dir, current)
+    assert wrappers_binds[-3:] == ("--ro-bind", str(wrappers), str(wrappers))
+    wrappers.rmdir()
+
+    # A symlinked /run (for example /run -> /var/run) still re-binds resolv.conf.
+    real_run = tmp_path / "var-run"
+    real_run.mkdir()
+    run_link = tmp_path / "run-link"
+    run_link.symlink_to(real_run)
+    (real_run / "stub.conf").write_text("nameserver 127.0.0.53\n", encoding="utf-8")
+    resolv_link = etc_dir / "resolv-link.conf"
+    resolv_link.symlink_to("../run-link/stub.conf")
+    linked_binds = _sandbox_linux._preserved_run_binds(
+        resolv_link, run_link, tmp_path / "missing"
+    )
+    linked_target = str((real_run / "stub.conf").resolve())
+    assert linked_binds == ("--ro-bind", linked_target, linked_target)
+
 
 def test_linux_bwrap_wraps_argv_when_probe_succeeds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
