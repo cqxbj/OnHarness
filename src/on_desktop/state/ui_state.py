@@ -32,7 +32,6 @@ class ActivityPhase(StrEnum):
     THINKING = "thinking"
     RESPONDING = "responding"
     RUNNING_TOOLS = "running_tools"
-    RUNNING_AGENTS = "running_agents"
     COMPACTING = "compacting"
     AWAITING_CONFIRM = "awaiting_confirm"
     AWAITING_ANSWER = "awaiting_answer"
@@ -52,9 +51,7 @@ class ActivitySnapshot:
     phase: ActivityPhase = ActivityPhase.THINKING
     phase_detail: str = ""
     waiting: bool = False
-    agents_running: int = 0
     tool_calls: int = 0
-    agent_calls: int = 0
     model_calls: int = 0
     work_seconds: int | None = None
     stream_tool: str = ""

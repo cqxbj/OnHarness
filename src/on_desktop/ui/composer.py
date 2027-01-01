@@ -765,8 +765,6 @@ def _work_status_glyph(palette: Palette, activity: ActivitySnapshot) -> ft.Contr
         glyph = ft.Icons.HOURGLASS_TOP_ROUNDED
     elif activity.running_tools:
         glyph = ft.Icons.SYNC_ROUNDED
-    elif activity.phase == ActivityPhase.RUNNING_AGENTS:
-        glyph = ft.Icons.GROUPS_ROUNDED
     elif activity.phase == ActivityPhase.RESPONDING:
         glyph = ft.Icons.CHAT_BUBBLE_OUTLINE_ROUNDED
     elif activity.phase == ActivityPhase.THINKING:

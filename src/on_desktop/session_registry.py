@@ -55,9 +55,7 @@ class SessionEntry:
     activity_phase: ActivityPhase = ActivityPhase.THINKING
     activity_phase_detail: str = ""
     activity_waiting: bool = False
-    activity_agents: set[str] = field(default_factory=set)
     activity_tool_calls: int = 0
-    activity_agent_calls: int = 0
     activity_model_calls: int = 0
     # Live work detail: arguments currently streaming out of the model, and
     # tools currently executing (call id -> (tool name, short target)).
@@ -113,9 +111,9 @@ class SessionEntry:
     def has_live_work(self) -> bool:
         """Whether a turn, queued input, or background task is still active.
 
-        A turn can finish while a background shell task or subagent is still
-        running, so the host-local ``busy`` mirror alone is not enough for
-        removal/discard decisions.
+        A turn can finish while a background shell task is still running, so
+        the host-local ``busy`` mirror alone is not enough for removal/discard
+        decisions.
         """
         if self.busy:
             return True

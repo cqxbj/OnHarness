@@ -16,12 +16,10 @@ Event payload dataclasses live in ``on_core.events``. Supported event names
 - ``stop``           (notification)  steps, answer, error
 
 Handlers receive the frozen event dataclass from ``on_core.events`` with
-``session_id``, ``parent_session_id`` (None for primary sessions, the parent
-session id for child subagent sessions), and the event-specific fields, e.g.::
+``session_id`` and the event-specific fields, e.g.::
 
     PreToolUseHookEvent(session_id="...", name="shell",
-                        args={"command": "..."}, tool_call_id="call_1",
-                        parent_session_id=None)
+                        args={"command": "..."}, tool_call_id="call_1")
 
 Veto events (``pre_tool_use``, ``pre_compact``): handlers run in registration
 order; the first truthy return stops the chain and becomes the result (a
@@ -72,7 +70,7 @@ Handler = Callable[[HookEvent], Awaitable[object] | object]
 # Backwards-compatible alias for the union of hook payload dataclasses.
 HookPayload = HookEvent
 
-_HOOK_COMMON_FIELDS = ("session_id", "parent_session_id")
+_HOOK_COMMON_FIELDS = ("session_id",)
 
 
 def hook_event_fields(event_type: type[HookEvent]) -> tuple[str, ...]:
@@ -80,7 +78,7 @@ def hook_event_fields(event_type: type[HookEvent]) -> tuple[str, ...]:
     specific = tuple(
         field.name
         for field in fields(event_type)
-        if field.name not in ("session_id", "parent_session_id")
+        if field.name != "session_id"
     )
     return (*_HOOK_COMMON_FIELDS, *specific)
 
@@ -100,7 +98,7 @@ HOOK_EVENT_SPECS: dict[str, HookEventSpec] = {
         "session_start",
         SessionStartHookEvent,
         False,
-        "A session opened (primary or child subagent).",
+        "A session opened.",
     ),
     "session_stop": HookEventSpec(
         "session_stop",

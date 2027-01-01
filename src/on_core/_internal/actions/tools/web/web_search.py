@@ -76,5 +76,4 @@ WEB_SEARCH_TOOL = Tool(
     capability=ToolCapability.READ,
     requires_web=True,
     modes=(ToolMode.PARALLEL,),
-    allow_in_subagent=True,
 )

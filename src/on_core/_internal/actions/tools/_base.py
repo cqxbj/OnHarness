@@ -65,14 +65,13 @@ class SessionToolView:
     outputs_dir: Path
     apply_checklist: Callable[..., None]
     ask_user: Callable[[dict[str, object]], Awaitable[object]]
-    run_subagent: Callable[..., Awaitable[str]]
     session_id: str = ""
     mcp_manager: McpClientView | None = None
     memory_dir: Path | None = None
     # User-level skills dir: Path to include, or None to disable user skills
     # (project skills only).
     user_skills_dir: Path | None = None
-    # Session-owned background task registry (None in child subagent sessions).
+    # Session-owned background task registry.
     tasks: TaskRegistry | None = None
     # Optional hook invoked when a tool claims/cancels a task by id so any
     # queued automatic completion notification can be discarded immediately.
@@ -107,8 +106,6 @@ class Tool:
     # fixes the mode without exposing a ``mode`` argument; multiple entries let
     # the model pass ``mode`` and are validated centrally by tool dispatch.
     modes: tuple[ToolMode, ...] = (ToolMode.SERIAL,)
-    # Whether child subagent sessions receive this tool automatically.
-    allow_in_subagent: bool = False
     # Optional extra validator called after generic schema checks and before
     # hooks/authorization; returns an error message or None.
     validate_args: Callable[[Mapping[str, object]], str | None] | None = None

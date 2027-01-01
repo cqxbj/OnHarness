@@ -111,10 +111,8 @@ def memories_dir() -> Path:
     return user_dir() / MEMORIES_DIR_NAME
 
 
-def outputs_dir(session_id: str, *, subagent: bool = False) -> Path:
+def outputs_dir(session_id: str) -> Path:
     """Return the per-session scratch directory for spilled tool output."""
-    if subagent:
-        return Path(tempfile.gettempdir()) / f"on-harness-subagent-{session_id}"
     return sessions_dir() / session_id / OUTPUTS_DIR_NAME
 
 
@@ -165,9 +163,7 @@ class DataPaths:
     def memories_dir(self) -> Path:
         return self.root / MEMORIES_DIR_NAME
 
-    def outputs_dir(self, session_id: str, *, subagent: bool = False) -> Path:
-        if subagent:
-            return Path(tempfile.gettempdir()) / f"on-harness-subagent-{session_id}"
+    def outputs_dir(self, session_id: str) -> Path:
         return self.sessions_dir / session_id / OUTPUTS_DIR_NAME
 
 

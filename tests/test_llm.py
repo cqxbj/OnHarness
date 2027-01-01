@@ -329,7 +329,6 @@ async def test_unpaired_surrogates_sanitized_at_stream_tool_and_chat_gates(tmp_p
     emitted: list[object] = []
     fake_session = SimpleNamespace(
         session_id="s1",
-        parent_id=None,
         workspace=tmp_path,
         outputs_dir=outputs_dir,
         shell_rules=lambda: (),

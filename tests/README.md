@@ -10,7 +10,7 @@ Focused, deterministic, offline tests covering `on_core` and `on_desktop`
 | `test_architecture.py` | 6-layer downward-only imports, single-file feature modules, tool/prompt isolation |
 | `test_boundaries.py` | Minimal public API (`Engine`, `Session`, `events`, `contracts`, `__version__`), frontend boundaries |
 | `test_engine_modes.py` | `Engine(data_dir)`, local persistence, lifecycle, `subscribe()`, `SettingsDomain` |
-| `test_connections.py` | Provider presets, CRUD, duplicate-name errors, blank-key edit preservation, `set_connection` / `set_ephemeral_connection` / `reset_connection`, busy deferral, subagent inheritance |
+| `test_connections.py` | Provider presets, CRUD, duplicate-name errors, blank-key edit preservation, `set_connection` / `set_ephemeral_connection` / `reset_connection`, busy deferral |
 | `test_permissions.py` | `trust`/`confirm`/`plan` matrix, shell wildcard rules and precedence, symlink escape, exact `session_allow_key` scoping, serialized parallel `CONFIRM` + `allow_session` re-evaluation, store/preview, legacy archive/MCP compatibility, `memory_write` scope resolution |
 | `test_sandbox.py` | Cross-platform shell sandbox facade (`ON_HARNESS_SANDBOX=off`), macOS Seatbelt / Linux Bubblewrap / Windows MXC probing, wrapping, HTTP Range installer, and real-host isolation tests |
 | `test_session_persistence.py` | `SessionArchive` round-trip, atomic save/delete order, corrupt skipping, fallback workspace, `TurnQueue` wakeup/cancel/`local_command`, closed tombstone |

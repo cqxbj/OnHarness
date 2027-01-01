@@ -1,62 +1,18 @@
-"""Tests for primitives/tasks, TurnQueue background batching, tasks/shell/subagent, and UI host."""
+"""Tests for primitives/tasks, TurnQueue background batching, tasks/shell, and UI host."""
 
 from __future__ import annotations
 
 import asyncio
-import inspect
-import json
 import sys
 from pathlib import Path
 
 import pytest
 
-from on_core import Engine, contracts, events
-from on_core._internal.actions.tools import SUBAGENT_TOOLS
+from on_core import Engine, contracts
 from on_core._internal.actions.tools.agent.manage_tasks import manage_tasks
 from on_core._internal.actions.tools.shell.shell import run_shell
 from on_core._internal.loop.queue import QueuedInput, TurnQueue
 from on_core._internal.primitives.tasks import TaskRegistry, TaskResult
-
-
-class _FakeLLM:
-    """Minimal scripted LLM client for background-task integration tests."""
-
-    def __init__(self, responses=None, *, gate: asyncio.Event | None = None) -> None:
-        self._responses = list(responses or [])
-        self._gate = gate
-        self.calls: list[list[dict[str, object]]] = []
-        self.connection = None
-        self.model = "fake-model"
-        self.name = "fake"
-        self.configured = True
-        self.closed = False
-
-    async def chat(
-        self,
-        reasoning_effort,
-        messages,
-        tools=None,
-        on_content=None,
-        on_thinking=None,
-        on_note=None,
-        on_tool_stream=None,
-    ):
-        self.calls.append([dict(m) for m in messages])
-        if self._gate is not None:
-            await self._gate.wait()
-        if not self._responses:
-            return {"role": "assistant", "content": "ok"}, None, "stop"
-        msg, usage, reason = self._responses.pop(0)
-        if callable(msg):
-            msg = msg(messages)
-            if inspect.isawaitable(msg):
-                msg = await msg
-        if on_content and msg.get("content"):
-            on_content(msg["content"])
-        return dict(msg), usage, reason
-
-    async def close(self) -> None:
-        self.closed = True
 
 
 async def test_task_registry_lifecycle_limit_and_dedup() -> None:
@@ -247,188 +203,6 @@ async def test_turn_queue_separates_and_batches_background_entries() -> None:
     await queue2.wait_until_idle()
 
 
-async def test_subagent_background_non_blocking_auto_push_and_cleanup(tmp_path: Path) -> None:
-    ws = tmp_path / "ws"
-    ws.mkdir()
-    child_gate = asyncio.Event()
-    parent_after_launch = asyncio.Event()
-    seen_events: list[events.SessionEvent] = []
-
-    parent_llm = _FakeLLM(
-        [
-            (
-                {
-                    "role": "assistant",
-                    "content": "",
-                    "tool_calls": [
-                        {
-                            "id": "call-sub",
-                            "type": "function",
-                            "function": {
-                                "name": "subagent",
-                                "arguments": json.dumps(
-                                    {
-                                        "description": "find entry",
-                                        "prompt": "locate main",
-                                        "mode": "background",
-                                    }
-                                ),
-                            },
-                        }
-                    ],
-                },
-                {"prompt_tokens": 100, "completion_tokens": 10},
-                "tool_calls",
-            ),
-            (
-                lambda _msgs: (
-                    parent_after_launch.set()
-                    or {"role": "assistant", "content": "working while task runs"}
-                ),
-                {"prompt_tokens": 120, "completion_tokens": 10},
-                "stop",
-            ),
-            (
-                {"role": "assistant", "content": "got background report"},
-                {"prompt_tokens": 150, "completion_tokens": 10},
-                "stop",
-            ),
-        ]
-    )
-    child_llm = _FakeLLM(
-        [
-            (
-                {"role": "assistant", "content": "entry is main.py"},
-                {"prompt_tokens": 80, "completion_tokens": 12, "cached_tokens": 50},
-                "stop",
-            )
-        ],
-        gate=child_gate,
-    )
-
-    async with Engine() as engine:
-        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
-        session = engine.create_session(ws)
-        runtime = session._session_orchestrator
-        runtime.llm_client = parent_llm
-        runtime._build_child_client = lambda connection, model: child_llm
-        await session.start(on_event=seen_events.append)
-        try:
-            answer = await session.submit("start exploration")
-            assert answer == "working while task runs"
-            assert parent_after_launch.is_set()
-            assert len(session.snapshot().tasks) == 1
-            assert session.snapshot().tasks[0].kind == "subagent"
-
-            # Unblock child and wait for the task to finish and auto-push turn to drain.
-            child_gate.set()
-            for _ in range(100):
-                if session.snapshot().tasks == () and child_llm.closed:
-                    break
-                await asyncio.sleep(0.01)
-            await session.wait_until_idle()
-
-            assert session.snapshot().tasks == ()
-            assert child_llm.closed is True
-            assert runtime.cache_usage_totals()[0] == 50
-            assert session.context_usage().last_prompt_tokens == 150
-
-            turn_starts = [
-                e for e in seen_events if isinstance(e, events.TurnStartedSessionEvent)
-            ]
-            assert turn_starts[1].user_messages == ()
-            assert any(
-                isinstance(e, events.NoticeSessionEvent) and "t1" in e.text and "done" in e.text
-                for e in seen_events
-            )
-            assert any(
-                "<task-result" in str(msg.get("content", ""))
-                and "entry is main.py" in str(msg.get("content", ""))
-                for msg in runtime._messages.messages
-            )
-            task_events = [
-                e for e in seen_events if isinstance(e, events.TasksUpdatedSessionEvent)
-            ]
-            assert [tuple(t.id for t in e.tasks) for e in task_events] == [("t1",), ()]
-        finally:
-            await session.close()
-
-
-async def test_subagent_background_pull_before_push_skips_duplicate_turn(tmp_path: Path) -> None:
-    ws = tmp_path / "ws"
-    ws.mkdir()
-    child_gate = asyncio.Event()
-
-    async def second_reply(_msgs):
-        child_gate.set()
-        await asyncio.sleep(0.05)
-        return {
-            "role": "assistant",
-            "content": "",
-            "tool_calls": [
-                {
-                    "id": "call-tasks",
-                    "type": "function",
-                    "function": {
-                        "name": "manage_tasks",
-                        "arguments": json.dumps({"id": "t1"}),
-                    },
-                }
-            ],
-        }
-
-    parent_llm = _FakeLLM(
-        [
-            (
-                {
-                    "role": "assistant",
-                    "content": "",
-                    "tool_calls": [
-                        {
-                            "id": "call-sub",
-                            "type": "function",
-                            "function": {
-                                "name": "subagent",
-                                "arguments": json.dumps(
-                                    {
-                                        "description": "quick check",
-                                        "prompt": "check",
-                                        "mode": "background",
-                                    }
-                                ),
-                            },
-                        }
-                    ],
-                },
-                None,
-                "tool_calls",
-            ),
-            (second_reply, None, "tool_calls"),
-            ({"role": "assistant", "content": "already read it"}, None, "stop"),
-        ]
-    )
-    child_llm = _FakeLLM(
-        [({"role": "assistant", "content": "unique-report-text"}, None, "stop")],
-        gate=child_gate,
-    )
-
-    async with Engine() as engine:
-        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
-        session = engine.create_session(ws)
-        runtime = session._session_orchestrator
-        runtime.llm_client = parent_llm
-        runtime._build_child_client = lambda connection, model: child_llm
-        await session.start()
-        try:
-            assert await session.submit("go") == "already read it"
-            await session.wait_until_idle()
-            assert len(parent_llm.calls) == 3
-            contents = [str(m.get("content", "")) for m in runtime._messages.messages]
-            assert sum("unique-report-text" in c for c in contents) == 1
-        finally:
-            await session.close()
-
-
 async def test_shell_background_mode_cancel_and_stop_turn_isolation(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()
@@ -439,9 +213,6 @@ async def test_shell_background_mode_cancel_and_stop_turn_isolation(tmp_path: Pa
         runtime = session._session_orchestrator
         await session.start()
         try:
-            # Child toolset never gets tasks or subagent tools.
-            assert all(tool.name not in ("manage_tasks", "subagent") for tool in SUBAGENT_TOOLS)
-
             view = runtime.tool_view()
             started = await run_shell(
                 command=f"{sys.executable} -c 'import time; time.sleep(10)'",
@@ -481,15 +252,6 @@ async def test_shell_background_mode_cancel_and_stop_turn_isolation(tmp_path: Pa
                 )
                 == "Error: shell.mode must be one of: serial, parallel, background"
             )
-            assert (
-                validate_tool_args(
-                    runtime.tools["subagent"],
-                    "subagent",
-                    {"description": "x", "prompt": "y", "mode": "serial"},
-                    ws,
-                )
-                == "Error: subagent.mode must be one of: parallel, background"
-            )
             with pytest.raises(ValueError, match="mode must be one of"):
                 await run_shell(command="echo hi", mode="invalid", view=view)
 
@@ -513,39 +275,36 @@ async def test_shell_background_mode_cancel_and_stop_turn_isolation(tmp_path: Pa
 async def test_clear_and_close_cancel_background_tasks(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()
-    child_llm = _FakeLLM(gate=asyncio.Event())
+    command = f"{sys.executable} -c 'import time; time.sleep(10)'"
 
     async with Engine() as engine:
         engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
         session = engine.create_session(ws)
         runtime = session._session_orchestrator
-        runtime._build_child_client = lambda connection, model: child_llm
         await session.start()
         try:
-            await runtime.run_subagent(
-                agent="explore",
-                description="hung task",
-                prompt="wait forever",
-                background=True,
+            started = await run_shell(
+                command=command,
+                mode="background",
+                view=runtime.tool_view(),
             )
+            assert "Started background task t1" in started
             assert len(session.snapshot().tasks) == 1
+
             await session.cancel_background_tasks()
             session.clear_conversation()
             assert session.snapshot().tasks == ()
-            assert child_llm.closed is True
 
-            child_llm2 = _FakeLLM(gate=asyncio.Event())
-            runtime._build_child_client = lambda connection, model: child_llm2
-            await runtime.run_subagent(
-                agent="explore",
-                description="hung task 2",
-                prompt="wait forever",
-                background=True,
+            started2 = await run_shell(
+                command=command,
+                mode="background",
+                view=runtime.tool_view(),
             )
+            assert "Started background task" in started2
             assert len(session.snapshot().tasks) == 1
         finally:
             await session.close()
-        assert child_llm2.closed is True
+        assert runtime.tasks.running() == ()
 
 
 async def test_desktop_host_tasks_event_clear_and_remove_project(tmp_path: Path) -> None:
@@ -583,7 +342,7 @@ async def test_desktop_host_tasks_event_clear_and_remove_project(tmp_path: Path)
     ws = tmp_path / "proj"
     ws.mkdir()
     page = _FakePage()
-    child_llm = _FakeLLM(gate=asyncio.Event())
+    command = f"{sys.executable} -c 'import time; time.sleep(10)'"
 
     async with Engine(data_dir=tmp_path / "data") as engine:
         engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
@@ -597,26 +356,24 @@ async def test_desktop_host_tasks_event_clear_and_remove_project(tmp_path: Path)
         await host.mount()
         await host.new_chat(ws)
         entry = host.active
-        entry.session._session_orchestrator._build_child_client = lambda c, m: child_llm
-        await entry.session._session_orchestrator.run_subagent(
-            agent="explore",
-            description="project task",
-            prompt="wait",
-            background=True,
+        runtime = entry.session._session_orchestrator
+        started = await run_shell(
+            command=command,
+            mode="background",
+            view=runtime.tool_view(),
         )
+        assert "Started background task" in started
         assert len(host._snapshot().tasks) == 1
-        assert entry.session.snapshot().tasks[0].kind == "subagent"
+        assert entry.session.snapshot().tasks[0].kind == "shell"
 
         # Issue #45: live background tasks block project removal.
         await host.remove_project(ws)
-        assert child_llm.closed is False
         assert entry.session.status().state == "started"
         assert entry.session.snapshot().tasks
 
         # Once the background task is cancelled, removal can close the session.
         await entry.session.cancel_background_tasks()
         await host.remove_project(ws)
-        assert child_llm.closed is True
         assert entry.session.status().state == "closed"
         for task in page.tasks:
             task.cancel()

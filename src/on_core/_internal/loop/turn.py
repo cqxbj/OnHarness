@@ -53,7 +53,6 @@ async def compact_messages(
     *,
     hooks: HookDispatcher,
     session_id: str,
-    parent_session_id: str | None,
     compaction_prompt: str = COMPACTION_PROMPT,
 ) -> CompactionInternal:
     """Run one compaction pass, honoring the ``pre_compact`` veto hook.
@@ -62,9 +61,7 @@ async def compact_messages(
     A truthy hook result (veto reason or handler error) skips summarization and
     returns a no-op result carrying ``skipped_reason``.
     """
-    reason = await hooks.emit(
-        PreCompactHookEvent(session_id, parent_session_id=parent_session_id)
-    )
+    reason = await hooks.emit(PreCompactHookEvent(session_id))
     if reason:
         return CompactionInternal(skipped_reason=str(reason))
     return await summarize_messages(messages, llm_client, compaction_prompt)
@@ -141,7 +138,6 @@ async def run_turn(
             llm_client,
             hooks=hooks,
             session_id=session.session_id,
-            parent_session_id=session.parent_id,
             compaction_prompt=compaction_prompt,
         )
         compaction_note = format_compaction_result(result)
@@ -317,6 +313,5 @@ async def run_turn(
                 steps,
                 answer,
                 failure,
-                parent_session_id=session.parent_id,
             )
         )

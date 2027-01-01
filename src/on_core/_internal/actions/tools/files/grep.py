@@ -412,5 +412,4 @@ GREP_TOOL = Tool(
     capability=ToolCapability.READ,
     modes=(ToolMode.PARALLEL,),
     path_args=("path",),
-    allow_in_subagent=True,
 )

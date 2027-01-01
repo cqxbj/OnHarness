@@ -950,9 +950,9 @@ async def test_large_tool_output_spills_to_outputs_dir(tmp_path: Path) -> None:
 def test_all_tool_functions_are_coroutines() -> None:
     import inspect
 
-    from on_core._internal.actions.tools import PRIMARY_TOOLS, SUBAGENT_TOOLS
+    from on_core._internal.actions.tools import PRIMARY_TOOLS
 
-    for tool in (*PRIMARY_TOOLS, *SUBAGENT_TOOLS):
+    for tool in PRIMARY_TOOLS:
         assert tool.func is not None, tool.name
         assert inspect.iscoroutinefunction(tool.func), tool.name
 

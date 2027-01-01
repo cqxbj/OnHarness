@@ -275,7 +275,6 @@ async def process_one_tool_call(
                         name,
                         copy.deepcopy(tool_args),
                         tool_call_id,
-                        parent_session_id=session.parent_id,
                     )
                 )
                 if veto:
@@ -316,7 +315,6 @@ async def process_one_tool_call(
                 tool_call_id,
                 result,
                 executed,
-                parent_session_id=session.parent_id,
             )
         )
     except Exception as exc:  # noqa: BLE001 - never drop a tool_result

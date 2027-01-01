@@ -101,12 +101,6 @@ def _tool_visual(name: str, palette: Palette) -> tuple[ft.IconData, str, str]:
             palette.accent,
             palette.accent_soft,
         )
-    if name == contracts.ToolName.SUBAGENT:
-        return (
-            ft.Icons.ACCOUNT_TREE_ROUNDED,
-            palette.accent,
-            palette.accent_soft,
-        )
     if name == contracts.ToolName.CHECKLIST:
         return (
             ft.Icons.CHECKLIST_ROUNDED,
@@ -593,60 +587,26 @@ def ToolCallView(call: ToolCall, palette: Palette, preview_chars: int, divided: 
             content=ft.Icon(tool_icon, size=15, color=icon_fg),
         )
     ]
-    if call.name == contracts.ToolName.SUBAGENT:
-        description = str(call.args.get("description") or "Delegated task")
-        agent = str(call.args.get("agent") or "explore")
-        header.extend(
-            [
-                ft.Text(
-                    description,
-                    size=palette.fs(12.5),
-                    weight=ft.FontWeight.W_600,
-                    color=palette.text,
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                    expand=True,
-                ),
-                ft.Container(
-                    content=ft.Text(
-                        agent,
-                        size=palette.fs(10.5),
-                        weight=ft.FontWeight.W_600,
-                        color=palette.accent,
-                        style=mono_style(
-                            palette,
-                            size=10.5,
-                            weight=ft.FontWeight.W_600,
-                            color=palette.accent,
-                        ),
-                    ),
-                    bgcolor=palette.accent_soft,
-                    border_radius=5,
-                    padding=ft.Padding.symmetric(horizontal=7, vertical=2),
-                ),
-            ]
-        )
-    else:
-        header.extend(
-            [
-                ft.Text(
-                    call.name,
-                    size=palette.fs(12.5),
-                    weight=ft.FontWeight.W_600,
-                    color=palette.text,
-                ),
-                ft.Text(
-                    tool_summary(call.name, call.args),
-                    size=palette.fs(11.5),
-                    color=palette.text_secondary,
-                    font_family=MONO_FONT,
-                    style=mono_style(palette, size=11.5, color=palette.text_secondary),
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                    expand=True,
-                ),
-            ]
-        )
+    header.extend(
+        [
+            ft.Text(
+                call.name,
+                size=palette.fs(12.5),
+                weight=ft.FontWeight.W_600,
+                color=palette.text,
+            ),
+            ft.Text(
+                tool_summary(call.name, call.args),
+                size=palette.fs(11.5),
+                color=palette.text_secondary,
+                font_family=MONO_FONT,
+                style=mono_style(palette, size=11.5, color=palette.text_secondary),
+                max_lines=1,
+                overflow=ft.TextOverflow.ELLIPSIS,
+                expand=True,
+            ),
+        ]
+    )
     header.append(_tool_status(call, palette))
     header.append(
         ft.Icon(
@@ -711,12 +671,7 @@ def _group_mix(calls: list[ToolCall]) -> str:
     """First-seen tool mix for a collapsed run: ``read ×2 · grep · shell``."""
     counts: dict[str, int] = {}
     for call in calls:
-        label = (
-            str(call.args.get("agent") or "agent")
-            if call.name == contracts.ToolName.SUBAGENT
-            else call.name
-        )
-        counts[label] = counts.get(label, 0) + 1
+        counts[call.name] = counts.get(call.name, 0) + 1
     return " · ".join(
         f"{label} ×{count}" if count > 1 else label for label, count in counts.items()
     )
@@ -724,12 +679,8 @@ def _group_mix(calls: list[ToolCall]) -> str:
 
 def _tool_detail_title(call: ToolCall, palette: Palette) -> ft.Row:
     tool_icon, icon_fg, _icon_bg = _tool_visual(call.name, palette)
-    if call.name == contracts.ToolName.SUBAGENT:
-        title = str(call.args.get("description") or "Delegated task")
-        subtitle = f"{call.args.get('agent') or 'explore'} · delegated task"
-    else:
-        title = call.name
-        subtitle = tool_summary(call.name, call.args)
+    title = call.name
+    subtitle = tool_summary(call.name, call.args)
     return ft.Row(
         [
             ft.Container(
@@ -968,14 +919,7 @@ def _process_summary(
     if active:
         if running:
             if len(running) > 1:
-                subagents_only = all(c.name == contracts.ToolName.SUBAGENT for c in running)
-                live = (
-                    f"{len(running)} agents running"
-                    if subagents_only
-                    else f"Running {len(running)} tools"
-                )
-            elif running[0].name == contracts.ToolName.SUBAGENT:
-                live = f"Running {running[0].args.get('agent') or 'agent'}"
+                live = f"Running {len(running)} tools"
             else:
                 live = f"Running {running[0].name}"
             if len(all_calls) > len(running):

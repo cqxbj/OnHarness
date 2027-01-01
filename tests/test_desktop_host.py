@@ -84,7 +84,7 @@ async def test_desktop_host_respects_persist_flag(tmp_path: Path) -> None:
             await host._shutdown()
 
 
-@pytest.mark.parametrize(("name", "call_id"), [("read", None), ("subagent", "shared")])
+@pytest.mark.parametrize(("name", "call_id"), [("read", None), ("read", "shared")])
 async def test_concurrent_tool_progress_and_saved_results(
     tmp_path: Path, name: str, call_id: str | None
 ) -> None:
@@ -104,10 +104,7 @@ async def test_concurrent_tool_progress_and_saved_results(
             entry = host.active
 
             def running() -> int:
-                activity = host._activity_snapshot(entry)
-                if name == "subagent":
-                    return activity.agents_running
-                return len(activity.running_tools)
+                return len(host._activity_snapshot(entry).running_tools)
 
             host._on_event(entry, events.TurnStartedSessionEvent(("run both",)))
             for key in ("first", "second"):

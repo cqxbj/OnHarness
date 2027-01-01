@@ -110,8 +110,6 @@ def tool_summary(name: str, args: dict[str, Any]) -> str:
         bundled = args.get("file")
         skill_name = str(args.get("name") or "")
         return f"{skill_name} · {bundled}" if bundled else skill_name
-    if name == contracts.ToolName.SUBAGENT:
-        return truncate(str(args.get("description") or "Delegated task"), 60)
     if name == contracts.ToolName.ASK_USER:
         return truncate(str(args.get("question") or "Question"), 72)
     if name == contracts.ToolName.CHECKLIST:
@@ -252,8 +250,6 @@ def partial_tool_path(raw_args: str) -> str:
 
 def tool_target(name: str, args: dict[str, Any]) -> str:
     """Short human target for a running tool (path, command, task)."""
-    if name == contracts.ToolName.SUBAGENT:
-        return truncate(str(args.get("description") or "Delegated task"), 34)
     if name == contracts.ToolName.SHELL:
         return truncate(str(args.get("command") or ""), 34)
     if name in (contracts.ToolName.GLOB, contracts.ToolName.GREP):
@@ -290,11 +286,6 @@ def activity_phase_label(activity: ActivitySnapshot) -> str:
             return "Responding"
         case ActivityPhase.RUNNING_TOOLS:
             return "Running tools"
-        case ActivityPhase.RUNNING_AGENTS:
-            count = activity.agents_running
-            if count:
-                return f"{count} agent{'s' if count != 1 else ''} running"
-            return "Running agents"
         case ActivityPhase.COMPACTING:
             return "Compacting context"
         case ActivityPhase.AWAITING_CONFIRM:

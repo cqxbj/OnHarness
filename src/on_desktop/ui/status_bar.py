@@ -84,8 +84,6 @@ def status_details(
         counts: list[str] = []
         if activity.tool_calls:
             counts.append(f"{activity.tool_calls} tool{'s' if activity.tool_calls != 1 else ''}")
-        if activity.agent_calls:
-            counts.append(f"{activity.agent_calls} agent{'s' if activity.agent_calls != 1 else ''}")
         if activity.model_calls:
             counts.append(f"{activity.model_calls} step{'s' if activity.model_calls != 1 else ''}")
         if counts:

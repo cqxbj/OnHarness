@@ -128,7 +128,6 @@ class ToolName(StrEnum):
     MEMORY_WRITE = "memory_write"
     ASK_USER = "ask_user"
     CHECKLIST = "checklist"
-    SUBAGENT = "subagent"
     MANAGE_TASKS = "manage_tasks"
 
 

@@ -771,27 +771,20 @@ class DesktopHost:
             return ActivitySnapshot(
                 elapsed_seconds=entry.activity_last_seconds,
                 tool_calls=entry.activity_tool_calls,
-                agent_calls=entry.activity_agent_calls,
                 model_calls=entry.activity_model_calls,
             )
         elapsed = max(0, int(time.monotonic() - entry.activity_started))
         work_seconds = (
             entry.work_finished_seconds if entry.work_finished_seconds is not None else elapsed
         )
-        running = [
-            item
-            for item in entry.activity_running_tools.values()
-            if item[0] != contracts.ToolName.SUBAGENT
-        ]
+        running = tuple(entry.activity_running_tools.values())
         return ActivitySnapshot(
             active=True,
             elapsed_seconds=elapsed,
             phase=entry.activity_phase,
             phase_detail=entry.activity_phase_detail,
             waiting=entry.activity_waiting,
-            agents_running=len(entry.activity_agents),
             tool_calls=entry.activity_tool_calls,
-            agent_calls=entry.activity_agent_calls,
             model_calls=entry.activity_model_calls,
             work_seconds=work_seconds,
             stream_tool=entry.activity_stream_tool,
@@ -978,21 +971,13 @@ class DesktopHost:
             entry.activity_stream_path = ""
             entry.activity_stream_chars = 0
             key = correlation_id or tool_call_id or name
-            if name == contracts.ToolName.SUBAGENT:
-                entry.activity_agent_calls += 1
-                entry.activity_agents.add(key)
-            else:
-                entry.activity_running_tools[key] = (
-                    name,
-                    tool_target(name, args),
-                )
+            entry.activity_running_tools[key] = (
+                name,
+                tool_target(name, args),
+            )
         self._update_activity(
             entry,
-            phase=(
-                ActivityPhase.RUNNING_AGENTS
-                if name == contracts.ToolName.SUBAGENT
-                else ActivityPhase.RUNNING_TOOLS
-            ),
+            phase=ActivityPhase.RUNNING_TOOLS,
             waiting=False,
         )
 
@@ -1023,18 +1008,10 @@ class DesktopHost:
         entry.activity_stream_path = ""
         entry.activity_stream_chars = 0
         key = correlation_id or tool_call_id or name
-        if name == contracts.ToolName.SUBAGENT:
-            entry.activity_agents.discard(key)
-        else:
-            entry.activity_running_tools.pop(key, None)
-        remaining = len(entry.activity_agents)
+        entry.activity_running_tools.pop(key, None)
         self._update_activity(
             entry,
-            phase=(
-                ActivityPhase.RUNNING_AGENTS
-                if remaining
-                else ActivityPhase.THINKING
-            ),
+            phase=ActivityPhase.THINKING,
             waiting=False,
         )
     # -- lifecycle -------------------------------------------------------
@@ -1268,7 +1245,6 @@ class DesktopHost:
         entry.last_active_at = time.time()
         entry.activity_last_seconds = None
         entry.activity_tool_calls = 0
-        entry.activity_agent_calls = 0
         entry.activity_model_calls = 0
         entry.activity_phase = ActivityPhase.THINKING
         entry.activity_phase_detail = ""
@@ -2623,9 +2599,7 @@ class DesktopHost:
             entry.activity_phase = phase
             entry.activity_phase_detail = ""
             entry.activity_waiting = False
-            entry.activity_agents.clear()
             entry.activity_tool_calls = 0
-            entry.activity_agent_calls = 0
             entry.activity_model_calls = 0
             entry.activity_stream_tool = ""
             entry.activity_stream_path = ""

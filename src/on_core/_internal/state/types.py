@@ -58,7 +58,7 @@ class ToolMessage(TypedDict):
 ChatMessage = SystemMessage | UserMessage | AssistantMessage | ToolMessage
 
 # ---------------------------------------------------------------------------
-# Core-internal enumerations and subagent defaults
+# Core-internal enumerations
 # ---------------------------------------------------------------------------
 
 
@@ -89,15 +89,10 @@ class PermissionStage(StrEnum):
     RULE = "rule"
 
 
-DEFAULT_SUBAGENT_DESCRIPTIONS: dict[str, str] = {
-    "explore": "Read-only codebase exploration, search, and analysis.",
-}
-
 __all__ = [
     "ApprovalMode",
     "AssistantMessage",
     "ChatMessage",
-    "DEFAULT_SUBAGENT_DESCRIPTIONS",
     "FinishReason",
     "MessageRole",
     "PermissionStage",
