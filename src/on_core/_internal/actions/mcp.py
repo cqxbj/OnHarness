@@ -1,4 +1,28 @@
-"""Internal mcp module: one feature in one file (data, rules, storage, entry)."""
+"""Internal MCP feature: configuration, transport connections, and manager.
+
+The module is organized in strict bottom-up layers:
+
+1. Data models & constants
+   Immutable config/status dataclasses and tuneable connection limits.
+2. Config validation & parsing
+   Normalize plain-mapping specs and on-disk ``mcp.json`` entries into
+   validated ``McpServerInternal`` objects, collecting per-server warnings.
+3. Config serialization & storage
+   Stable JSON round-trip plus atomic, non-destructive persistence through
+   ``primitives.persistence`` (unknown keys are preserved).
+4. MCP protocol helpers
+   Tool schema validation, result-to-text formatting, minimal stdio
+   environment construction, disconnect detection, and task cancellation.
+5. Per-server transport connection (``_ServerConnection``)
+   Owns one MCP SDK transport + session inside a dedicated owner task and
+   exposes connect/reconnect/call/close with timeouts and retry.
+6. App-level manager (``McpManager``)
+   Owns config mutation, lifecycle, status snapshots, and the model-facing
+   ``mcp_list`` / ``mcp_call`` operations.
+
+Each layer builds only on layers below it; frontends interact with this
+feature through ``Engine`` and ``contracts`` views, never these internals.
+"""
 
 from __future__ import annotations
 
@@ -27,11 +51,21 @@ from ..primitives.persistence import ROOT_NOT_OBJECT_ERROR, load_json_mapping, w
 from ..primitives.shell_env import shell_environment
 from ..state.constants import format_tool_error
 
+# ---------------------------------------------------------------------------
+# 1. Data models & constants
+# ---------------------------------------------------------------------------
+
 MCP_TRANSPORT_CHOICES: tuple[McpTransport, ...] = tuple(McpTransport)
 MCP_TIMEOUT_DEFAULT = 60.0
 MCP_TIMEOUT_MAX = 600.0
 MCP_CONNECT_TIMEOUT_DEFAULT = 15.0
 MCP_CONNECT_TIMEOUT_MAX = 120.0
+
+# Connection/listing runtime limits.
+_MAX_LIST_PAGES = 20
+_CLOSE_GRACE_S = 5.0
+_STDERR_TAIL_CHARS = 400
+_INLINE_SCHEMA_LIMIT = 10
 
 
 @dataclass(frozen=True)
@@ -92,7 +126,13 @@ class McpServerStatus:
     error: str = ""
 
 
+# ---------------------------------------------------------------------------
+# 2. Config validation & parsing
+# ---------------------------------------------------------------------------
+
+
 def _positive_number(value: object, upper: float, default: float) -> float:
+    """Validate an optional positive timeout, falling back to ``default``."""
     if value is None:
         return default
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -104,12 +144,14 @@ def _positive_number(value: object, upper: float, default: float) -> float:
 
 
 def _string_pair(key: object, value: object, label: str) -> tuple[str, str]:
+    """Validate one non-empty-string key mapped to a string value."""
     if not isinstance(key, str) or not key.strip() or not isinstance(value, str):
         raise ValueError(f"{label} entries must be non-empty string keys and string values")
     return key, value
 
 
 def _string_pairs(value: object, label: str) -> tuple[tuple[str, str], ...]:
+    """Parse an optional JSON object into validated ``(key, value)`` pairs."""
     if value is None:
         return ()
     if not isinstance(value, Mapping):
@@ -118,6 +160,7 @@ def _string_pairs(value: object, label: str) -> tuple[tuple[str, str], ...]:
 
 
 def _parse_server(name: str, raw: object) -> McpServerInternal:
+    """Validate one raw ``mcpServers`` entry read from ``mcp.json``."""
     if not isinstance(raw, Mapping):
         raise ValueError("server entry must be a JSON object")
 
@@ -130,6 +173,8 @@ def _parse_server(name: str, raw: object) -> McpServerInternal:
     if raw_url is not None and not isinstance(raw_url, str):
         raise ValueError("url must be a string")
 
+    # Transport may be explicit; otherwise infer stdio from command and
+    # default URL-based servers to streamable HTTP.
     raw_transport = raw.get("transport", raw.get("type"))
     if raw_transport is None:
         if command and url:
@@ -197,6 +242,7 @@ def _parse_pairs(raw: object, field: str) -> tuple[tuple[str, str], ...]:
     raise ValueError(f"'{field}' must be a mapping or sequence of pairs")
 
 
+# Fields accepted by the Settings/UI-facing plain-mapping server spec.
 _MCP_SERVER_FIELDS = (
     "name",
     "transport",
@@ -212,7 +258,13 @@ _MCP_SERVER_FIELDS = (
 
 
 def parse_mcp_server_spec(spec: Mapping[str, object]) -> McpServerInternal:
-    """Validate a plain-dict MCP server spec into an ``McpServerInternal``."""
+    """Validate a plain-dict server spec from Settings into ``McpServerInternal``.
+
+    Unlike ``_parse_server`` (which reads stored ``mcp.json`` entries and
+    supports ``timeout``/``connect_timeout`` and ``type`` aliases), this
+    strict UI-facing schema accepts only ``_MCP_SERVER_FIELDS`` and defaults
+    ``enabled`` to ``True``.
+    """
     if not isinstance(spec, Mapping):
         raise ValueError("MCP server spec must be a mapping")
     unknown = sorted(str(key) for key in spec if key not in _MCP_SERVER_FIELDS)
@@ -247,6 +299,7 @@ def parse_mcp_server_spec(spec: Mapping[str, object]) -> McpServerInternal:
     if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)):
         raise ValueError("'timeout_s' must be a number")
 
+    # Only transport-relevant fields are kept; the other side stays empty.
     is_stdio = transport == McpTransport.STDIO
     return McpServerInternal(
         name=string_field("name"),
@@ -265,7 +318,11 @@ def parse_mcp_server_spec(spec: Mapping[str, object]) -> McpServerInternal:
 def parse_mcp_config_mapping(
     data: Mapping[str, object],
 ) -> tuple[tuple[McpServerInternal, ...], tuple[str, ...]]:
-    """Validate the parsed ``mcp.json`` mapping into configs and warnings."""
+    """Validate a parsed ``mcp.json`` mapping into configs and warnings.
+
+    Each malformed server entry is skipped independently so one bad entry
+    never prevents other configured servers from loading.
+    """
     raw_servers = data.get("mcpServers", {})
     if not isinstance(raw_servers, Mapping):
         raise ValueError("mcpServers must be a JSON object")
@@ -284,8 +341,17 @@ def parse_mcp_config_mapping(
     return tuple(configs), tuple(warnings)
 
 
+# ---------------------------------------------------------------------------
+# 3. Config serialization & storage
+# ---------------------------------------------------------------------------
+
+
 def _serialize_mcp_server(cfg: McpServerInternal) -> dict[str, object]:
-    """Serialize one validated MCP server into its ``mcpServers`` entry."""
+    """Serialize one validated MCP server into its on-disk entry.
+
+    Only transport-relevant fields and non-default timeouts are emitted so
+    the persisted file stays close to what users write by hand.
+    """
     entry: dict[str, object] = {"transport": cfg.transport}
     if cfg.transport == McpTransport.STDIO:
         entry["command"] = cfg.command
@@ -314,7 +380,7 @@ def _serialize_mcp_server(cfg: McpServerInternal) -> dict[str, object]:
 def serialize_mcp_servers(
     servers: Sequence[McpServerInternal],
 ) -> dict[str, dict[str, object]]:
-    """Serialize configs into the ``mcpServers`` JSON object."""
+    """Serialize configs into the ``mcpServers`` JSON object, rejecting duplicates."""
     seen: set[str] = set()
     serialized: dict[str, dict[str, object]] = {}
     for cfg in servers:
@@ -327,7 +393,12 @@ def serialize_mcp_servers(
 
 
 def _load_raw_mcp_document(path: Path) -> tuple[dict[str, object], dict[str, object]]:
-    """Read ``mcp.json`` strictly before mutating, refusing to overwrite broken files."""
+    """Read ``mcp.json`` before mutating it.
+
+    Returns the full document (to preserve unknown top-level keys) and the raw
+    ``mcpServers`` mapping (to preserve unknown per-server fields). Broken or
+    non-object files raise ``ValueError`` and are never overwritten.
+    """
     data, error = load_json_mapping(path)
     if error is not None:
         if error == ROOT_NOT_OBJECT_ERROR:
@@ -369,6 +440,7 @@ def _write_mcp_document(
     document: dict[str, object],
     raw_servers: Mapping[str, object],
 ) -> None:
+    """Atomically replace ``mcp.json`` while preserving unrelated document keys."""
     document["mcpServers"] = dict(raw_servers)
     write_json(path, document, mode="replace", strict_utf8=True)
 
@@ -379,7 +451,8 @@ def load_mcp_config(
     """Read ``mcp.json`` and return ``(valid_configs, warnings)``.
 
     Missing files return empty configs with no warnings. Malformed server
-    entries are skipped individually so other servers keep working.
+    entries are skipped individually so other servers keep working; fatal
+    file-level problems return no configs plus one warning.
     """
     data, error = load_json_mapping(path)
     if error is not None:
@@ -395,17 +468,23 @@ def load_mcp_config(
 
 
 def save_mcp_config(path: Path, servers: Sequence[McpServerInternal]) -> None:
-    """Atomically write ``servers`` to ``mcp.json`` (0600), preserving other keys."""
+    """Atomically write ``servers`` to ``mcp.json`` (0600), preserving other keys.
+
+    This is the whole-file replacement entry point; manager mutations use the
+    raw-document helpers above so unknown server entries survive one-at-a-time
+    changes.
+    """
     document, _ = _load_raw_mcp_document(path)
     _write_mcp_document(path, document, serialize_mcp_servers(servers))
 
 
-_MAX_LIST_PAGES = 20
-_CLOSE_GRACE_S = 5.0
-_STDERR_TAIL_CHARS = 400
+# ---------------------------------------------------------------------------
+# 4. MCP protocol helpers
+# ---------------------------------------------------------------------------
 
 
 def _normalize_schema(raw: object) -> dict[str, object]:
+    """Return a JSON-schema object suitable for model-facing display."""
     if not isinstance(raw, Mapping):
         return {"type": "object", "properties": {}}
     schema: dict[str, object] = dict(raw)
@@ -416,6 +495,7 @@ def _normalize_schema(raw: object) -> dict[str, object]:
 
 
 def _matches_json_type(value: object, expected: str) -> bool:
+    """Return whether a decoded JSON value matches one JSON Schema type name."""
     if expected == "string":
         return isinstance(value, str)
     if expected == "boolean":
@@ -434,15 +514,21 @@ def _matches_json_type(value: object, expected: str) -> bool:
 
 
 def _validate_mcp_arguments(schema: object, arguments: Mapping[str, object]) -> str | None:
-    """Lightweight preflight check for required keys and top-level JSON types."""
+    """Lightweight preflight check for required keys and top-level JSON types.
+
+    This gives the model fast, readable feedback before a network/process call;
+    the MCP server remains the source of truth for full schema validation.
+    """
     if not isinstance(schema, Mapping):
         return None
+    # Required keys must be present (extra keys are left to the server).
     required = schema.get("required")
     if isinstance(required, list):
         missing = [key for key in required if isinstance(key, str) and key not in arguments]
         if missing:
             names = ", ".join(missing)
             return f"Error: missing required MCP argument(s): {names}"
+    # Check top-level declared types only; nested schemas are not evaluated.
     properties = schema.get("properties")
     if isinstance(properties, Mapping):
         for key, value in arguments.items():
@@ -466,9 +552,11 @@ def _validate_mcp_arguments(schema: object, arguments: Mapping[str, object]) -> 
 
 
 def _format_call_result(result: mcp_types.Result) -> str:
+    """Convert an MCP ``CallToolResult`` into flat model-readable text."""
     if not isinstance(result, mcp_types.CallToolResult):
         return f"Error: unexpected MCP response ({type(result).__name__})"
 
+    # Flatten content blocks into text placeholders for non-text payloads.
     parts: list[str] = []
     for block in result.content:
         if isinstance(block, mcp_types.TextContent):
@@ -489,6 +577,8 @@ def _format_call_result(result: mcp_types.Result) -> str:
         else:
             parts.append(str(block))
 
+    # Keep structured output only when it adds information beyond the text
+    # blocks (some servers repeat the same payload as {"result": text}).
     if result.structured_content is not None:
         structured = json.dumps(result.structured_content, ensure_ascii=False)
         joined = "\n".join(parts).strip()
@@ -521,12 +611,14 @@ def _build_stdio_env(
     normalize = str.upper if fold_case else str
     allowed = {normalize(key) for key in allowlist}
 
+    # Inherit only allowlisted shell variables, excluding bash functions.
     merged: dict[str, tuple[str, str]] = {}
     for key, value in shell_env.items():
         norm = normalize(key)
         if norm in allowed and not value.startswith("()"):
             merged[norm] = (key, value)
 
+    # Explicit server config always overrides inherited values.
     items = configured_env.items() if isinstance(configured_env, Mapping) else configured_env
     for key, value in items:
         merged[normalize(key)] = (key, value)
@@ -534,6 +626,7 @@ def _build_stdio_env(
     return dict(merged.values())
 
 
+# Errors that indicate the transport/session died rather than a tool error.
 _MCP_DISCONNECT_TYPES: tuple[type[BaseException], ...] = tuple(
     cls
     for name in ("ConnectionClosedError", "SessionNotFoundError")
@@ -558,13 +651,18 @@ def _is_disconnect_error(exc: BaseException) -> bool:
         err = getattr(exc, "error", None)
         if getattr(err, "code", None) == _CONNECTION_CLOSED_CODE:
             return True
+    # ExceptionGroups (e.g. anyio task groups) carry transport errors inside.
     if isinstance(exc, BaseExceptionGroup):
         return any(_is_disconnect_error(sub) for sub in exc.exceptions)
     return False
 
 
 async def _cancel_task(task: asyncio.Task[None]) -> None:
-    """Cancel ``task`` and await teardown, re-raising if the caller was cancelled."""
+    """Cancel ``task`` and await teardown, re-raising if caller was cancelled.
+
+    Teardown exceptions are suppressed so closing a broken transport never
+    masks the original shutdown path.
+    """
     if task.done():
         return
     task.cancel()
@@ -578,10 +676,22 @@ async def _cancel_task(task: asyncio.Task[None]) -> None:
         pass
 
 
+# ---------------------------------------------------------------------------
+# 5. Per-server transport connection
+# ---------------------------------------------------------------------------
+
+
 class _ServerConnection:
-    """Own one MCP SDK transport + ClientSession inside a dedicated asyncio task."""
+    """Own one MCP SDK transport + ``ClientSession`` inside a dedicated task.
+
+    The owner task (``_run``) builds the transport stack, initializes the
+    session, discovers tools, then waits for ``_stop``. All public methods
+    coordinate through ``_reconnect_lock`` so a dropped transport is replaced
+    at most once per caller.
+    """
 
     def __init__(self, config: McpServerInternal) -> None:
+        """Create an idle connection wrapper; no transport starts until connect()."""
         self.config = config
         self.state: McpServerState = (
             McpServerState.DISABLED if not config.enabled else McpServerState.CONNECTING
@@ -596,6 +706,7 @@ class _ServerConnection:
         self._retired = False
 
     def _is_alive(self) -> bool:
+        """Return True when the session is connected and its owner task runs."""
         return (
             not self._retired
             and self._session is not None
@@ -617,10 +728,12 @@ class _ServerConnection:
             return self._is_alive()
 
     async def connect(self) -> None:
+        """Start the initial connection (serialized with reconnect/close)."""
         async with self._reconnect_lock:
             await self._connect_locked()
 
     async def _connect_locked(self) -> None:
+        """Spawn the owner task and wait for readiness or connect timeout."""
         if self._retired:
             self.state = McpServerState.DISABLED
             return
@@ -641,10 +754,20 @@ class _ServerConnection:
             raise
 
     async def _run(self) -> None:
+        """Owner task: open transport, initialize session, discover tools, wait.
+
+        Keeping the SDK context stack inside one long-lived task avoids
+        anyio cancel-scope teardown problems across different tasks. The task
+        signals readiness through ``_ready`` and stays parked on ``_stop``
+        until ``close()`` asks it to unwind.
+        """
         errlog: IO[str] | None = None
         try:
             async with AsyncExitStack() as stack:
+                # 1) Build the transport appropriate for the configured kind.
                 if self.config.transport == McpTransport.STDIO:
+                    # Inherit only allowlisted shell env vars, then merge the
+                    # server's explicit env; capture stderr for error detail.
                     base_env = _build_stdio_env(await shell_environment(), self.config.env)
                     params = StdioServerParameters(
                         command=self.config.command,
@@ -684,6 +807,7 @@ class _ServerConnection:
                         )
                     )
 
+                # 2) Initialize the MCP session and cache its tool catalog.
                 session = await stack.enter_async_context(ClientSession(read, write))
                 await session.initialize()
 
@@ -702,12 +826,14 @@ class _ServerConnection:
                         break
                     cursor = page.next_cursor
 
+                # 3) Publish the live session, then park until close().
                 self._session = session
                 self.discovered = tuple(sorted(discovered, key=lambda t: t.name))
                 self.state = McpServerState.CONNECTED
                 self._ready.set()
                 await self._stop.wait()
         except asyncio.CancelledError:
+            # Unblock _connect_locked() if cancellation arrived before ready.
             if not self._ready.is_set():
                 if self.state != McpServerState.ERROR:
                     self.state = McpServerState.ERROR
@@ -715,6 +841,7 @@ class _ServerConnection:
                 self._ready.set()
             raise
         except Exception as exc:  # noqa: BLE001 - isolate bad server from app
+            # Surface the exception plus the tail of stdio stderr (last line).
             detail = f"{type(exc).__name__}: {exc}"
             if errlog is not None and not errlog.closed:
                 try:
@@ -741,9 +868,11 @@ class _ServerConnection:
             await self.close()
 
     async def call_tool(self, tool_name: str, arguments: dict[str, object]) -> str:
+        """Invoke a tool, reconnecting once if the transport dropped mid-call."""
         if not self._is_alive() and not await self.reconnect():
             reason = self.error or self.state
             return f"Error: MCP server '{self.config.name}' is not connected ({reason})"
+        # Two attempts: first attempt + one retry after a transport drop.
         for attempt in range(2):
             if self._retired:
                 break
@@ -778,6 +907,7 @@ class _ServerConnection:
         return f"Error: MCP server '{self.config.name}' is not connected ({reason})"
 
     async def close(self, *, permanent: bool = False) -> None:
+        """Stop the owner task and release transport; permanent retires it."""
         if permanent:
             self._retired = True
             self.state = McpServerState.DISABLED
@@ -788,6 +918,8 @@ class _ServerConnection:
             self._session = None
             return
         try:
+            # Give a live session a short grace period to unwind naturally,
+            # then cancel the owner task if it is still stuck.
             if self._ready.is_set():
                 try:
                     await asyncio.wait_for(asyncio.shield(task), timeout=_CLOSE_GRACE_S)
@@ -809,13 +941,26 @@ class _ServerConnection:
                 self.state = McpServerState.DISABLED
 
 
-_INLINE_SCHEMA_LIMIT = 10
+# ---------------------------------------------------------------------------
+# 6. App-level manager
+# ---------------------------------------------------------------------------
 
 
 class McpManager:
-    """Manage MCP server connections and serve ``mcp_list`` / ``mcp_call``."""
+    """Manage MCP server connections and serve ``mcp_list`` / ``mcp_call``.
 
+    Responsibilities:
+      * Persist validated config mutations to ``mcp.json`` and reload
+        connections atomically under ``_lock``.
+      * Own connection lifecycle (``start`` / ``reload`` / ``reset`` /
+        ``close``) and expose snapshots for Engine/UI callers.
+      * Serve model-facing discovery (``list_tools``) and invocation
+        (``call_tool``) with preflight validation and error text.
+    """
+
+    # -- Initialization & state -------------------------------------------
     def __init__(self, config_path: Path) -> None:
+        """Load the initial config snapshot; connections start lazily in start()."""
         self._config_path = config_path
         self._lock = asyncio.Lock()
         self._started = False
@@ -832,16 +977,18 @@ class McpManager:
         return self._config_path
 
     def _ensure_open(self) -> None:
+        """Reject mutations after close() made the manager terminal."""
         if self._closed:
             raise RuntimeError("MCP manager is closed")
 
+    # -- Config CRUD: mutate mcp.json under lock, then reload connections --
     async def save_server_spec(
         self,
         spec: Mapping[str, object],
         *,
         existing_name: str | None = None,
     ) -> tuple[str, ...]:
-        """Validate a plain-dict server spec and persist/reload it."""
+        """Validate a Settings plain-dict server spec, persist it, and reload."""
         self._ensure_open()
         return await self.save_server(parse_mcp_server_spec(spec), existing_name=existing_name)
 
@@ -851,7 +998,12 @@ class McpManager:
         *,
         existing_name: str | None = None,
     ) -> tuple[str, ...]:
-        """Persist an added/edited server and reload."""
+        """Persist an added or edited server, then recycle connections.
+
+        ``existing_name`` selects edit mode and allows renaming while keeping
+        unknown raw fields of the original entry untouched; omitting it adds
+        a new entry and rejects duplicate names.
+        """
         async with self._lock:
             self._ensure_open()
             document, raw_servers = _load_raw_mcp_document(self._config_path)
@@ -864,6 +1016,8 @@ class McpManager:
                 conflict = _find_raw_server_key(raw_servers, target_name)
                 if conflict is not None and conflict != old_key:
                     raise ValueError(f"MCP server '{target_name}' already exists")
+                # Rebuild the mapping to preserve insertion order with the
+                # edited entry replacing its old key in place.
                 updated: dict[str, object] = {}
                 for key, value in raw_servers.items():
                     if key == old_key:
@@ -904,6 +1058,7 @@ class McpManager:
             _write_mcp_document(self._config_path, document, raw_servers)
             return await self._reload_locked()
 
+    # -- Lifecycle --------------------------------------------------------
     async def start(self) -> tuple[str, ...]:
         """Connect all enabled servers once; returns non-fatal warnings."""
         async with self._lock:
@@ -920,6 +1075,7 @@ class McpManager:
             return await self._reload_locked()
 
     async def _reload_locked(self) -> tuple[str, ...]:
+        """Close existing connections and rebuild them from disk (lock held)."""
         await self._close_connections()
         self._started = True
         return await self._connect_current()
@@ -938,12 +1094,17 @@ class McpManager:
             await self._close_connections()
             self._started = False
 
+    # -- Read snapshots ---------------------------------------------------
     def configs(self) -> tuple[McpServerInternal, ...]:
         """Current validated server configs (for Settings UI editing)."""
         return self._configs
 
     def statuses(self) -> tuple[McpServerStatus, ...]:
-        """Point-in-time status snapshot for every configured server."""
+        """Point-in-time status snapshot for every configured server.
+
+        Before first start (no connections yet), fall back to config entries
+        showing disabled/connecting so Settings can render the list.
+        """
         if self._connections:
             return tuple(
                 McpServerStatus(
@@ -983,6 +1144,7 @@ class McpManager:
         """Non-fatal config or startup warnings from the latest load/connect."""
         return self._warnings
 
+    # -- Model-facing tools: mcp_list / mcp_call --------------------------
     def list_tools(
         self,
         *,
@@ -990,7 +1152,12 @@ class McpManager:
         tool: str | None = None,
         query: str | None = None,
     ) -> str:
-        """Format discovered MCP tools and input schemas for the model."""
+        """Format discovered MCP tools and input schemas for the model.
+
+        Filters by server/tool/query. Full parameter schemas are inlined only
+        when results are focused (explicit filter or a small result set);
+        otherwise headers alone are returned with a hint to narrow the query.
+        """
         connected = [
             self._connections[name]
             for name in sorted(self._connections)
@@ -1025,6 +1192,8 @@ class McpManager:
         if not matches:
             return "No matching MCP tools found."
 
+        # Inline schemas for focused/small results; large unfiltered listings
+        # stay compact to protect the model context window.
         include_schema = (
             server is not None
             or tool is not None
@@ -1072,12 +1241,19 @@ class McpManager:
                 "Use mcp_list to inspect available tools."
             )
         args = arguments or {}
+        # Preflight required keys/types before touching the transport.
         validation_error = _validate_mcp_arguments(spec.input_schema, args)
         if validation_error is not None:
             return validation_error
         return await conn.call_tool(tool, args)
 
+    # -- Internal connection orchestration --------------------------------
     async def _connect_current(self) -> tuple[str, ...]:
+        """Reload configs, replace connections, and connect enabled servers.
+
+        Enabled servers connect concurrently; each failure becomes a warning
+        on that server's status rather than aborting the whole startup.
+        """
         configs, load_warnings = load_mcp_config(self._config_path)
         warnings: list[str] = list(load_warnings)
         self._configs = configs
@@ -1097,6 +1273,7 @@ class McpManager:
         return self._warnings
 
     async def _close_connections(self) -> None:
+        """Permanently close and drop all current connections (owner keeps lock)."""
         connections = list(self._connections.values())
         self._connections = {}
         if connections:
