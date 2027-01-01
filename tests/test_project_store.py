@@ -770,3 +770,55 @@ async def test_engine_session_outputs_live_inside_project_directory(tmp_path: Pa
             session.session_id,
         )
         await session.close()
+
+
+def test_workspace_paths_with_edge_whitespace_normalize_consistently(tmp_path: Path) -> None:
+    ws = tmp_path / "ws "
+    ws.mkdir()
+    root = tmp_path / "projects"
+    record = store.add_project(root, ws)
+    assert record.path == store.add_project(root, str(ws)).path
+    store.save(root, "a" * 32, ws, _archive())
+    loaded = store.load_projects(root)
+    assert [item.path for item in loaded] == [record.path]
+    assert [entry.id for entry in loaded[0].sessions] == ["a" * 32]
+    assert store.project_id(ws) == store.project_id(str(ws))
+
+
+def test_save_rollback_preserves_spilled_outputs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "projects"
+    sid = "3" * 32
+    outputs = store.outputs_dir(root, ws, sid)
+    outputs.mkdir(parents=True)
+    spilled = outputs / "tool_result.txt"
+    spilled.write_text("keep me", encoding="utf-8")
+
+    def fail_project(_base: Path, _record: object) -> None:
+        raise store.SessionStoreError("manifest write failed")
+
+    monkeypatch.setattr(store, "_write_project", fail_project)
+    with pytest.raises(store.SessionStoreError, match="manifest write failed"):
+        _save_session(root, ws, sid)
+    assert not store.record_path(root, ws, sid).exists()
+    assert spilled.read_text(encoding="utf-8") == "keep me"
+
+
+def test_delete_removes_payload_even_when_project_metadata_is_unreadable(
+    tmp_path: Path,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "projects"
+    sid = "4" * 32
+    _save_session(root, ws, sid)
+    store.project_meta_path(root, ws).write_text("{broken json", encoding="utf-8")
+
+    store.delete(root, sid)
+
+    assert not store.record_path(root, ws, sid).exists()
+    assert not store.session_dir(root, ws, sid).exists()

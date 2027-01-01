@@ -156,9 +156,10 @@ def normalize_project_path(value: object) -> str:
     if isinstance(value, Path):
         raw = str(value)
     elif isinstance(value, str):
-        raw = value.strip()
+        raw = value
     else:
         raise ValueError("project must be an absolute path string")
+    raw = raw.strip()
     if not raw:
         raise ValueError("project is required")
     path = Path(raw).expanduser()

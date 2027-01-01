@@ -530,6 +530,7 @@ def test_config_json_bom_corrupt_and_unparsed_entries_preserved(tmp_path: Path) 
     proj = tmp_path / "proj"
     proj.mkdir()
     assert persistence.normalize_project_path(f"  {proj}/  ") == str(proj.resolve())
+    assert persistence.normalize_project_path(Path(f"  {proj}/  ")) == str(proj.resolve())
     with pytest.raises(ValueError, match="absolute"):
         persistence.normalize_project_path("relative/path")
 

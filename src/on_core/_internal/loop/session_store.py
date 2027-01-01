@@ -337,6 +337,25 @@ def _write_session_file(
         raise SessionStoreError(f"could not write {path.name}: {exc}") from exc
 
 
+def _rollback_session_payload(base: Path, workspace_key: str, target: Path) -> None:
+    """Remove a payload written by a failed save without touching spilled outputs.
+
+    Only the ``session.json`` file and any directories left empty by its removal
+    are deleted, so tool-output files referenced by the live transcript stay on
+    disk even when the manifest commit fails.
+    """
+    try:
+        target.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("Could not roll back session payload %s: %s", target, exc)
+    project_dir = base / _project_id_for_key(workspace_key)
+    for directory in (target.parent, target.parent.parent, project_dir):
+        try:
+            directory.rmdir()
+        except OSError:
+            break
+
+
 def save(
     root: Path,
     session_id: str,
@@ -359,7 +378,6 @@ def save(
     key = normalize_project_path(workspace)
     base = _ensure_base(root)
     record = _load_project_for_update(base, key)
-    new_project = record is None
     now = time.time()
     if record is None:
         record = ProjectRecord(path=key, created_at=now)
@@ -382,10 +400,7 @@ def save(
     try:
         _write_project(base, updated)
     except BaseException:
-        if new_project:
-            shutil.rmtree(base / _project_id_for_key(key), ignore_errors=True)
-        else:
-            shutil.rmtree(target.parent, ignore_errors=True)
+        _rollback_session_payload(base, key, target)
         raise
 
 
@@ -459,6 +474,23 @@ def delete(root: Path, session_id: str) -> None:
             base / _project_id_for_key(record.path) / SESSIONS_DIR_NAME / session_id,
             ignore_errors=True,
         )
+        return
+    # The owning project's metadata may be unreadable/skipped by load_projects;
+    # still remove any payload directory matching the id so deletion is honest.
+    try:
+        directories = list(base.iterdir())
+    except OSError:
+        return
+    for directory in directories:
+        if directory.name.startswith(".") or is_symlink_or_reparse(directory):
+            continue
+        payload = directory / SESSIONS_DIR_NAME / session_id
+        if is_symlink_or_reparse(payload) or not payload.is_dir():
+            continue
+        try:
+            shutil.rmtree(payload)
+        except OSError as exc:
+            logger.warning("Could not delete orphaned session payload %s: %s", payload, exc)
         return
 
 
