@@ -22,19 +22,19 @@ _FIXED_TRUE = Path("/usr/bin/true")
 
 # Issue #158 IPC hardening, scoped to host services that normal development
 # does not need and that let a sandboxed process act outside the workspace:
+# - lsopen: LaunchServices ``open`` (URLs, files, app bundles) is denied so a
+#   sandboxed process cannot launch an app outside the sandbox.
 # - appleevent-send: scripting other apps (e.g. Terminal ``do script``).
 # - user-preference-write: cfprefsd writes ~/Library/Preferences on our behalf.
 # - job-creation: launchd job submission (launchd already refuses sandboxed
 #   callers; kept as defense in depth).
 #
-# Deliberately allowed for development workflows:
-# - lsopen: ``open``/LaunchServices (preview pages, open files/apps) must work;
-#   this also allows LaunchServices to launch a workspace app bundle outside
-#   the sandbox, an accepted trade-off for this cooperative harness.
-# - signal: each shell call is its own Sandbox instance, so same-sandbox
-#   signalling stopped dev commands from killing processes started by earlier
-#   shell calls; signalling other same-user processes is allowed again.
+# Signal is deliberately allowed (no ``(deny signal)``): each shell call is its
+# own sandbox instance, so same-sandbox signalling stopped dev commands from
+# killing processes started by earlier shell calls; normal OS uid permissions
+# govern signals within the sandboxed shell.
 _IPC_HARDENING: tuple[str, ...] = (
+    "(deny lsopen)",
     "(deny appleevent-send)",
     "(deny user-preference-write)",
     "(deny job-creation)",

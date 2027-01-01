@@ -22,6 +22,11 @@ _TRUE_CANDIDATES = (Path("/usr/bin/true"), Path("/bin/true"))
 
 # Read-only host root with minimal writable devices/proc and parent-death cleanup.
 # Network is intentionally shared (no --unshare-net) to match macOS and Windows.
+# PID namespaces are intentionally NOT unshared: each shell call is a separate
+# sandbox invocation, so hiding host PIDs made it impossible for a later shell
+# call to signal processes started earlier (dev servers, watchers). Keeping the
+# host PID namespace plus a read-only host /proc matches macOS Seatbelt's dev
+# workflow; write isolation still comes from the read-only root + bind mounts.
 _BASE_ARGS: tuple[str, ...] = (
     "--ro-bind",
     "/",
@@ -30,8 +35,8 @@ _BASE_ARGS: tuple[str, ...] = (
     "/dev",
     "--tmpfs",
     "/dev/shm",
-    "--unshare-pid",
-    "--proc",
+    "--ro-bind",
+    "/proc",
     "/proc",
     "--die-with-parent",
 )

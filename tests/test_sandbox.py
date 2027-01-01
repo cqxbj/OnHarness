@@ -107,6 +107,7 @@ def test_macos_sandbox_falls_back_when_probe_fails(monkeypatch: pytest.MonkeyPat
 
 
 _SEATBELT_IPC_RULES = (
+    "(deny lsopen)",
     "(deny appleevent-send)",
     "(deny user-preference-write)",
     "(deny job-creation)",
@@ -116,13 +117,12 @@ _SEATBELT_IPC_RULES = (
 def test_seatbelt_profile_ipc_hardening_rules(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Issue #158 hardening is limited to host services dev workflows do not need."""
+    """Issue #158 hardening keeps host IPC/app launch blocked; signals stay allowed."""
     ws = tmp_path / "ws"
     ws.mkdir()
     lines = _sandbox.seatbelt_profile((ws,)).splitlines()
     for rule in _SEATBELT_IPC_RULES:
         assert rule in lines
-    assert "(deny lsopen)" not in lines
     assert "(deny signal)" not in lines
     assert "(allow signal (target same-sandbox))" not in lines
     # Hardening sits right after (allow default) so later write rules cannot shadow it.
@@ -165,11 +165,13 @@ def test_linux_bwrap_args_mounts_and_validation(tmp_path: Path) -> None:
         "/dev",
         "--tmpfs",
         "/dev/shm",
-        "--unshare-pid",
-        "--proc",
+        "--ro-bind",
+        "/proc",
         "/proc",
         "--die-with-parent",
     )
+    assert "--unshare-pid" not in args
+    assert "--proc" not in args
     assert "--unshare-net" not in args
     ws_str = str(ws.resolve())
     extra_str = str(extra.resolve())
@@ -1723,7 +1725,7 @@ async def test_real_seatbelt_blocks_writes_outside_workspace() -> None:
 
 
 async def test_real_seatbelt_ipc_hardening_and_dev_workflows() -> None:
-    """Keep AppleEvent/prefs/job-creation hardening while allowing open and signals."""
+    """Keep LaunchServices/AppleEvent/prefs/job hardening while allowing signals."""
     _require_real_sandbox("darwin", "seatbelt")
     from on_core._internal.actions.tools.shell._executor import run_local_shell
 
@@ -1740,19 +1742,19 @@ async def test_real_seatbelt_ipc_hardening_and_dev_workflows() -> None:
             argv = _sandbox.wrap_command(("/bin/sh", "-c", cmd), (ws,))
             return subprocess.run(argv, capture_output=True, text=True, check=False, timeout=30)
 
-        # 1. LaunchServices `open` is allowed for dev previews/apps; this also
-        #    permits a workspace app bundle to run outside the sandbox.
-        marker = outside / "opened_app.txt"
-        app = ws / "Preview.app"
+        # 1. LaunchServices `open` is denied: an app bundle built in the
+        #    workspace cannot be launched via `open` outside the sandbox.
+        marker = outside / "app_escape.txt"
+        app = ws / "Evil.app"
         (app / "Contents" / "MacOS").mkdir(parents=True)
         (app / "Contents" / "Info.plist").write_text(
             '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
-            "<key>CFBundleExecutable</key><string>preview</string>"
-            f"<key>CFBundleIdentifier</key><string>com.onharness.test.{uuid.uuid4().hex}</string>"
+            "<key>CFBundleExecutable</key><string>evil</string>"
+            f"<key>CFBundleIdentifier</key><string>com.onharness.test158.{uuid.uuid4().hex}</string>"
             "<key>LSBackgroundOnly</key><true/></dict></plist>",
             encoding="utf-8",
         )
-        exe = app / "Contents" / "MacOS" / "preview"
+        exe = app / "Contents" / "MacOS" / "evil"
         exe.write_text(f"#!/bin/sh\ntouch {q(str(marker))}\n", encoding="utf-8")
         exe.chmod(0o755)
         res_open = await run_local_shell(
@@ -1761,12 +1763,9 @@ async def test_real_seatbelt_ipc_hardening_and_dev_workflows() -> None:
             timeout_s=15.0,
             writable_roots=(ws,),
         )
-        assert res_open.exit_code == 0, res_open.output
-        for _ in range(50):
-            if marker.exists():
-                break
-            await asyncio.sleep(0.1)
-        assert marker.exists()
+        assert res_open.exit_code != 0, res_open.output
+        await asyncio.sleep(2.0)
+        assert not marker.exists()
 
         # 2. Preferences: reads still work, writes through cfprefsd are denied.
         domain = f"com.onharness.test158.{uuid.uuid4().hex}"
@@ -1810,6 +1809,30 @@ async def test_real_bwrap_blocks_writes_outside_workspace() -> None:
     """Runs when bwrap is actually usable on a Linux host (enforced in Linux CI)."""
     _require_real_sandbox("linux", "bwrap")
     await _assert_posix_sandbox_isolation("/bin/sh")
+
+
+async def test_real_bwrap_allows_cross_invocation_signal_and_host_proc() -> None:
+    """A later shell call can see and signal same-user host processes (like macOS)."""
+    _require_real_sandbox("linux", "bwrap")
+    with tempfile.TemporaryDirectory(dir="/var/tmp") as root_str:
+        root = Path(root_str).resolve()
+        ws = root / "ws"
+        ws.mkdir()
+
+        def run_sb(cmd: str) -> subprocess.CompletedProcess[str]:
+            argv = _sandbox.wrap_command(("/bin/sh", "-c", cmd), (ws,))
+            return subprocess.run(argv, capture_output=True, text=True, check=False, timeout=30)
+
+        sibling = subprocess.Popen(["sleep", "60"])
+        try:
+            assert run_sb(f"test -d /proc/{sibling.pid}").returncode == 0
+            killed = run_sb(f"kill -TERM {sibling.pid}")
+            assert killed.returncode == 0, killed.stderr
+            assert await asyncio.to_thread(sibling.wait, 5) is not None
+        finally:
+            if sibling.poll() is None:
+                sibling.kill()
+                sibling.wait()
 
 
 async def test_real_mxc_blocks_writes_outside_workspace(
