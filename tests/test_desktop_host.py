@@ -384,6 +384,101 @@ async def test_model_picker_applies_to_the_session_that_opened_it(
             await host._shutdown()
 
 
+async def test_model_picker_dismiss_releases_modal_guard(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dismissing a model picker must not leave session navigation blocked."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    page = FakePage()
+    captured: dict[str, Any] = {}
+
+    def fake_picker(_palette, **kwargs):
+        captured.clear()
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr("on_desktop.host.build_model_picker_dialog", fake_picker)
+
+    async with Engine(data) as engine:
+        engine.save_connection(
+            contracts.ConnectionInput(name="c1", api_key="k", default_model="m1")
+        )
+        host = DesktopHost(
+            page,  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+            assert await host._open_session(ws)
+            first_entry = host.active
+            first_entry.promote()
+            first_id = first_entry.session.session_id
+            assert await host._open_session(ws)
+            second_entry = host.active
+            second_entry.promote()
+            second_id = second_entry.session.session_id
+
+            host.open_model_picker()
+            assert host._modal_dialog_open() is True
+            assert callable(captured.get("on_dismiss"))
+            captured["on_dismiss"]()
+            assert host._modal_dialog_open() is False
+
+            host.open_default_model_picker("c1")
+            assert host._modal_dialog_open() is True
+            assert callable(captured.get("on_dismiss"))
+            captured["on_dismiss"]()
+            assert host._modal_dialog_open() is False
+
+            host.switch_session(first_id)
+            assert host.active.session.session_id == first_id
+            host.switch_session(second_id)
+            assert host.active.session.session_id == second_id
+        finally:
+            await host._shutdown()
+
+
+async def test_project_registration_failure_keeps_session_visible(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Store failures while registering a project never hide the open conversation."""
+    from on_core._internal.loop.session_store import SessionStoreError
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+
+    async with Engine(data) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+
+            def fail_add_project(_path: str | Path) -> None:
+                raise SessionStoreError("store unavailable")
+
+            monkeypatch.setattr(engine, "add_project", fail_add_project)
+            await host._activate_workspace(ws)
+            entry = host.active
+            entry.promote()
+            snap = host._snapshot()
+            workspace = entry.session.snapshot().workspace
+            assert any(project.raw_path == workspace for project in snap.projects)
+            assert [tab.id for tab in snap.sessions] == [entry.session.session_id]
+        finally:
+            await host._shutdown()
+
+
 async def test_desktop_host_confirm_tool_resets_waiting_if_dialog_build_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1634,6 +1729,74 @@ async def test_app_runtime_reuses_single_engine_until_terminated(
     assert replacement is not first
     assert replacement.status().state == contracts.EngineState.CREATED
     await replacement.shutdown()
+
+
+async def test_new_page_startup_releases_previous_host_and_restores_sessions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second page registration must not reuse sessions started by the old page."""
+    from on_desktop import app as app_module
+    from on_desktop.state.transcript import Transcript
+    from on_desktop.state.transcript_codec import encode_transcript
+
+    class _RenderPage(FakePage):
+        def __init__(self) -> None:
+            super().__init__()
+            self.rendered_hosts: list[object] = []
+
+        def render(self, *_args: object, **kwargs: object) -> None:
+            self.rendered_hosts.append(kwargs.get("host"))
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    engine = Engine(data)
+    await engine.start()
+    session = engine.create_session(ws)
+    engine.save_session(
+        session,
+        {
+            "title": "Persisted",
+            "last_active_at": 1.0,
+            "transcript": encode_transcript(Transcript(items=[])),
+        },
+    )
+    session_id = session.session_id
+    await session.close()
+
+    captured: dict[str, Any] = {}
+
+    def fake_run(main_fn: Any, *, before_main: Any = None) -> None:
+        captured["app_main"] = main_fn
+
+    monkeypatch.setattr(app_module.ft, "run", fake_run)
+    monkeypatch.setattr(app_module, "_runtime_engine", engine)
+    monkeypatch.setattr(app_module, "_runtime_host", None)
+    monkeypatch.setattr(
+        app_module,
+        "_prepare_runtime",
+        lambda: (engine, data / "desktop.json", DesktopConfig()),
+    )
+    app_module.main()
+
+    page1 = _RenderPage()
+    await captured["app_main"](page1)
+    host1 = app_module._runtime_host
+    assert host1 is not None
+    assert session_id in host1._entries
+
+    page2 = _RenderPage()
+    await captured["app_main"](page2)
+    host2 = app_module._runtime_host
+    assert host2 is not None
+    assert host2 is not host1
+    assert page2.rendered_hosts == [host2]
+    assert session_id in host2._entries
+    assert not any("already started" in warning for warning in host2._startup_warnings)
+    assert app_module._runtime_engine is host2.engine
+    await host2.shutdown()
+    app_module._runtime_host = None
 
 
 async def test_remove_active_project_lands_on_unassociated_new_conversation(

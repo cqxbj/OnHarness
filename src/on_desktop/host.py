@@ -565,8 +565,17 @@ class DesktopHost:
             tabs.append(tab)
             sessions_by_key.setdefault(item_key, []).append(tab)
         projects: list[ProjectItem] = []
-        for project in self.engine.projects():
-            key = project.path
+        project_entries: list[tuple[str, bool]] = [
+            (project.path, project.exists) for project in self.engine.projects()
+        ]
+        known_project_keys = {key for key, _exists in project_entries}
+        # Keep live conversations visible even when their project could not be
+        # registered in the store (for example a corrupt project manifest).
+        for key in sessions_by_key:
+            if key not in known_project_keys:
+                project_entries.append((key, Path(key).is_dir()))
+                known_project_keys.add(key)
+        for key, exists in project_entries:
             ws_path = Path(key)
             proj_tabs = tuple(
                 sorted(
@@ -583,7 +592,7 @@ class DesktopHost:
                         any(t.active for t in proj_tabs)
                         or (bool(active_ws_key) and key == active_ws_key)
                     ),
-                    exists=project.exists,
+                    exists=exists,
                     sessions=proj_tabs,
                 )
             )
@@ -1325,7 +1334,7 @@ class DesktopHost:
         if opened:
             try:
                 self.engine.add_project(target)
-            except (OSError, ValueError) as exc:
+            except Exception as exc:  # noqa: BLE001 - store errors must not skip refresh
                 logger.warning("Could not register project %s: %s", target, exc)
         self._refresh()
 
@@ -1341,7 +1350,7 @@ class DesktopHost:
         if opened:
             try:
                 self.engine.add_project(workspace)
-            except (OSError, ValueError) as exc:
+            except Exception as exc:  # noqa: BLE001 - store errors must not skip refresh
                 logger.warning("Could not register project %s: %s", workspace, exc)
         self._refresh()
 
@@ -1974,6 +1983,7 @@ class DesktopHost:
             on_open_connections=open_connections,
             on_apply=apply_selection,
             on_close=lambda: slot.close(),
+            on_dismiss=lambda: slot.dismissed(),
         )
         slot.show(dialog)
 
@@ -2018,6 +2028,7 @@ class DesktopHost:
             on_list_models=lambda name, force: self.engine.list_models(name, force=force),
             on_apply=apply_default,
             on_close=lambda: slot.close(),
+            on_dismiss=lambda: slot.dismissed(),
             title=f"Default model · {conn.name}",
             confirm_label="Set default",
             show_tabs=False,
@@ -2701,6 +2712,10 @@ class DesktopHost:
 
     def quit(self) -> None:
         self._begin_shutdown()
+
+    async def shutdown(self) -> None:
+        """Close sessions, save stable state, release the engine, and destroy the window."""
+        await self._shutdown()
 
     def _on_window_event(self, event: ft.WindowEvent) -> None:
         if event.type == ft.WindowEventType.ENTER_FULL_SCREEN:

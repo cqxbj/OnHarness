@@ -285,6 +285,9 @@ def SettingsView(
     ft.use_effect(_sync_initial_panel, [initial_panel])
     show_work, set_show_work = ft.use_state(desktop.show_work)
     markdown, set_markdown = ft.use_state(desktop.markdown)
+    # Latest toggle values, updated synchronously so back-to-back switch events
+    # cannot persist a stale render-time value for the other option.
+    chat_options_ref = ft.use_ref({"show_work": show_work, "markdown": markdown})
     context_status, set_context_status, _clear_context_status = use_status(reset_key=panel)
     config_status, set_config_status, _clear_config_status = use_status(reset_key=panel)
     skills_status, set_skills_status, _clear_skills_status = use_status(reset_key=panel)
@@ -304,12 +307,30 @@ def SettingsView(
     fields.current = field_map
 
     def set_show_work_option(value: bool) -> None:
+        options = dict(chat_options_ref.current or {})
+        options["show_work"] = value
+        chat_options_ref.current = options
         set_show_work(value)
-        on_chat_options(replace(desktop, show_work=value, markdown=markdown))
+        on_chat_options(
+            replace(
+                desktop,
+                show_work=bool(options["show_work"]),
+                markdown=bool(options["markdown"]),
+            )
+        )
 
     def set_markdown_option(value: bool) -> None:
+        options = dict(chat_options_ref.current or {})
+        options["markdown"] = value
+        chat_options_ref.current = options
         set_markdown(value)
-        on_chat_options(replace(desktop, show_work=show_work, markdown=value))
+        on_chat_options(
+            replace(
+                desktop,
+                show_work=bool(options["show_work"]),
+                markdown=bool(options["markdown"]),
+            )
+        )
 
     def save_context() -> None:
         if not 1 <= compact_percent <= compact_max:

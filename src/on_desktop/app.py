@@ -409,6 +409,7 @@ def App(host: DesktopHost):
 # App-level singleton: one Engine per running desktop process. Engine is
 # terminal after shutdown(), so a later page/startup gets a fresh instance.
 _runtime_engine: Engine | None = None
+_runtime_host: DesktopHost | None = None
 
 
 def _get_runtime_engine() -> Engine:
@@ -419,6 +420,36 @@ def _get_runtime_engine() -> Engine:
     ):
         _runtime_engine = Engine()
     return _runtime_engine
+
+
+async def _restart_runtime_engine(engine: Engine) -> Engine:
+    """Release a previous page's host and return a clean engine for a new page.
+
+    A live session is bound to the handlers of the page that started it, so a
+    second page registration (for example a client reconnect) cannot reuse the
+    previous engine's started sessions. Shut the old host down so sessions are
+    saved, then build a fresh engine over the same data directory; the new page
+    restores sessions from disk.
+    """
+    global _runtime_engine, _runtime_host
+    previous_host = _runtime_host
+    _runtime_host = None
+    if previous_host is not None:
+        try:
+            await previous_host.shutdown()
+        except BaseException:  # noqa: BLE001 - the new page must still start
+            pass
+    state = engine.status().state
+    if state != contracts.EngineState.RUNNING and previous_host is None:
+        return engine
+    if state == contracts.EngineState.RUNNING:
+        try:
+            await engine.shutdown()
+        except BaseException:  # noqa: BLE001 - best-effort release
+            pass
+    replacement = Engine(engine.config_dir)
+    _runtime_engine = replacement
+    return replacement
 
 
 def _prepare_runtime() -> tuple[Engine, Path, DesktopConfig]:
@@ -435,6 +466,7 @@ async def _startup(
     desktop_config: DesktopConfig,
 ) -> None:
     """Start the engine, restore stable sessions, and mount/render the host."""
+    global _runtime_host
     # Restore the last stable sessions on startup (and on a page
     # reconnect); the host opens a fresh conversation when nothing is
     # restorable. Restore policy lives in .restore, lifecycle in .host.
@@ -455,6 +487,7 @@ async def _startup(
     )
     await host.mount()
     page.render(App, host=host)
+    _runtime_host = host
 
 
 async def _shutdown_failed_startup(page: ft.Page, engine: Engine) -> None:
@@ -484,6 +517,10 @@ def main() -> None:
 
     async def app_main(page: ft.Page) -> None:
         engine, desktop_path, desktop_config = boot_state.pop(id(page), None) or _prepare_runtime()
+        had_host = _runtime_host is not None
+        engine = await _restart_runtime_engine(engine)
+        if had_host:
+            desktop_config = load_desktop_config(desktop_path)
         try:
             await _startup(page, engine, desktop_path, desktop_config)
         except BaseException:

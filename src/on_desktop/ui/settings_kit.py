@@ -45,8 +45,13 @@ def use_status(
     def clear() -> None:
         set_status(empty_status())
 
-    if reset_key is not None:
-        ft.use_effect(clear, [reset_key])
+    def reset_on_key_change() -> None:
+        if reset_key is not None:
+            clear()
+
+    # Always call the hook so hook order stays stable even when a caller
+    # switches between an unkeyed and keyed status instance.
+    ft.use_effect(reset_on_key_change, [reset_key])
     return status, set_status, clear
 
 

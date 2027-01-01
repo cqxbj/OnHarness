@@ -298,6 +298,7 @@ def build_model_picker_dialog(
     on_open_connections: Callable[[], None] | None = None,
     on_apply: Callable[[str, str, int | None], None],
     on_close: Callable[[], None],
+    on_dismiss: Callable[[], None] | None = None,
     title: str = "Choose model",
     confirm_label: str = "Use model",
     show_tabs: bool = True,
@@ -679,12 +680,15 @@ def build_model_picker_dialog(
         on_close()
 
     def _dismiss() -> None:
-        # Flet already removed the dismissed dialog; only stop pending updates.
+        # Flet already removed the dismissed dialog; stop pending updates and
+        # let the host release any modal guard it tracks for this slot.
         if state["closed"]:
             return
         state["closed"] = True
         state["req_id"] += 1
         state["usage_req_id"] += 1
+        if on_dismiss is not None:
+            on_dismiss()
 
     def _default_ctx_for(opt_id: str, reported_ctx: int | None) -> int:
         """Restore the active session's window when re-selecting the active model."""
