@@ -20,23 +20,24 @@ _PROBE_TIMEOUT_S = 3.0
 _FIXED_SANDBOX_EXEC = Path("/usr/bin/sandbox-exec")
 _FIXED_TRUE = Path("/usr/bin/true")
 
-# Issue #158: ``(allow default)`` alone leaves IPC paths that let a sandboxed
-# process delegate work to unsandboxed host services. Deny the ones that turn
-# into writes or code execution outside the workspace:
-# - lsopen: LaunchServices ``open`` of an app bundle runs it unsandboxed.
+# Issue #158 IPC hardening, scoped to host services that normal development
+# does not need and that let a sandboxed process act outside the workspace:
 # - appleevent-send: scripting other apps (e.g. Terminal ``do script``).
 # - user-preference-write: cfprefsd writes ~/Library/Preferences on our behalf.
 # - job-creation: launchd job submission (launchd already refuses sandboxed
 #   callers; kept as defense in depth).
-# - signal: only processes in this same sandbox (the command and its children)
-#   may be signalled, so job control and ``terminate()`` keep working.
+#
+# Deliberately allowed for development workflows:
+# - lsopen: ``open``/LaunchServices (preview pages, open files/apps) must work;
+#   this also allows LaunchServices to launch a workspace app bundle outside
+#   the sandbox, an accepted trade-off for this cooperative harness.
+# - signal: each shell call is its own Sandbox instance, so same-sandbox
+#   signalling stopped dev commands from killing processes started by earlier
+#   shell calls; signalling other same-user processes is allowed again.
 _IPC_HARDENING: tuple[str, ...] = (
-    "(deny lsopen)",
     "(deny appleevent-send)",
     "(deny user-preference-write)",
     "(deny job-creation)",
-    "(deny signal)",
-    "(allow signal (target same-sandbox))",
 )
 
 # Probe with the same hardening rules the real profile uses so a macOS release
