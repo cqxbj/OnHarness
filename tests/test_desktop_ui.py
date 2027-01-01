@@ -536,6 +536,21 @@ def test_markdown_links_never_auto_follow_and_route_to_callback() -> None:
     assert no_callback.on_tap_link is None
 
 
+def test_flet_theme_uses_palette_text_color_for_desktop_markdown() -> None:
+    """Desktop Markdown code blocks inherit this default text color."""
+    from on_desktop.ui.theme import build_flet_theme, build_palette
+
+    for brightness in ("light", "dark"):
+        palette = build_palette(brightness)
+        theme = build_flet_theme(palette)
+        assert theme.text_theme is not None
+        assert theme.text_theme.body_medium is not None
+        assert theme.text_theme.body_medium.color == palette.text
+        assert theme.primary_text_theme is not None
+        assert theme.primary_text_theme.body_medium is not None
+        assert theme.primary_text_theme.body_medium.color == palette.text
+
+
 def test_workspace_confirm_dialog_renders_modify_warning_and_actions() -> None:
     from on_desktop.ui.dialogs import (
         build_new_project_dialog,
