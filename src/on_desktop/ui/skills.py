@@ -136,7 +136,7 @@ def SkillsPanel(
             description="Instruction packs loaded on demand.",
             actions=actions,
             notice=(
-                (status_text, palette.red if status_error else palette.green)
+                (status_text, palette.red if status_error else palette.accent)
                 if status_text
                 else None
             ),

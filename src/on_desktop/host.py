@@ -534,35 +534,6 @@ class DesktopHost:
             font_size=normalize_font_size(self.desktop_config.font_size),
         )
 
-    def _save_active_workspace(
-        self,
-        workspace: str | None,
-        *,
-        entry: SessionEntry | None = None,
-    ) -> bool:
-        """Persist only the last focused workspace tab in ``desktop.json``.
-
-        Project registry ownership lives in the core per-project store.
-        Mutates ``self.desktop_config`` only after the atomic write succeeds.
-        """
-        updated = replace(self.desktop_config, workspace=workspace)
-        try:
-            save_desktop_config(self.desktop_path, updated)
-        except OSError as exc:
-            logger.warning("Could not save desktop config %s: %s", self.desktop_path, exc)
-            target_entry = entry if entry is not None else self._entries.get(self._active_id)
-            if target_entry is not None and not target_entry.closing:
-                self._event(
-                    target_entry,
-                    add_note,
-                    f"Could not save desktop settings: {exc}",
-                )
-            return False
-        self.desktop_config = updated
-        if self._set_desktop is not None:
-            self._set_desktop(self.desktop_config)
-        return True
-
     def _snapshot(self) -> UiState:
         entry = self._entries.get(self._active_id)
         view = entry.session.snapshot() if entry is not None else None
@@ -1353,16 +1324,13 @@ class DesktopHost:
             return
         if opened:
             try:
-                key = self.engine.add_project(target).path
+                self.engine.add_project(target)
             except (OSError, ValueError) as exc:
                 logger.warning("Could not register project %s: %s", target, exc)
-                key = str(target.resolve()) if target.exists() else str(target)
-            if self.desktop_config.workspace != key:
-                self._save_active_workspace(key)
         self._refresh()
 
     async def _activate_workspace(self, workspace: Path) -> None:
-        """Open a fresh draft session in ``workspace`` and remember it."""
+        """Open a fresh draft session in ``workspace``."""
         if self._closing:
             return
         if self._page != Page.CHAT:
@@ -1372,11 +1340,9 @@ class DesktopHost:
             return
         if opened:
             try:
-                key = self.engine.add_project(workspace).path
+                self.engine.add_project(workspace)
             except (OSError, ValueError) as exc:
                 logger.warning("Could not register project %s: %s", workspace, exc)
-                key = str(workspace.resolve()) if workspace.exists() else str(workspace)
-            self._save_active_workspace(key)
         self._refresh()
 
     def open_project_folder(self, path: str | Path) -> None:
@@ -1492,7 +1458,6 @@ class DesktopHost:
         if any(item.has_live_work() for _, item in matching):
             return
 
-        remaining = [p.path for p in self.engine.projects() if p.path != target]
         matching_ids = {sid for sid, _ in matching}
         # Claim every entry before awaiting cleanup so a concurrent delete or
         # newly submitted prompt cannot interleave with project removal.
@@ -1521,15 +1486,6 @@ class DesktopHost:
         except Exception as exc:  # noqa: BLE001 - report store failure without crashing UI
             self._note_active_failure("Could not remove project", exc)
 
-        saved_ws = self.desktop_config.workspace
-        next_saved_ws = (
-            remaining[0]
-            if remaining
-            else None
-            if saved_ws is None or self._project_key(saved_ws) == target
-            else saved_ws
-        )
-        self._save_active_workspace(next_saved_ws)
         self._refresh()
 
     async def _confirm_workspace_access(self, workspace: Path) -> bool:
@@ -2467,7 +2423,7 @@ class DesktopHost:
                 memory_id=memory_id,
                 workspaces=self._memory_workspaces(),
             ),
-            success="Saved",
+            success="Memory saved",
             failure_prefix="Save failed",
         )
 
@@ -2478,7 +2434,7 @@ class DesktopHost:
                 memory_id,
                 workspaces=self._memory_workspaces(),
             ),
-            success="Deleted",
+            success="Memory deleted",
             failure_prefix="Delete failed",
         )
 
@@ -2486,7 +2442,7 @@ class DesktopHost:
         """Re-read memory records from disk and refresh the UI snapshot."""
         return self._run_settings_action(
             lambda: self.engine.reload_memories(workspaces=self._memory_workspaces()),
-            success="Refreshed",
+            success="Memories refreshed",
             failure_prefix="Refresh failed",
             returns_warnings=True,
         )
@@ -2504,7 +2460,7 @@ class DesktopHost:
                 existing_name=existing_name,
                 set_default=set_default,
             ),
-            success="Saved",
+            success="Connection saved",
             failure_prefix="Save failed",
         )
 
@@ -2520,7 +2476,7 @@ class DesktopHost:
         """Delete one saved connection; returns a (message, error) status."""
         return self._run_settings_action(
             lambda: self.engine.delete_connection(connection_name),
-            success="Deleted",
+            success="Connection deleted",
             failure_prefix="Delete failed",
         )
 
@@ -2528,7 +2484,7 @@ class DesktopHost:
         """Mark one saved connection as the default; returns a status tuple."""
         return self._run_settings_action(
             lambda: self.engine.set_default_connection(connection_name),
-            success="Saved",
+            success="Default connection updated",
             failure_prefix="Update failed",
         )
 
@@ -2563,7 +2519,7 @@ class DesktopHost:
         )
         return self._run_settings_action(
             lambda: self.engine.reload_skills(workspace),
-            success="Refreshed",
+            success="Skills refreshed",
             closed_message="Skills are not available",
             failure_prefix="Refresh failed",
             returns_warnings=True,
@@ -2598,23 +2554,23 @@ class DesktopHost:
     ) -> tuple[str, bool]:
         return await self._run_mcp_action(
             lambda: self.engine.save_mcp_server(server, existing_name=existing_name),
-            "Saved and connected",
+            "MCP server saved and connected",
         )
 
     async def set_mcp_server_enabled(self, server_name: str, enabled: bool) -> tuple[str, bool]:
         return await self._run_mcp_action(
             lambda: self.engine.set_mcp_server_enabled(server_name, enabled),
-            "Saved and connected",
+            "MCP server updated",
         )
 
     async def delete_mcp_server(self, server_name: str) -> tuple[str, bool]:
         return await self._run_mcp_action(
             lambda: self.engine.delete_mcp_server(server_name),
-            "Saved and connected",
+            "MCP server deleted",
         )
 
     async def reload_mcp(self) -> tuple[str, bool]:
-        return await self._run_mcp_action(self.engine.reload_mcp, "Reloaded")
+        return await self._run_mcp_action(self.engine.reload_mcp, "MCP servers reloaded")
 
     # -- permissions settings callbacks ----------------------------------
 
@@ -2624,21 +2580,21 @@ class DesktopHost:
     ) -> tuple[str, bool]:
         return self._run_settings_action(
             lambda: self.engine.save_permissions(shell_rules),
-            success="Saved",
+            success="Permissions saved",
             closed_message="Permissions are not available",
         )
 
     def reset_permissions(self) -> tuple[str, bool]:
         return self._run_settings_action(
             self.engine.reset_permissions,
-            success="Reset to defaults",
+            success="Defaults restored",
             closed_message="Permissions are not available",
         )
 
     def reload_permissions(self) -> tuple[str, bool]:
         return self._run_settings_action(
             self.engine.reload_permissions,
-            success="Reloaded",
+            success="Permissions reloaded",
             closed_message="Permissions are not available",
             returns_warnings=True,
         )

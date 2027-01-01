@@ -170,15 +170,10 @@ def build_tool_detail_dialog(
     on_close: Callable[[], None],
 ) -> ft.AlertDialog:
     """Build the modal that shows a tool card's complete content."""
-    body = ft.Container(
-        width=720,
-        content=ft.Column(
-            [content],
-            spacing=0,
-            tight=True,
-            scroll=ft.ScrollMode.AUTO,
-        ),
-    )
+    # Let AlertDialog's own scrollable wrapper size the dialog to its content
+    # (capped by the viewport). A scrollable inner Column expands to the full
+    # available dialog height even for short tool results.
+    body = ft.Container(width=720, content=content)
     return _modal_dialog(
         palette,
         title=title,
@@ -186,6 +181,7 @@ def build_tool_detail_dialog(
         content=body,
         actions=[_outlined_button(palette, "Close", lambda _e: on_close(), subtle=True)],
         on_dismiss=lambda _e: None,
+        scrollable=True,
     )
 
 

@@ -16,7 +16,7 @@ from typing import Any
 from uuid import uuid4
 
 DESKTOP_CONFIG_NAME = "desktop.json"
-TOOL_RESULT_PREVIEW_CHARS_DEFAULT = 500
+TOOL_RESULT_PREVIEW_CHARS = 600
 MIN_WINDOW_SIZE = 640
 
 # Defaults mirror on_desktop.ui.theme; duplicated so config (data layer) stays
@@ -50,10 +50,8 @@ class DesktopConfig:
     font_size: str = DEFAULT_FONT_SIZE
     markdown: bool = True
     show_work: bool = True
-    tool_result_preview_chars: int = TOOL_RESULT_PREVIEW_CHARS_DEFAULT
     window_width: int = 1200
     window_height: int = 1000
-    workspace: str | None = None
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> "DesktopConfig":
@@ -78,10 +76,6 @@ class DesktopConfig:
             if isinstance(value, bool):
                 values[key] = value
 
-        preview_chars = _positive_int(data.get("tool_result_preview_chars"))
-        if preview_chars is not None:
-            values["tool_result_preview_chars"] = preview_chars
-
         width = _positive_int(data.get("window_width"))
         if width is not None and width >= MIN_WINDOW_SIZE:
             values["window_width"] = width
@@ -89,10 +83,6 @@ class DesktopConfig:
         height = _positive_int(data.get("window_height"))
         if height is not None and height >= MIN_WINDOW_SIZE:
             values["window_height"] = height
-
-        workspace = data.get("workspace")
-        if isinstance(workspace, str) and workspace.strip():
-            values["workspace"] = workspace.strip()
 
         return cls(**values)
 
@@ -103,10 +93,8 @@ class DesktopConfig:
             "font_size": self.font_size,
             "markdown": self.markdown,
             "show_work": self.show_work,
-            "tool_result_preview_chars": self.tool_result_preview_chars,
             "window_width": self.window_width,
             "window_height": self.window_height,
-            "workspace": self.workspace,
         }
 
 

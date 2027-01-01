@@ -348,7 +348,7 @@ async def test_desktop_host_tasks_event_clear_and_remove_project(tmp_path: Path)
         host = DesktopHost(
             page,  # type: ignore[arg-type]
             engine,
-            DesktopConfig(workspace=str(ws)),
+            DesktopConfig(),
             tmp_path / "data" / "desktop.json",
             persist=False,
         )

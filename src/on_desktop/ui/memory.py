@@ -26,6 +26,7 @@ from .settings_kit import (
     status_line,
     subtle_tag,
     text_field,
+    use_status,
 )
 from .theme import (
     DISPLAY_FONT,
@@ -37,7 +38,6 @@ from .theme import (
 from .widgets import (
     action_button,
     compact_toggle,
-    empty_status,
     icon_action_button,
     pill_tabs,
 )
@@ -281,7 +281,7 @@ def MemoryPanel(
     scope_val, set_scope_val = ft.use_state("user")
     project_val, set_project_val = ft.use_state("")
     form_nonce, set_form_nonce = ft.use_state(0)
-    status, set_status = ft.use_state(empty_status)
+    status, set_status, clear_status = use_status()
     query, set_query = ft.use_state("")
     kind_filter, set_kind_filter = ft.use_state("all")
     scope_filter, set_scope_filter = ft.use_state("all")
@@ -304,7 +304,7 @@ def MemoryPanel(
         set_scope_val("user")
         set_project_val(projects[0] if projects else "")
         set_form_nonce(lambda n: n + 1)
-        set_status(empty_status())
+        clear_status()
         set_confirm_delete("")
 
     def open_edit(item: Any) -> None:
@@ -317,7 +317,7 @@ def MemoryPanel(
         set_scope_val(_scope_of(item))
         set_project_val(_project_of(item))
         set_form_nonce(lambda n: n + 1)
-        set_status(empty_status())
+        clear_status()
         set_confirm_delete("")
 
     def choose_scope(scope: str) -> None:
@@ -327,7 +327,7 @@ def MemoryPanel(
 
     def cancel_edit(_e: object = None) -> None:
         set_editing(None)
-        set_status(empty_status())
+        clear_status()
 
     def handle_refresh(_e: object = None) -> None:
         if on_refresh is None:
@@ -468,7 +468,7 @@ def MemoryPanel(
     ]
     header_notice: tuple[str, str] | None = None
     if status_text and editing is None:
-        header_notice = (status_text, palette.red if status_error else palette.green)
+        header_notice = (status_text, palette.red if status_error else palette.accent)
     body: list[ft.Control] = [
         panel_header(
             palette,

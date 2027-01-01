@@ -17,6 +17,7 @@ from on_core import Engine, contracts
 
 from .config import (
     DESKTOP_CONFIG_NAME,
+    TOOL_RESULT_PREVIEW_CHARS,
     DesktopConfig,
     load_desktop_config,
 )
@@ -240,7 +241,7 @@ def App(host: DesktopHost):
             key=f"transcript-{ui.active_session_id}",  # pyright: ignore[reportCallIssue]
             content_width=content_width,
             markdown=desktop.markdown,
-            preview_chars=desktop.tool_result_preview_chars,
+            preview_chars=TOOL_RESULT_PREVIEW_CHARS,
             workspace_name=ui.workspace_name,
             has_projects=bool(ui.projects),
             on_prompt=host.fill_composer,

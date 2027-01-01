@@ -643,6 +643,31 @@ _DISCONNECT_ERRORS: tuple[type[BaseException], ...] = (
 _CONNECTION_CLOSED_CODE = getattr(mcp_types, "CONNECTION_CLOSED", -32000)
 
 
+def _flatten_exception_group(exc: BaseException) -> list[BaseException]:
+    """Flatten nested ``ExceptionGroup`` trees into their leaf exceptions."""
+    if isinstance(exc, BaseExceptionGroup):
+        leaves: list[BaseException] = []
+        for sub in exc.exceptions:
+            leaves.extend(_flatten_exception_group(sub))
+        return leaves
+    return [exc]
+
+
+def _format_exception_detail(exc: BaseException) -> str:
+    """Format an exception (unwrapping task-group wrappers) for the UI."""
+    messages: list[str] = []
+    for leaf in _flatten_exception_group(exc):
+        text = str(leaf).strip()
+        detail = f"{type(leaf).__name__}: {text}" if text else type(leaf).__name__
+        if detail not in messages:
+            messages.append(detail)
+    if not messages:
+        return type(exc).__name__
+    if len(messages) <= 2:
+        return "; ".join(messages)
+    return f"{messages[0]}; {messages[1]} (+{len(messages) - 2} more)"
+
+
 def _is_disconnect_error(exc: BaseException) -> bool:
     """Return True when ``exc`` indicates a dead or dropped MCP transport."""
     if isinstance(exc, _DISCONNECT_ERRORS):
@@ -841,8 +866,8 @@ class _ServerConnection:
                 self._ready.set()
             raise
         except Exception as exc:  # noqa: BLE001 - isolate bad server from app
-            # Surface the exception plus the tail of stdio stderr (last line).
-            detail = f"{type(exc).__name__}: {exc}"
+            # Surface the leaf cause plus the tail of stdio stderr (last line).
+            detail = _format_exception_detail(exc)
             if errlog is not None and not errlog.closed:
                 try:
                     errlog.flush()
@@ -864,7 +889,7 @@ class _ServerConnection:
             if self._retired or self._session is not session:
                 return
             self.state = McpServerState.ERROR
-            self.error = f"{type(exc).__name__}: {exc}"
+            self.error = _format_exception_detail(exc)
             await self.close()
 
     async def call_tool(self, tool_name: str, arguments: dict[str, object]) -> str:
@@ -900,7 +925,7 @@ class _ServerConnection:
                         continue
                 return (
                     f"Error: MCP server '{self.config.name}' tool '{tool_name}' "
-                    f"failed: {type(exc).__name__}: {exc}"
+                    f"failed: {_format_exception_detail(exc)}"
                 )
             return _format_call_result(result)
         reason = self.error or self.state

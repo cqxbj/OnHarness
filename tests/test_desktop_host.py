@@ -522,7 +522,7 @@ async def test_desktop_host_loads_user_skills_without_active_project(
             )
             msg, is_error = host.refresh_skills()
             assert not is_error
-            assert msg == "Refreshed"
+            assert msg == "Skills refreshed"
             assert [s.name for s in pushed[-1].skills] == ["demo-skill", "second-skill"]
         finally:
             await host._shutdown()
@@ -1123,6 +1123,25 @@ def test_fixed_platform_typography_and_legacy_font_family_ignored() -> None:
     assert theme.text_theme.body_medium is not None
     assert theme.text_theme.body_medium.font_family == UI_FONT
     assert theme.text_theme.body_medium.font_family_fallback == UI_FONT_FALLBACK
+
+
+def test_tool_result_preview_is_fixed_and_not_persisted() -> None:
+    from on_desktop.config import TOOL_RESULT_PREVIEW_CHARS
+
+    assert TOOL_RESULT_PREVIEW_CHARS == 600
+    cfg = DesktopConfig.from_mapping(
+        {
+            "tool_result_preview_chars": 500,
+            "workspace": "/Users/example/project",
+            "markdown": False,
+        }
+    )
+    assert not hasattr(cfg, "tool_result_preview_chars")
+    assert not hasattr(cfg, "workspace")
+    assert cfg.markdown is False
+    mapping = cfg.to_mapping()
+    assert "tool_result_preview_chars" not in mapping
+    assert "workspace" not in mapping
 
 
 async def test_desktop_host_build_mode_gated_by_sandbox(

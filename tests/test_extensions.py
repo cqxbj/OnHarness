@@ -755,6 +755,22 @@ async def test_stdio_server_connection_does_not_leak_ambient_secrets(
         await conn2.close()
 
 
+def test_mcp_exception_detail_unwraps_task_group() -> None:
+    import httpx2
+
+    from on_core._internal.actions import mcp as mcp_mod
+
+    leaf = httpx2.ConnectError("All connection attempts failed")
+    grouped = ExceptionGroup(
+        "unhandled errors in a TaskGroup",
+        [ExceptionGroup("nested task group", [leaf])],
+    )
+    detail = mcp_mod._format_exception_detail(grouped)
+    assert "ExceptionGroup" not in detail
+    assert "ConnectError" in detail
+    assert "All connection attempts failed" in detail
+
+
 async def test_mcp_connection_cancel_and_timeout_cleanup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

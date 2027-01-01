@@ -75,32 +75,26 @@ def _NewSessionButton(palette: Palette, on_click: Callable[[], None]):
 
 
 @ft.component
-def _TopBarMenu(palette: Palette, items: list[ft.PopupMenuItem]):
-    """Subtle icon-only menu trigger in the top bar."""
+def _SettingsButton(palette: Palette, on_click: Callable[[], None]):
+    """Compact 28x28 settings button in the top bar."""
     hovered, hover = _use_hover()
-    return ft.PopupMenuButton(
-        content=ft.Container(
-            data="topbar-more",
-            width=28,
-            height=28,
-            border_radius=RADIUS_CONTROL,
-            alignment=ft.Alignment.CENTER,
-            bgcolor=palette.surface_hover if hovered else "transparent",
-            animate=HOVER_ANIM,
-            on_hover=hover,
-            content=ft.Icon(
-                ft.Icons.MORE_VERT_ROUNDED,
-                size=20,
-                color=palette.text if hovered else palette.text_secondary,
-            ),
+    return ft.Container(
+        data="topbar-settings",
+        width=28,
+        height=28,
+        border_radius=RADIUS_CONTROL,
+        alignment=ft.Alignment.CENTER,
+        bgcolor=palette.surface_hover if hovered else "transparent",
+        animate=HOVER_ANIM,
+        content=ft.Icon(
+            ft.Icons.SETTINGS_ROUNDED if hovered else ft.Icons.SETTINGS_OUTLINED,
+            size=17,
+            color=palette.text if hovered else palette.text_secondary,
         ),
-        bgcolor=(palette.surface_raised if palette.is_dark else palette.surface),
-        elevation=4,
-        padding=0,
-        menu_position=ft.PopupMenuPosition.UNDER,
-        shape=ft.RoundedRectangleBorder(radius=10),
-        tooltip="Menu · Settings",
-        items=items,
+        tooltip="Settings",
+        ink=True,
+        on_hover=hover,
+        on_click=lambda _e: on_click(),
     )
 
 
@@ -134,37 +128,11 @@ def TopBarView(
         if show_expand and on_toggle_sidebar is not None
         else ft.Container(width=28)
     )
-    menu_items: list[ft.PopupMenuItem] = []
-    if on_open_settings is not None:
-        menu_items.append(
-            ft.PopupMenuItem(
-                height=34,
-                on_click=lambda _e: on_open_settings(),
-                content=ft.Row(
-                    [
-                        ft.Icon(
-                            ft.Icons.SETTINGS_OUTLINED,
-                            size=15,
-                            color=palette.text_secondary,
-                        ),
-                        ft.Text(
-                            "Settings",
-                            size=palette.fs(12),
-                            weight=ft.FontWeight.W_500,
-                            color=palette.text,
-                        ),
-                    ],
-                    spacing=8,
-                    tight=True,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
-            )
-        )
     trailing_controls: list[ft.Control] = []
     if on_new_session is not None:
         trailing_controls.append(_NewSessionButton(palette, on_new_session))
-    if menu_items:
-        trailing_controls.append(_TopBarMenu(palette, menu_items))
+    if on_open_settings is not None:
+        trailing_controls.append(_SettingsButton(palette, on_open_settings))
     trailing_slot: ft.Control = (
         ft.Container(
             padding=ft.Padding.only(right=20),

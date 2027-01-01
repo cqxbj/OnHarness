@@ -24,6 +24,7 @@ from .settings_kit import (
     status_line,
     subtle_tag,
     text_field,
+    use_status,
 )
 from .theme import (
     DISPLAY_FONT,
@@ -34,7 +35,6 @@ from .theme import (
 )
 from .widgets import (
     action_button,
-    empty_status,
     icon_action_button,
     pill_tabs,
     setting_switch,
@@ -129,7 +129,7 @@ def McpPanel(
     enabled_val, set_enabled_val = ft.use_state(False)
     advanced_open, set_advanced_open = ft.use_state(False)
     working, set_working = ft.use_state(False)
-    status, set_status = ft.use_state(empty_status)
+    status, set_status, clear_status = use_status()
 
     # Form values live in a ref (not use_state) so typing never triggers a
     # component re-render (protecting IME composition and cursor position),
@@ -193,7 +193,7 @@ def McpPanel(
         set_advanced_open(False)
         seed_draft(None)
         set_form_nonce(lambda n: n + 1)
-        set_status(empty_status())
+        clear_status()
 
     def open_edit(srv: Any) -> None:
         set_editing_target(str(srv.name))
@@ -203,11 +203,11 @@ def McpPanel(
         set_advanced_open(has_extra)
         seed_draft(srv)
         set_form_nonce(lambda n: n + 1)
-        set_status(empty_status())
+        clear_status()
 
     def cancel_edit(_e: object = None) -> None:
         set_editing_target(None)
-        set_status(empty_status())
+        clear_status()
 
     async def handle_reload(_e: object = None) -> None:
         if on_reload is None or working:
@@ -345,7 +345,7 @@ def McpPanel(
             palette.yellow,
         )
     elif status_text and editing_target is None:
-        notice = (status_text, palette.red if status_error else palette.green)
+        notice = (status_text, palette.red if status_error else palette.accent)
 
     body: list[ft.Control] = [
         panel_header(
@@ -640,7 +640,7 @@ def McpPanel(
                         status_line(
                             palette,
                             status_text,
-                            color=palette.red if status_error else palette.green,
+                            color=palette.red if status_error else palette.accent,
                         )
                         if status_text
                         else None

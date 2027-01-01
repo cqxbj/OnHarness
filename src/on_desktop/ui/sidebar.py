@@ -180,8 +180,8 @@ def SessionRow(
         [
             ft.Text(
                 tab.title,
-                size=palette.fs(12.5),
-                weight=ft.FontWeight.W_600 if tab.active else ft.FontWeight.W_500,
+                size=palette.fs(11.5),
+                weight=ft.FontWeight.W_500 if tab.active else ft.FontWeight.W_400,
                 color=palette.text if (tab.active or hovered) else palette.text_secondary,
                 max_lines=1,
                 overflow=ft.TextOverflow.ELLIPSIS,
@@ -241,11 +241,7 @@ def ProjectHeader(
         leading_icon = ft.Icon(
             ft.Icons.KEYBOARD_ARROW_RIGHT_ROUNDED,
             size=16,
-            color=(
-                palette.accent
-                if header_hovered
-                else (palette.text_secondary if active else palette.text_tertiary)
-            ),
+            color=palette.accent,
         )
     elif count > 0 and header_hovered:
         leading_icon = ft.Icon(
@@ -258,12 +254,8 @@ def ProjectHeader(
             ft.Icons.FOLDER_OFF_OUTLINED
             if not exists
             else (ft.Icons.FOLDER_ROUNDED if active else ft.Icons.FOLDER_OUTLINED),
-            size=14,
-            color=(
-                palette.text_tertiary
-                if not exists
-                else (palette.accent if (active or header_hovered) else palette.text_tertiary)
-            ),
+            size=15,
+            color=(palette.text_tertiary if not exists else palette.accent),
             tooltip="Project folder not found" if not exists else None,
         )
 
@@ -276,7 +268,8 @@ def ProjectHeader(
         ),
         ft.Text(
             name,
-            size=palette.fs(13),
+            # Project headers are one step above conversation rows.
+            size=palette.fs(14),
             weight=ft.FontWeight.W_600,
             color=(
                 palette.accent
