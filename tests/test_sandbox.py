@@ -1248,7 +1248,7 @@ async def test_parallel_authorization_stress_and_mid_burst_sandbox_drop(
     session = FakeSession()
     confirm_count = 0
 
-    async def on_confirm(name, args, reason, stage, rule_id, path_args):
+    async def on_confirm(name, args, reason, stage, rule_id):
         nonlocal confirm_count
         confirm_count += 1
         await asyncio.sleep(0.005)

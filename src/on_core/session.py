@@ -35,7 +35,7 @@ def _adapt_confirm(
     ),
 ) -> (
     Callable[
-        [str, dict[str, object], str, str, str, tuple[str, ...]],
+        [str, dict[str, object], str, str, str],
         Awaitable[bool | str],
     ]
     | None
@@ -50,7 +50,6 @@ def _adapt_confirm(
         reason: str,
         stage: str,
         rule_id: str,
-        path_args: tuple[str, ...] = (),
     ) -> bool | str:
         request = contracts.ConfirmRequest(
             tool_name=name,
@@ -58,7 +57,6 @@ def _adapt_confirm(
             reason=reason,
             stage=stage,
             rule_id=rule_id,
-            path_args=path_args,
         )
         return await handler(request)
 
@@ -312,7 +310,7 @@ class Session:
             raise RuntimeError("Session is already started")
         confirm_adapter = _adapt_confirm(on_confirm)
         confirm_fallback = (
-            (lambda name, args: confirm_adapter(name, args, "", "", "", ()))
+            (lambda name, args: confirm_adapter(name, args, "", "", ""))
             if confirm_adapter is not None
             else None
         )

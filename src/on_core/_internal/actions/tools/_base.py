@@ -100,8 +100,6 @@ class Tool:
     requires_web: bool = False
     # Model-facing output cap applied by tool dispatch.
     max_output_chars: int = MAX_OUTPUT_CHARS
-    # Argument names that must be absolute paths (checked by validation & policy).
-    path_args: tuple[str, ...] = ()
     # Allowed execution modes (first element is the default). A single entry
     # fixes the mode without exposing a ``mode`` argument; multiple entries let
     # the model pass ``mode`` and are validated centrally by tool dispatch.
@@ -123,15 +121,15 @@ def spill_file_path(outputs_dir: Path, token: str | None = None) -> Path:
 
 
 def absolute_path(path: str) -> Path:
-    """Return an absolute path; tools never join paths against a root.
+    """Validate and return an absolute path; tools never resolve against process cwd.
 
-    The session's pre_tool_use path policy validates declared path arguments
-    as-is before the tool runs. A relative value here means that step did not
-    run, so fail loudly instead of resolving against the process working
-    directory.
+    Path validation and containment belong to each tool implementation, so this
+    helper rejects non-string, NUL-containing, and relative inputs up front.
     """
     if not isinstance(path, str):
         raise ValueError("path must be a string")
+    if "\x00" in path:
+        raise ValueError("tool path must not contain null characters")
     target = Path(path)
     if not target.is_absolute():
         raise ValueError("tool path must be absolute")

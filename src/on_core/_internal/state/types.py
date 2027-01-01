@@ -85,7 +85,6 @@ class PermissionStage(StrEnum):
     MODE_DEFAULT = "mode_default"
     MODE_GATE = "mode_gate"
     SANDBOX_GATE = "sandbox_gate"
-    WORKSPACE_GATE = "workspace_gate"
     RULE = "rule"
 
 

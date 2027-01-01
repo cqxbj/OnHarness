@@ -218,5 +218,4 @@ READ_TOOL = Tool(
     func=run_read,
     capability=ToolCapability.READ,
     modes=(ToolMode.PARALLEL,),
-    path_args=("path",),
 )

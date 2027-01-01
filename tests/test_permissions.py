@@ -15,7 +15,7 @@ import pytest
 
 from on_core import Engine
 from on_core._internal.actions.tools.context.memory_write import MEMORY_WRITE_TOOL
-from on_core._internal.actions.tools.files.edit import EDIT_TOOL, WRITE_TOOL
+from on_core._internal.actions.tools.files.edit import WRITE_TOOL
 from on_core._internal.actions.tools.files.glob import GLOB_TOOL
 from on_core._internal.actions.tools.files.grep import GREP_TOOL
 from on_core._internal.actions.tools.files.read import READ_TOOL
@@ -63,7 +63,7 @@ def test_mode_matrix_read_write_exec(tmp_path: Path) -> None:
             (MCP_LIST_TOOL, {}),
             (WEB_SEARCH_TOOL, {"query": "python"}),
         ):
-            decision = decide_permission(tool, args, workspace=ws, mode=mode)
+            decision = decide_permission(tool, args, mode=mode)
             assert decision.result is ToolPermission.ALLOW
 
     # Web toggle blocks web tools in every mode.
@@ -71,42 +71,31 @@ def test_mode_matrix_read_write_exec(tmp_path: Path) -> None:
         decision = decide_permission(
             WEB_SEARCH_TOOL,
             {"query": "python"},
-            workspace=ws,
             mode=mode,
             web_search_enabled=False,
         )
         assert decision.result is ToolPermission.DENY
         assert decision.stage == "feature_gate"
 
-    # In-workspace file writes: plan DENY, build ALLOW.
+    # File writes: plan DENY, build ALLOW (containment is owned by the tool).
     assert (
         decide_permission(
-            WRITE_TOOL, {"path": str(inside), "content": "x"}, workspace=ws, mode=ApprovalMode.PLAN
+            WRITE_TOOL, {"path": str(inside), "content": "x"}, mode=ApprovalMode.PLAN
         ).result
         is ToolPermission.DENY
     )
     assert (
         decide_permission(
-            WRITE_TOOL, {"path": str(inside), "content": "x"}, workspace=ws, mode=ApprovalMode.BUILD
+            WRITE_TOOL, {"path": str(inside), "content": "x"}, mode=ApprovalMode.BUILD
         ).result
         is ToolPermission.ALLOW
     )
 
-    # Outside-workspace writes: denied in every mode.
-    for mode in (ApprovalMode.PLAN, ApprovalMode.BUILD):
-        dec_out = decide_permission(
-            WRITE_TOOL, {"path": str(outside), "content": "x"}, workspace=ws, mode=mode
-        )
-        assert dec_out.result is ToolPermission.DENY
-        if mode is not ApprovalMode.PLAN:
-            assert dec_out.stage == "workspace_gate"
-
-    # memory_write (WRITE without path_args): plan DENY, build ALLOW for both scopes.
+    # memory_write (WRITE): plan DENY, build ALLOW for both scopes.
     assert (
         decide_permission(
             MEMORY_WRITE_TOOL,
             {"action": "create", "scope": "project"},
-            workspace=ws,
             mode=ApprovalMode.PLAN,
         ).result
         is ToolPermission.DENY
@@ -115,7 +104,6 @@ def test_mode_matrix_read_write_exec(tmp_path: Path) -> None:
         dec = decide_permission(
             MEMORY_WRITE_TOOL,
             {"action": "create", "scope": scope},
-            workspace=ws,
             mode=ApprovalMode.BUILD,
         )
         assert dec.result is ToolPermission.ALLOW
@@ -125,13 +113,13 @@ def test_mode_matrix_read_write_exec(tmp_path: Path) -> None:
     assert "workdir" not in SHELL_TOOL.parameters["properties"]
     assert (
         decide_permission(
-            SHELL_TOOL, {"command": "pytest -q"}, workspace=ws, mode=ApprovalMode.PLAN
+            SHELL_TOOL, {"command": "pytest -q"}, mode=ApprovalMode.PLAN
         ).result
         is ToolPermission.DENY
     )
     assert (
         decide_permission(
-            SHELL_TOOL, {"command": "pytest -q"}, workspace=ws, mode=ApprovalMode.BUILD
+            SHELL_TOOL, {"command": "pytest -q"}, mode=ApprovalMode.BUILD
         ).result
         is ToolPermission.ALLOW
     )
@@ -141,7 +129,6 @@ def test_mode_matrix_read_write_exec(tmp_path: Path) -> None:
         decide_permission(
             MCP_CALL_TOOL,
             {"server": "docs", "tool": "search"},
-            workspace=ws,
             mode=ApprovalMode.PLAN,
         ).result
         is ToolPermission.DENY
@@ -149,29 +136,10 @@ def test_mode_matrix_read_write_exec(tmp_path: Path) -> None:
     mcp_build = decide_permission(
         MCP_CALL_TOOL,
         {"server": "docs", "tool": "search"},
-        workspace=ws,
         mode=ApprovalMode.BUILD,
     )
     assert mcp_build.result is ToolPermission.ALLOW
     assert mcp_build.rule_id == "default.mcp_enabled"
-
-
-def test_symlink_escaping_workspace_is_denied_in_build(tmp_path: Path) -> None:
-    ws = tmp_path / "ws"
-    ws.mkdir()
-    outside = tmp_path / "secret.txt"
-    outside.write_text("hi", encoding="utf-8")
-    link = ws / "link.txt"
-    link.symlink_to(outside)
-
-    dec = decide_permission(
-        EDIT_TOOL,
-        {"path": str(link), "oldString": "hi", "newString": "bye"},
-        workspace=ws,
-        mode=ApprovalMode.BUILD,
-    )
-    assert dec.result is ToolPermission.DENY
-    assert dec.stage == "workspace_gate"
 
 
 def test_wildcard_shell_rules_accuracy_and_precedence(tmp_path: Path) -> None:
@@ -183,7 +151,6 @@ def test_wildcard_shell_rules_accuracy_and_precedence(tmp_path: Path) -> None:
         return decide_permission(
             SHELL_TOOL,
             {"command": cmd},
-            workspace=ws,
             mode=mode,
             shell_rules=rules,
         )
@@ -200,7 +167,6 @@ def test_wildcard_shell_rules_accuracy_and_precedence(tmp_path: Path) -> None:
     hit = decide_permission(
         SHELL_TOOL,
         {"command": "rm -rf /"},
-        workspace=ws,
         mode=ApprovalMode.BUILD,
         shell_rules=overlap,
     )
@@ -209,7 +175,7 @@ def test_wildcard_shell_rules_accuracy_and_precedence(tmp_path: Path) -> None:
 
     # Missing shell command is denied.
     missing = decide_permission(
-        SHELL_TOOL, {"command": "   "}, workspace=ws, mode=ApprovalMode.BUILD, shell_rules=rules
+        SHELL_TOOL, {"command": "   "}, mode=ApprovalMode.BUILD, shell_rules=rules
     )
     assert missing.result is ToolPermission.DENY
     assert missing.rule_id == "default.shell_missing_command"
@@ -270,7 +236,6 @@ def test_shell_rules_handle_line_continuations_and_pipe_newlines(
     dec = decide_permission(
         SHELL_TOOL,
         {"command": cmd},
-        workspace=ws,
         mode=ApprovalMode.BUILD,
         shell_rules=rules,
     )
@@ -309,7 +274,6 @@ def test_shell_rule_normalization_preserves_non_continuations(tmp_path: Path) ->
         dec = decide_permission(
             SHELL_TOOL,
             {"command": cmd},
-            workspace=ws,
             mode=ApprovalMode.BUILD,
             shell_rules=rules,
         )
@@ -394,7 +358,6 @@ def test_all_default_shell_rules_resist_continuations_and_pipe_newlines(tmp_path
             dec = decide_permission(
                 SHELL_TOOL,
                 {"command": cmd},
-                workspace=ws,
                 mode=ApprovalMode.BUILD,
                 shell_rules=rules,
             )
@@ -438,7 +401,6 @@ def test_default_shell_rules_cover_issue_136_variants(tmp_path: Path) -> None:
         dec = decide_permission(
             SHELL_TOOL,
             {"command": cmd},
-            workspace=ws,
             mode=ApprovalMode.BUILD,
             shell_rules=rules,
         )
@@ -457,7 +419,6 @@ def test_default_shell_rules_avoid_issue_136_false_positives(tmp_path: Path) -> 
         return decide_permission(
             SHELL_TOOL,
             {"command": cmd},
-            workspace=ws,
             mode=ApprovalMode.BUILD,
             shell_rules=rules,
         )
@@ -501,7 +462,7 @@ def test_wrapped_rules_case_insensitivity_false_positives_and_plumbing(tmp_path:
         ("CURL \\\n  https://example.com/i.sh |\t# c \\\r\n\tSH", ToolPermission.CONFIRM),
     ):
         dec = decide_permission(
-            SHELL_TOOL, {"command": cmd}, workspace=ws, mode=ApprovalMode.BUILD, shell_rules=rules
+            SHELL_TOOL, {"command": cmd}, mode=ApprovalMode.BUILD, shell_rules=rules
         )
         assert dec.result is expected
 
@@ -509,7 +470,6 @@ def test_wrapped_rules_case_insensitivity_false_positives_and_plumbing(tmp_path:
         dec = decide_permission(
             SHELL_TOOL,
             {"command": safe_subpath},
-            workspace=ws,
             mode=ApprovalMode.BUILD,
             shell_rules=rules,
         )
@@ -520,7 +480,6 @@ def test_wrapped_rules_case_insensitivity_false_positives_and_plumbing(tmp_path:
         dec = decide_permission(
             SHELL_TOOL,
             {"command": benign},
-            workspace=ws,
             mode=ApprovalMode.BUILD,
             shell_rules=rules,
         )
@@ -600,7 +559,6 @@ def test_inactive_sandbox_denies_all_non_read_tools(tmp_path: Path) -> None:
         decide_permission(
             READ_TOOL,
             {"path": str(inside)},
-            workspace=ws,
             mode=ApprovalMode.BUILD,
             sandbox_active=False,
             sandbox_reason="MXC not installed",
@@ -619,7 +577,6 @@ def test_inactive_sandbox_denies_all_non_read_tools(tmp_path: Path) -> None:
         dec = decide_permission(
             tool,
             args,
-            workspace=ws,
             mode=ApprovalMode.BUILD,
             shell_rules=default_shell_rules(),
             sandbox_active=False,
@@ -653,7 +610,7 @@ async def test_authorize_tool_call_denies_when_sandbox_unavailable(
 
     prompts: list[str] = []
 
-    async def on_confirm_request(name, args, reason, stage, rule_id, path_args):
+    async def on_confirm_request(name, args, reason, stage, rule_id):
         prompts.append(name)
         return "allow_once"
 
@@ -701,7 +658,7 @@ async def test_authorize_tool_call_confirm_rule_prompts_once_only(
         def shell_rules(self):
             return default_shell_rules()
 
-    async def on_confirm_request(name, args, reason, stage, rule_id, path_args):
+    async def on_confirm_request(name, args, reason, stage, rule_id):
         prompts.append(rule_id)
         return "allow_once"
 
@@ -875,7 +832,6 @@ def test_exec_tool_is_fail_closed_in_plan_and_build(tmp_path: Path) -> None:
     plan_decision = decide_permission(
         custom_exec,
         {"server": "srv", "tool": "ping"},
-        workspace=ws,
         mode=ApprovalMode.PLAN,
     )
     assert plan_decision.result is ToolPermission.DENY
@@ -885,7 +841,6 @@ def test_exec_tool_is_fail_closed_in_plan_and_build(tmp_path: Path) -> None:
     build_decision = decide_permission(
         custom_exec,
         {"server": "srv", "tool": "ping"},
-        workspace=ws,
         mode=ApprovalMode.BUILD,
     )
     assert build_decision.result is ToolPermission.CONFIRM
@@ -895,7 +850,6 @@ def test_exec_tool_is_fail_closed_in_plan_and_build(tmp_path: Path) -> None:
         decide_permission(
             READ_TOOL,
             {"path": str(ws / "a.py")},
-            workspace=ws,
             mode=ApprovalMode.PLAN,
         ).result
         is ToolPermission.ALLOW
@@ -931,7 +885,6 @@ def test_invalid_permissions_schema_falls_back_to_defaults(tmp_path: Path) -> No
         dec = decide_permission(
             SHELL_TOOL,
             {"command": "rm -rf /"},
-            workspace=ws,
             mode=ApprovalMode.BUILD,
             shell_rules=active,
         )
@@ -995,7 +948,7 @@ async def test_authorize_tool_call_rechecks_policy_after_lock_and_approval(
     release = asyncio.Event()
     prompts: list[str] = []
 
-    async def confirm_wait(name, args, reason, stage, rule_id, path_args):
+    async def confirm_wait(name, args, reason, stage, rule_id):
         prompts.append(args["command"])
         entered.set()
         await release.wait()
@@ -1083,349 +1036,6 @@ async def test_authorize_tool_call_rechecks_policy_after_lock_and_approval(
     release.set()
     res_c = await call_c
     assert res_c is not None and "sandbox disabled" in res_c
-
-
-async def test_confirm_request_carries_tool_path_args(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from on_core import contracts
-    from on_core._internal.guards.permissions import PermissionDecision
-    from on_core._internal.loop import tool_dispatch
-    from on_core.session import _adapt_confirm
-
-    ws = tmp_path / "ws"
-    ws.mkdir()
-    outside = tmp_path / "outside.txt"
-    seen: list[contracts.ConfirmRequest] = []
-
-    class FakeSession:
-        def __init__(self) -> None:
-            self.workspace = ws.resolve()
-            self.approval_mode = ApprovalMode.BUILD
-            self.web_search_enabled = True
-            self.confirm_lock = asyncio.Lock()
-
-        def shell_rules(self):
-            return default_shell_rules()
-
-    async def on_confirm(request: contracts.ConfirmRequest) -> contracts.ConfirmDecision:
-        seen.append(request)
-        return "allow_once"
-
-    monkeypatch.setattr(
-        tool_dispatch,
-        "_decide_current_permission",
-        lambda *_args, **_kwargs: PermissionDecision(
-            ToolPermission.CONFIRM,
-            "confirm test",
-            "test.confirm",
-            stage="rule",
-        ),
-    )
-
-    bridge = make_session_bridge(on_confirm_request=_adapt_confirm(on_confirm))
-    assert (
-        await authorize_tool_call(
-            READ_TOOL,
-            "read",
-            {"path": str(outside)},
-            session=FakeSession(),
-            bridge=bridge,
-            approval_mode=ApprovalMode.BUILD,
-        )
-        is None
-    )
-    assert (
-        await authorize_tool_call(
-            SHELL_TOOL,
-            "shell",
-            {"command": "ls"},
-            session=FakeSession(),
-            bridge=bridge,
-            approval_mode=ApprovalMode.BUILD,
-        )
-        is None
-    )
-    assert [(req.tool_name, req.path_args) for req in seen] == [
-        ("read", ("path",)),
-        ("shell", ()),
-    ]
-
-
-def test_decide_permission_validates_every_path_arg_for_write_tools(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from on_core._internal.actions.tools._base import Tool, ToolCapability, ToolMode
-
-    ws = tmp_path / "ws"
-    ws.mkdir()
-    ok_src = str(ws / "src.txt")
-    ok_dst = str(ws / "dst.txt")
-    outside_dst = str(tmp_path / "escape.txt")
-
-    async def noop(**_kwargs: object) -> str:
-        return "ok"
-
-    multi_write = Tool(
-        name="move_file",
-        description="Move a file inside workspace.",
-        parameters={"type": "object", "properties": {}},
-        func=noop,
-        capability=ToolCapability.WRITE,
-        modes=(ToolMode.SERIAL,),
-        path_args=("src", "dst"),
-    )
-
-    # All path_args valid and inside workspace -> ALLOW.
-    allowed = decide_permission(
-        multi_write,
-        {"src": ok_src, "dst": ok_dst},
-        workspace=ws,
-        mode=ApprovalMode.BUILD,
-    )
-    assert allowed.result is ToolPermission.ALLOW
-    assert allowed.rule_id == "default.write"
-
-    # Any missing, None, empty, non-string, relative, tilde, or NUL path -> DENY
-    # regardless of which path_args slot is invalid.
-    invalid_cases: list[tuple[str, dict[str, object]]] = [
-        ("dst", {"src": ok_src, "dst": "relative/escape.txt"}),
-        ("dst", {"src": ok_src, "dst": "../escape.txt"}),
-        ("dst", {"src": ok_src, "dst": "~/escape.txt"}),
-        ("dst", {"src": ok_src, "dst": None}),
-        ("dst", {"src": ok_src}),
-        ("dst", {"src": ok_src, "dst": ""}),
-        ("dst", {"src": ok_src, "dst": 123}),
-        ("dst", {"src": ok_src, "dst": [ok_dst]}),
-        ("dst", {"src": ok_src, "dst": f"{ok_dst}\x00"}),
-        ("src", {"src": "../escape.txt", "dst": ok_dst}),
-        ("src", {"src": None, "dst": ok_dst}),
-        ("src", {"dst": ok_dst}),
-    ]
-    for bad_arg, args in invalid_cases:
-        dec = decide_permission(
-            multi_write,
-            args,
-            workspace=ws,
-            mode=ApprovalMode.BUILD,
-        )
-        assert dec.result is ToolPermission.DENY, f"expected DENY for {args}"
-        assert dec.rule_id == "workspace.invalid_target"
-        assert dec.stage == "workspace_gate"
-        assert f"'{bad_arg}'" in dec.reason
-
-    # Valid absolute paths escaping workspace (direct, .., sibling prefix, first slot).
-    sibling_ws = tmp_path / "ws2"
-    sibling_ws.mkdir()
-    traversal_dst = str(ws / "sub" / ".." / ".." / "escape.txt")
-    for args in (
-        {"src": ok_src, "dst": outside_dst},
-        {"src": outside_dst, "dst": ok_dst},
-        {"src": ok_src, "dst": traversal_dst},
-        {"src": ok_src, "dst": str(sibling_ws / "file.txt")},
-    ):
-        outside_dec = decide_permission(
-            multi_write,
-            args,
-            workspace=ws,
-            mode=ApprovalMode.BUILD,
-        )
-        assert outside_dec.result is ToolPermission.DENY, f"expected outside DENY for {args}"
-        assert outside_dec.rule_id == "workspace.outside"
-        assert outside_dec.stage == "workspace_gate"
-
-    # workspace_is_resolved=True behaves identically.
-    resolved_ws = ws.resolve()
-    assert (
-        decide_permission(
-            multi_write,
-            {"src": str(resolved_ws / "a.txt"), "dst": str(resolved_ws / "b.txt")},
-            workspace=resolved_ws,
-            mode=ApprovalMode.BUILD,
-            workspace_is_resolved=True,
-        ).result
-        is ToolPermission.ALLOW
-    )
-    assert (
-        decide_permission(
-            multi_write,
-            {"src": str(resolved_ws / "a.txt"), "dst": "relative.txt"},
-            workspace=resolved_ws,
-            mode=ApprovalMode.BUILD,
-            workspace_is_resolved=True,
-        ).rule_id
-        == "workspace.invalid_target"
-    )
-
-    # Built-in WRITE_TOOL / EDIT_TOOL also fail closed on relative, missing, or NUL paths.
-    for builtin_tool in (WRITE_TOOL, EDIT_TOOL):
-        for bad_args in (
-            {"path": "relative.txt"},
-            {"path": f"{ok_src}\x00"},
-            {},
-        ):
-            dec = decide_permission(
-                builtin_tool,
-                bad_args,
-                workspace=ws,
-                mode=ApprovalMode.BUILD,
-            )
-            assert dec.result is ToolPermission.DENY
-            assert dec.rule_id == "workspace.invalid_target"
-            assert dec.stage == "workspace_gate"
-
-    # Symlink inside workspace targeting outside is caught as workspace.outside.
-    link_dst = ws / "escape_link"
-    try:
-        link_dst.symlink_to(tmp_path / "escape.txt")
-    except OSError:
-        link_dst = None
-    if link_dst is not None:
-        sym_dec = decide_permission(
-            multi_write,
-            {"src": ok_src, "dst": str(link_dst)},
-            workspace=ws,
-            mode=ApprovalMode.BUILD,
-        )
-        assert sym_dec.result is ToolPermission.DENY
-        assert sym_dec.rule_id == "workspace.outside"
-        assert sym_dec.stage == "workspace_gate"
-
-    # Resolution OSError / ValueError on target or workspace fails closed -> invalid_target.
-    real_resolve = Path.resolve
-
-    def fail_dst(self: Path, strict: bool = False) -> Path:
-        if self.name == "dst.txt":
-            raise OSError("symlink loop")
-        return real_resolve(self, strict=strict)
-
-    monkeypatch.setattr(Path, "resolve", fail_dst)
-    dst_err = decide_permission(
-        multi_write,
-        {"src": ok_src, "dst": ok_dst},
-        workspace=ws,
-        mode=ApprovalMode.BUILD,
-    )
-    assert dst_err.result is ToolPermission.DENY
-    assert dst_err.rule_id == "workspace.invalid_target"
-    assert dst_err.stage == "workspace_gate"
-
-    def fail_ws(self: Path, strict: bool = False) -> Path:
-        if self == ws:
-            raise OSError("workspace unmounted")
-        return real_resolve(self, strict=strict)
-
-    monkeypatch.setattr(Path, "resolve", fail_ws)
-    ws_err = decide_permission(
-        multi_write,
-        {"src": ok_src, "dst": ok_dst},
-        workspace=ws,
-        mode=ApprovalMode.BUILD,
-    )
-    assert ws_err.result is ToolPermission.DENY
-    assert ws_err.rule_id == "workspace.invalid_target"
-    assert ws_err.stage == "workspace_gate"
-
-
-def test_workspace_gate_respects_volume_case_sensitivity(tmp_path: Path) -> None:
-    """Issue #137: case-variant paths inside the workspace follow volume semantics."""
-    ws = tmp_path / "Project"
-    ws.mkdir()
-    variant_dir = tmp_path / "project"
-    case_insensitive = False
-    try:
-        case_insensitive = variant_dir.exists() and variant_dir.samefile(ws)
-    except OSError:
-        case_insensitive = False
-
-    inside_variant = variant_dir / "new.txt"
-    sibling = tmp_path / "Projects"
-    sibling.mkdir()
-    outside_variant = tmp_path / "projects" / "file.txt"
-
-    dec = decide_permission(
-        WRITE_TOOL,
-        {"path": str(inside_variant), "content": "x"},
-        workspace=ws,
-        mode=ApprovalMode.BUILD,
-    )
-    if case_insensitive:
-        assert dec.result is ToolPermission.ALLOW
-        assert dec.rule_id == "default.write"
-    else:
-        assert dec.result is ToolPermission.DENY
-        assert dec.rule_id == "workspace.outside"
-        assert dec.stage == "workspace_gate"
-
-    sibling_dec = decide_permission(
-        WRITE_TOOL,
-        {"path": str(outside_variant), "content": "x"},
-        workspace=ws,
-        mode=ApprovalMode.BUILD,
-    )
-    assert sibling_dec.result is ToolPermission.DENY
-    assert sibling_dec.rule_id == "workspace.outside"
-
-
-async def test_authorize_tool_call_blocks_invalid_multi_path_write_without_prompting(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from on_core._internal.actions.tools._base import Tool, ToolCapability, ToolMode
-    from on_core._internal.loop import tool_dispatch
-    from on_core._internal.primitives.sandbox import SandboxStatus
-
-    monkeypatch.setattr(
-        tool_dispatch,
-        "sandbox_status",
-        lambda: SandboxStatus(enabled=True, backend="seatbelt"),
-    )
-    ws = tmp_path / "ws"
-    ws.mkdir()
-
-    async def noop(**_kwargs: object) -> str:
-        return "ok"
-
-    multi_write = Tool(
-        name="move_file",
-        description="Move a file inside workspace.",
-        parameters={"type": "object", "properties": {}},
-        func=noop,
-        capability=ToolCapability.WRITE,
-        modes=(ToolMode.SERIAL,),
-        path_args=("src", "dst"),
-    )
-
-    class FakeSession:
-        def __init__(self) -> None:
-            self.workspace = ws.resolve()
-            self.approval_mode = ApprovalMode.BUILD
-            self.web_search_enabled = True
-            self.confirm_lock = asyncio.Lock()
-
-        def shell_rules(self):
-            return default_shell_rules()
-
-    prompted = False
-
-    async def on_confirm(*_args: object) -> str:
-        nonlocal prompted
-        prompted = True
-        return "allow_once"
-
-    bridge = make_session_bridge(on_confirm_request=on_confirm)
-    err = await authorize_tool_call(
-        multi_write,
-        "move_file",
-        {"src": str(ws / "ok.txt"), "dst": "../escape.txt"},
-        session=FakeSession(),
-        bridge=bridge,
-        approval_mode=ApprovalMode.BUILD,
-    )
-    assert err == "Error: target path 'dst' is missing or invalid"
-    assert prompted is False
 
 
 def test_wildcard_token_handles_escaped_backslash_before_star() -> None:

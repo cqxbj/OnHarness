@@ -95,6 +95,49 @@ async def test_file_tools_round_trip_and_preserve_crlf(tmp_path: Path) -> None:
         await session.close()
 
 
+async def test_tools_own_path_validation_and_write_containment(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    outside = tmp_path / "outside.txt"
+    async with Engine() as engine:
+        session = engine.create_session(ws)
+        runtime = session._session_orchestrator
+        view = runtime.tool_view()
+        try:
+            out = await call_tool_function(
+                runtime.tools,
+                "write",
+                {"path": str(outside), "content": "nope"},
+                view=view,
+                call_id="w-out",
+                outputs_dir=runtime.outputs_dir,
+            )
+            assert out.startswith("Error:")
+            assert not outside.exists()
+
+            rel = await call_tool_function(
+                runtime.tools,
+                "read",
+                {"path": "relative.txt"},
+                view=view,
+                call_id="r-rel",
+                outputs_dir=runtime.outputs_dir,
+            )
+            assert rel.startswith("Error:") and "absolute" in rel
+
+            nul = await call_tool_function(
+                runtime.tools,
+                "read",
+                {"path": f"{ws / 'a.txt'}\x00"},
+                view=view,
+                call_id="r-nul",
+                outputs_dir=runtime.outputs_dir,
+            )
+            assert nul.startswith("Error:") and "null" in nul
+        finally:
+            await session.close()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows skips the login-shell probe")
 async def test_shell_environment_isolates_waiter_cancellation(
     monkeypatch: pytest.MonkeyPatch,
@@ -451,10 +494,10 @@ def test_edit_file_rejects_missing_and_ambiguous_matches(tmp_path: Path) -> None
     target.write_text("foo bar foo\n", encoding="utf-8")
 
     with pytest.raises(ValueError):
-        edit_file(str(target), "missing", "baz")
+        edit_file(str(target), "missing", "baz", workspace=tmp_path)
     with pytest.raises(ValueError):
-        edit_file(str(target), "foo", "baz")
-    edit_file(str(target), "foo", "baz", replaceAll=True)
+        edit_file(str(target), "foo", "baz", workspace=tmp_path)
+    edit_file(str(target), "foo", "baz", replaceAll=True, workspace=tmp_path)
     assert target.read_text(encoding="utf-8") == "baz bar baz\n"
 
 
@@ -462,41 +505,41 @@ def test_edit_and_write_preserve_mixed_eol_and_bare_cr(tmp_path: Path) -> None:
     # Issue #29 reproducer: single-line edit must leave untouched EOLs alone.
     mixed = tmp_path / "mixed.sh"
     mixed.write_bytes(b"#!/bin/sh\necho one\necho two\r\necho three\n")
-    edit_file(str(mixed), "two", "TWO")
+    edit_file(str(mixed), "two", "TWO", workspace=tmp_path)
     assert mixed.read_bytes() == b"#!/bin/sh\necho one\necho TWO\r\necho three\n"
 
     # Multi-line LF fallback matches a CRLF span without rewriting untouched LF lines.
-    edit_file(str(mixed), "echo TWO\necho three", "echo 2\necho 3")
+    edit_file(str(mixed), "echo TWO\necho three", "echo 2\necho 3", workspace=tmp_path)
     assert mixed.read_bytes() == b"#!/bin/sh\necho one\necho 2\r\necho 3\n"
 
     # Literal CR inside a line is neither converted nor treated as a line break.
     with_cr = tmp_path / "progress.txt"
     with_cr.write_bytes(b"a\rb\nkeep\r\n")
-    edit_file(str(with_cr), "keep", "KEEP")
+    edit_file(str(with_cr), "keep", "KEEP", workspace=tmp_path)
     assert with_cr.read_bytes() == b"a\rb\nKEEP\r\n"
     with pytest.raises(ValueError, match="Could not find oldString"):
-        edit_file(str(with_cr), "a\nb", "x")
+        edit_file(str(with_cr), "a\nb", "x", workspace=tmp_path)
 
     # Explicit EOL fix works instead of being rejected as a no-op.
     eol_fix = tmp_path / "fix.txt"
     eol_fix.write_bytes(b"a\r\nb\r\n")
-    edit_file(str(eol_fix), "a\r\nb", "a\nb")
+    edit_file(str(eol_fix), "a\r\nb", "a\nb", workspace=tmp_path)
     assert eol_fix.read_bytes() == b"a\nb\r\n"
 
     # Pure CRLF file edited with LF multi-line content keeps CRLF for the span.
     crlf = tmp_path / "win.txt"
     crlf.write_bytes(b"one\r\ntwo\r\nthree\r\n")
     with pytest.raises(ValueError, match="No changes to apply"):
-        edit_file(str(crlf), "one\ntwo", "one\r\ntwo")
-    edit_file(str(crlf), "one\ntwo", "ONE\nTWO")
+        edit_file(str(crlf), "one\ntwo", "one\r\ntwo", workspace=tmp_path)
+    edit_file(str(crlf), "one\ntwo", "ONE\nTWO", workspace=tmp_path)
     assert crlf.read_bytes() == b"ONE\r\nTWO\r\nthree\r\n"
 
     # write does not force CRLF when overwriting mixed-EOL files or when CR is explicit.
-    write_file(str(mixed), "x\ny\nz\n")
+    write_file(str(mixed), "x\ny\nz\n", workspace=tmp_path)
     assert mixed.read_bytes() == b"x\ny\nz\n"
-    write_file(str(crlf), "x\ny\nz\n")
+    write_file(str(crlf), "x\ny\nz\n", workspace=tmp_path)
     assert crlf.read_bytes() == b"x\r\ny\r\nz\r\n"
-    write_file(str(crlf), "x\ny\r\nz\n")
+    write_file(str(crlf), "x\ny\r\nz\n", workspace=tmp_path)
     assert crlf.read_bytes() == b"x\ny\r\nz\n"
 
 
@@ -549,17 +592,17 @@ def test_grep_and_write_do_not_block_on_fifo_or_non_regular_files(tmp_path: Path
 
     # write rejects existing FIFOs and symlinks to FIFOs without blocking.
     with pytest.raises(ValueError, match="not a regular file"):
-        write_file(str(fifo), "hello")
+        write_file(str(fifo), "hello", workspace=tmp_path)
     with pytest.raises(ValueError, match="not a regular file"):
-        write_file(str(fifo_link), "hello")
+        write_file(str(fifo_link), "hello", workspace=tmp_path)
 
     # write through a symlink to a regular file still works.
-    write_file(str(regular_link), "updated\n")
+    write_file(str(regular_link), "updated\n", workspace=tmp_path)
     assert regular.read_text(encoding="utf-8") == "updated\n"
 
     # edit also rejects FIFOs without blocking.
     with pytest.raises(ValueError, match="not a regular file"):
-        edit_file(str(fifo), "a", "b")
+        edit_file(str(fifo), "a", "b", workspace=tmp_path)
     with pytest.raises(ValueError, match="not a regular file"):
         edit_file(str(fifo), "a", "b", workspace=tmp_path)
 

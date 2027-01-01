@@ -248,7 +248,6 @@ async def test_shell_background_mode_cancel_and_stop_turn_isolation(tmp_path: Pa
                     runtime.tools["shell"],
                     "shell",
                     {"command": "echo hi", "mode": "invalid"},
-                    ws,
                 )
                 == "Error: shell.mode must be one of: serial, parallel, background"
             )

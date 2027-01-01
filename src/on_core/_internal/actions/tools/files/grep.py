@@ -411,5 +411,4 @@ GREP_TOOL = Tool(
     func=run_grep,
     capability=ToolCapability.READ,
     modes=(ToolMode.PARALLEL,),
-    path_args=("path",),
 )

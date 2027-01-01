@@ -866,7 +866,6 @@ class DesktopHost:
                 entry,
                 request.tool_name,
                 request.args,
-                path_args=request.path_args,
             ),
             on_ask_user=lambda request: self.ask_user(entry, request),
             on_local_command=lambda text: self._handle_local_command(entry, text),
@@ -2203,8 +2202,6 @@ class DesktopHost:
         entry: SessionEntry,
         name: str,
         args: dict[str, object],
-        *,
-        path_args: tuple[str, ...] = (),
     ) -> str:
         """Ask the user to approve a tool call (deny or allow_once)."""
         async with self._modal_lock:
@@ -2242,7 +2239,6 @@ class DesktopHost:
                     args=args,
                     workspace=Path(view.workspace),
                     on_decision=resolve,
-                    path_args=path_args,
                     on_dismiss=dismiss_dialog,
                 )
                 slot.show(dialog)

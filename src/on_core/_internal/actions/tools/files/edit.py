@@ -49,9 +49,6 @@ def _atomic_replace_bytes(
         fd = os.open(temp_name, flags, temp_mode, dir_fd=dir_fd)
     else:
         dest = Path(slot.target)
-        if slot.root_dir is None:
-            # Unconfined direct call (workspace=None): preserve writing through symlinks.
-            dest = dest.resolve(strict=False)
         temp_path = dest.parent / temp_name
         temp_ref = temp_path
         dest_ref = dest
@@ -176,7 +173,7 @@ def edit_file(
     newString: str,
     replaceAll: bool = False,
     *,
-    workspace: RootRef | None = None,
+    workspace: RootRef,
 ) -> str:
     """Exact string replacement; oldString must be unique unless replaceAll=True."""
     if not isinstance(replaceAll, bool):
@@ -190,8 +187,6 @@ def edit_file(
         raise ValueError("No changes to apply: oldString and newString are identical.")
     if oldString == "":
         raise ValueError("oldString must not be empty. Use write to create or overwrite a file.")
-    if isinstance(path, str) and "\x00" in path:
-        raise ValueError("path must not contain null characters")
 
     target = absolute_path(path)
     # Pin parent dir inside workspace, read on a single regular-file fd, then
@@ -286,7 +281,6 @@ EDIT_TOOL = Tool(
     needs_view=True,
     capability=ToolCapability.WRITE,
     modes=(ToolMode.SERIAL,),
-    path_args=("path",),
 )
 
 
@@ -334,13 +328,11 @@ def write_file(
     path: str,
     content: str,
     *,
-    workspace: RootRef | None = None,
+    workspace: RootRef,
 ) -> str:
     """Write a file atomically (overwrite existing content, create parent directories)."""
     if not isinstance(content, str):
         raise ValueError("content must be a string")
-    if isinstance(path, str) and "\x00" in path:
-        raise ValueError("path must not contain null characters")
     target = absolute_path(path)
     # 1. Pin (and create) parent directories inside workspace.
     with confined_target(
@@ -393,5 +385,4 @@ WRITE_TOOL = Tool(
     needs_view=True,
     capability=ToolCapability.WRITE,
     modes=(ToolMode.SERIAL,),
-    path_args=("path",),
 )

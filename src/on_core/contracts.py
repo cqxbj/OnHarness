@@ -559,4 +559,3 @@ class ConfirmRequest:
     reason: str = ""
     stage: str = ""
     rule_id: str = ""
-    path_args: tuple[str, ...] = ()

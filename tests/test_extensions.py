@@ -555,19 +555,19 @@ async def test_mcp_meta_tools_dispatch_and_permission_matrix(tmp_path: Path) -> 
     # automatically for enabled servers in build and is denied in plan.
     call_args = {"server": "srv", "tool": "ping"}
     assert (
-        decide_permission(MCP_LIST_TOOL, {}, workspace=ws, mode=ApprovalMode.PLAN).result
+        decide_permission(MCP_LIST_TOOL, {}, mode=ApprovalMode.PLAN).result
         is ToolPermission.ALLOW
     )
     assert (
-        decide_permission(MCP_CALL_TOOL, call_args, workspace=ws, mode=ApprovalMode.PLAN).result
+        decide_permission(MCP_CALL_TOOL, call_args, mode=ApprovalMode.PLAN).result
         is ToolPermission.DENY
     )
     assert (
-        decide_permission(MCP_LIST_TOOL, {}, workspace=ws, mode=ApprovalMode.BUILD).result
+        decide_permission(MCP_LIST_TOOL, {}, mode=ApprovalMode.BUILD).result
         is ToolPermission.ALLOW
     )
     assert (
-        decide_permission(MCP_CALL_TOOL, call_args, workspace=ws, mode=ApprovalMode.BUILD).result
+        decide_permission(MCP_CALL_TOOL, call_args, mode=ApprovalMode.BUILD).result
         is ToolPermission.ALLOW
     )
 

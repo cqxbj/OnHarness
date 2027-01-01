@@ -124,8 +124,6 @@ class ConfinedTarget:
       is the leaf filename string, and ``nofollow=True`` enforces ``O_NOFOLLOW``.
     - **Windows fallback**: ``dir_fd`` is ``None``, ``target`` is the verified
       absolute leaf ``Path``, and ``root_dir`` enables ``recheck()`` before write.
-    - **Unconfined (``root=None``)**: ``dir_fd`` and ``root_dir`` are ``None``
-      (used by direct unit tests calling ``write_file``/``edit_file`` without a workspace).
     """
 
     target: Path | str
@@ -595,7 +593,7 @@ def _list_names_fallback(root: RootRef, rel: Path, rel_parts: tuple[str, ...]) -
 
 @contextmanager
 def confined_target(
-    root: RootRef | None,
+    root: RootRef,
     target: Path,
     *,
     allow_internal_symlinks: bool = False,
@@ -603,17 +601,10 @@ def confined_target(
 ) -> Iterator[ConfinedTarget]:
     """Yield a :class:`ConfinedTarget` pinned inside ``root`` and release any ``dir_fd`` on exit.
 
-    - ``root is None``: unconfined access (used by direct unit tests without a workspace).
     - ``root`` is :class:`PinnedRoot`: verifies ``(st_dev, st_ino)`` and (on POSIX)
       opens ``root_fd`` first so swapping ``root.path`` mid-operation cannot redirect I/O.
     - ``root`` is ``Path``: resolves ``root`` and confines traversal below it.
     """
-    if root is None:
-        if create_parents:
-            target.parent.mkdir(parents=True, exist_ok=True)
-        yield ConfinedTarget(target=target, display=target)
-        return
-
     # 1. Resolve root identity (and on POSIX with PinnedRoot, lock root_fd early).
     root_fd: int | None = None
     if isinstance(root, PinnedRoot):

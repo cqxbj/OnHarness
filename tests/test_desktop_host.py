@@ -268,10 +268,7 @@ async def test_desktop_host_confirm_tool_resets_waiting_if_dialog_build_fails(
     ws.mkdir()
     root = tmp_path / "desktop"
 
-    seen_path_args: list[object] = []
-
     def broken_approval(_palette, **kwargs):
-        seen_path_args.append(kwargs.get("path_args"))
         raise RuntimeError("dialog build failed")
 
     monkeypatch.setattr("on_desktop.host.build_approval_dialog", broken_approval)
@@ -295,9 +292,7 @@ async def test_desktop_host_confirm_tool_resets_waiting_if_dialog_build_fails(
                     entry,
                     "write",
                     {"path": "a.txt"},
-                    path_args=("path",),
                 )
-            assert seen_path_args == [("path",)]
             assert entry.activity_waiting is False
             assert entry.activity_phase == previous_phase
             assert page.popped == 0

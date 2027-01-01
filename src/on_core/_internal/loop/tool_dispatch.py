@@ -56,11 +56,9 @@ def _decide_current_permission(
     return decide_permission(
         tool,
         tool_args,
-        workspace=session.workspace,
         mode=approval_mode,
         shell_rules=_active_shell_rules(session),
         web_search_enabled=session.web_search_enabled,
-        workspace_is_resolved=True,
         sandbox_active=bool(sb.enabled),
         sandbox_reason="" if sb.enabled else (sb.reason or "unavailable on this host"),
     )
@@ -260,12 +258,7 @@ async def process_one_tool_call(
         )
         try:
             tool = tools.get(name)
-            error = validate_tool_args(
-                tool,
-                name,
-                tool_args,
-                session.workspace,
-            )
+            error = validate_tool_args(tool, name, tool_args)
 
             # Hook: pre_tool_use; runs only for a known tool with valid arguments.
             if error is None:
@@ -329,7 +322,6 @@ _DIRECT_DENY_STAGES = frozenset(
         PermissionStage.FEATURE_GATE,
         PermissionStage.MODE_GATE,
         PermissionStage.SANDBOX_GATE,
-        PermissionStage.WORKSPACE_GATE,
     }
 )
 
@@ -382,7 +374,6 @@ async def authorize_tool_call(
                 reason=decision.reason,
                 stage=decision.stage,
                 rule_id=decision.rule_id,
-                path_args=tool.path_args,
             )
         except Exception as exc:
             return f"Error: {type(exc).__name__}: {exc}"
@@ -470,9 +461,8 @@ def validate_tool_args(
     tool: Tool | None,
     name: str,
     args: Mapping[str, object],
-    workspace: Path | None,
 ) -> str | None:
-    """Validate call shape against the tool schema and absolute path args."""
+    """Validate call shape against the tool schema."""
     if tool is None:
         return f"Error: unknown tool {name}"
 
@@ -522,25 +512,6 @@ def validate_tool_args(
             return f"Error: {type(exc).__name__}: {exc}"
         if custom_error:
             return format_tool_error(str(custom_error))
-
-    # Validate declared absolute paths as-is; never rewrite them against cwd.
-    path_args = tool.path_args
-    if not path_args:
-        return None
-    required_set = set(required_keys)
-    for arg_name in path_args:
-        raw = args.get(arg_name)
-        if raw is None:
-            if properties and arg_name not in required_set:
-                continue
-            return f"Error: {name}.{arg_name} is required"
-        if not isinstance(raw, str):
-            return f"Error: {name}.{arg_name} must be a string"
-        if "\x00" in raw:
-            return f"Error: {name}.{arg_name} must not contain null characters"
-        if not raw or not Path(raw).is_absolute():
-            cwd = f"cwd: {workspace}" if workspace is not None else "no workspace"
-            return f"Error: {name}.{arg_name} must be an absolute path ({cwd})"
     return None
 
 

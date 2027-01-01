@@ -211,5 +211,4 @@ GLOB_TOOL = Tool(
     func=run_glob,
     capability=ToolCapability.READ,
     modes=(ToolMode.PARALLEL,),
-    path_args=("path",),
 )
