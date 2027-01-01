@@ -260,6 +260,130 @@ async def test_desktop_host_confirm_tool_serializes_with_ask_user(
             await host._shutdown()
 
 
+async def test_background_session_modal_waits_for_activation_and_blocks_switch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Session-bound modals never appear over another session or leak across switches."""
+    from types import SimpleNamespace
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    page = FakePage()
+    captured: dict[str, Any] = {}
+
+    def fake_approval(_palette, **kwargs):
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr("on_desktop.host.build_approval_dialog", fake_approval)
+
+    async with Engine(data) as engine:
+        host = DesktopHost(
+            page,  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+            assert await host._open_session(ws)
+            first_entry = host.active
+            first_entry.promote()
+            first_id = first_entry.session.session_id
+            assert await host._open_session(ws)
+            second_entry = host.active
+            second_entry.promote()
+            second_id = second_entry.session.session_id
+            assert second_id != first_id
+            confirmation = asyncio.create_task(
+                host.confirm_tool(first_entry, "shell", {"command": "ls"})
+            )
+            await asyncio.sleep(0.02)
+            assert page.dialogs == []
+            assert confirmation.done() is False
+
+            # Visiting the requesting session reveals its modal.
+            host.switch_session(first_id)
+            await asyncio.sleep(0.02)
+            assert len(page.dialogs) == 1
+            assert host.active.session.session_id == first_id
+
+            # A modal blocks both direct switching and keyboard navigation.
+            host.switch_session(second_id)
+            host._on_keyboard(SimpleNamespace(key="2", meta=True, ctrl=False))  # type: ignore[arg-type]
+            assert host.active.session.session_id == first_id
+
+            captured["on_decision"](contracts.ConfirmDecision.ALLOW_ONCE)
+            assert await asyncio.wait_for(confirmation, timeout=1.0) == (
+                contracts.ConfirmDecision.ALLOW_ONCE
+            )
+            assert page.popped == 1
+
+            host.switch_session(second_id)
+            assert host.active.session.session_id == second_id
+        finally:
+            await host._shutdown()
+
+
+async def test_model_picker_applies_to_the_session_that_opened_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    page = FakePage()
+    captured: dict[str, Any] = {}
+
+    def fake_picker(_palette, **kwargs):
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr("on_desktop.host.build_model_picker_dialog", fake_picker)
+
+    async with Engine(data) as engine:
+        engine.save_connection(
+            contracts.ConnectionInput(name="c1", api_key="k", default_model="m1")
+        )
+        engine.save_connection(
+            contracts.ConnectionInput(name="c2", api_key="k", default_model="m2")
+        )
+        host = DesktopHost(
+            page,  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+            assert await host._open_session(ws)
+            first_entry = host.active
+            first_entry.promote()
+            first_id = first_entry.session.session_id
+            assert first_entry.session.snapshot().connection_name == "c1"
+            assert await host._open_session(ws)
+            second_entry = host.active
+            second_entry.promote()
+            second_id = second_entry.session.session_id
+            assert second_entry.session.snapshot().connection_name == "c1"
+
+            host.switch_session(first_id)
+            host.open_model_picker()
+            # Simulate an active-session change that bypassed the switch guard;
+            # the picker must still target the session that opened it.
+            host._registry.set_active_id(second_id)
+            captured["on_apply"]("c2", "m2", None)
+
+            assert first_entry.session.snapshot().connection_name == "c2"
+            assert first_entry.session.snapshot().model == "m2"
+            assert second_entry.session.snapshot().connection_name == "c1"
+            assert page.popped == 1
+        finally:
+            await host._shutdown()
+
+
 async def test_desktop_host_confirm_tool_resets_waiting_if_dialog_build_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

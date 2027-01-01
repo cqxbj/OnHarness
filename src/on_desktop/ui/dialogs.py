@@ -27,13 +27,23 @@ class DialogSlot:
     ``finally`` blocks call :meth:`close`, which pops at most once.
     """
 
-    def __init__(self, page: ft.Page) -> None:
+    def __init__(
+        self,
+        page: ft.Page,
+        *,
+        on_state_change: Callable[[bool], None] | None = None,
+    ) -> None:
         self._page = page
         self._open = False
+        self._on_state_change = on_state_change
 
     @property
     def is_open(self) -> bool:
         return self._open
+
+    def _notify(self, opened: bool) -> None:
+        if self._on_state_change is not None:
+            self._on_state_change(opened)
 
     def show(self, dialog: ft.AlertDialog) -> None:
         """Mount ``dialog`` on the page and remember that this slot owns it."""
@@ -41,6 +51,7 @@ class DialogSlot:
             raise RuntimeError("DialogSlot is already showing a dialog")
         self._page.show_dialog(dialog)
         self._open = True
+        self._notify(True)
 
     def close(self) -> None:
         """Pop the dialog if this slot still owns it; no-op after a dismiss."""
@@ -48,12 +59,14 @@ class DialogSlot:
             return
         self._open = False
         self._page.pop_dialog()
+        self._notify(False)
 
     def dismissed(self) -> None:
         """Record Flet-owned dismissal without popping another dialog."""
         if not self._open:
             return
         self._open = False
+        self._notify(False)
 
 
 def _outlined_button(

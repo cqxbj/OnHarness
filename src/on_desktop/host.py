@@ -259,6 +259,7 @@ class DesktopHost:
         self.page = page
         self.engine = engine
         self._registry = SessionRegistry()
+        self._active_waiters: list[asyncio.Future[None]] = []
         self._next_created_seq = 1
         for seq, item in enumerate(reversed(restored), start=1):
             # Restored items arrive newest-created first; assign higher seq to newer ones.
@@ -296,7 +297,10 @@ class DesktopHost:
         self._picker: ft.FilePicker | None = None
         # Serialize window-level modal dialogs (confirm_tool / ask_user) so
         # concurrent sessions cannot stack modals and pop the wrong dialog.
+        # Session-bound dialogs only show for the active session; switching is
+        # blocked while any modal dialog is open.
         self._modal_lock = asyncio.Lock()
+        self._open_modal_count = 0
         self._memory_cache_dirty = True
         self._cached_memories: tuple[MemoryRow, ...] = ()
         self._cached_memory_projects: tuple[str, ...] = ()
@@ -334,7 +338,56 @@ class DesktopHost:
 
     @_active_id.setter
     def _active_id(self, value: str) -> None:
+        previous = self._registry.active_id
         self._registry.set_active_id(value)
+        if previous != value:
+            self._notify_active_change()
+
+    def _notify_active_change(self) -> None:
+        """Wake session-bound modal requests waiting for their turn to show."""
+        waiters = self._active_waiters
+        if not waiters:
+            return
+        self._active_waiters = []
+        for waiter in waiters:
+            if not waiter.done():
+                waiter.set_result(None)
+
+    async def _wait_for_active_session(self, entry: SessionEntry) -> bool:
+        """Block until ``entry`` is the active session, or it is closing."""
+        loop = asyncio.get_running_loop()
+        while not self._closing and not entry.closing:
+            if entry.session.session_id == self._active_id:
+                return True
+            waiter: asyncio.Future[None] = loop.create_future()
+            self._active_waiters.append(waiter)
+            try:
+                await waiter
+            finally:
+                try:
+                    self._active_waiters.remove(waiter)
+                except ValueError:
+                    pass
+        return False
+
+    def _new_dialog_slot(self) -> DialogSlot:
+        """Create a tracked modal slot; navigation is blocked while it is open."""
+
+        def changed(opened: bool) -> None:
+            self._open_modal_count = max(0, self._open_modal_count + (1 if opened else -1))
+
+        return DialogSlot(self.page, on_state_change=changed)
+
+    def _modal_dialog_open(self) -> bool:
+        """Whether any page-level modal dialog is currently visible."""
+        if self._open_modal_count > 0:
+            return True
+        # Tool-detail dialogs are mounted by transcript_view directly; inspect
+        # Flet's dialog stack defensively so shortcuts cannot switch sessions
+        # behind them.
+        dialogs = getattr(self.page, "_dialogs", None)
+        controls = getattr(dialogs, "controls", ())
+        return any(bool(getattr(control, "open", False)) for control in controls)
 
     @property
     def _closing(self) -> bool:
@@ -1267,7 +1320,7 @@ class DesktopHost:
                 self._refresh()
 
     async def new_chat(self, workspace: str | Path | None = None) -> None:
-        if self._closing:
+        if self._closing or self._modal_dialog_open():
             return
         if workspace is None:
             if not self.engine.projects():
@@ -1339,29 +1392,22 @@ class DesktopHost:
         target = url.strip()
         if not target:
             return
-        closed = False
-
-        def mark_closed() -> None:
-            nonlocal closed
-            closed = True
+        slot = self._new_dialog_slot()
 
         def close_dialog() -> None:
-            if closed:
-                return
-            mark_closed()
-            self.page.pop_dialog()
+            slot.close()
 
         def confirm() -> None:
             close_dialog()
             self._open_link(target)
 
-        self.page.show_dialog(
+        slot.show(
             build_link_confirm_dialog(
                 self._palette(),
                 url=target,
                 on_cancel=close_dialog,
                 on_confirm=confirm,
-                on_dismiss=mark_closed,
+                on_dismiss=slot.dismissed,
             )
         )
 
@@ -1414,7 +1460,7 @@ class DesktopHost:
             return
 
         name = Path(target).name or target
-        slot = DialogSlot(self.page)
+        slot = self._new_dialog_slot()
 
         def confirm() -> None:
             slot.close()
@@ -1454,6 +1500,8 @@ class DesktopHost:
         for sid, item in matching:
             if item.begin_close():
                 claimed.append((sid, item))
+        if claimed:
+            self._notify_active_change()
 
         if self._active_id in matching_ids:
             # Removing the active project's last view must not jump into another
@@ -1491,7 +1539,7 @@ class DesktopHost:
                 return False
             loop = asyncio.get_running_loop()
             confirmed: asyncio.Future[bool] = loop.create_future()
-            slot = DialogSlot(self.page)
+            slot = self._new_dialog_slot()
 
             def finish(allow: bool, *, close: bool) -> None:
                 if confirmed.done():
@@ -1516,7 +1564,7 @@ class DesktopHost:
                 slot.close()
 
     async def pick_workspace(self) -> None:
-        if self._closing or self._picker is None:
+        if self._closing or self._modal_dialog_open() or self._picker is None:
             return
         active_entry = self._entries.get(self._active_id)
         initial_dir = (
@@ -1569,7 +1617,7 @@ class DesktopHost:
             )
         else:
             parent_dir = Path.home()
-        slot = DialogSlot(self.page)
+        slot = self._new_dialog_slot()
 
         async def browse_parent() -> None:
             nonlocal parent_dir
@@ -1685,8 +1733,12 @@ class DesktopHost:
                 await self._focus_composer()
 
     def switch_session(self, session_id: str) -> None:
-        """Activate an existing conversation; running turns keep going."""
-        if self._closing:
+        """Activate an existing conversation; running turns keep going.
+
+        Session switching is blocked while a modal dialog is open so a dialog
+        always belongs to the visible session.
+        """
+        if self._closing or self._modal_dialog_open():
             return
         entry = self._entries.get(session_id)
         if entry is None or entry.closing:
@@ -1741,6 +1793,7 @@ class DesktopHost:
         """
         if self._closing or not entry.begin_close():
             return
+        self._notify_active_change()
         was_active = session_id == self._active_id
         # Always land on a fresh blank draft when deleting the active session
         # instead of jumping unexpectedly into another saved conversation.
@@ -1888,19 +1941,38 @@ class DesktopHost:
         context_window: int | None = None,
     ) -> None:
         """Switch the active conversation's connection, model, and context window."""
-        if self._closing or self._active_id not in self._entries:
+        self._set_entry_connection(
+            self._entries.get(self._active_id),
+            name,
+            model=model,
+            context_window=context_window,
+        )
+
+    def _set_entry_connection(
+        self,
+        entry: SessionEntry | None,
+        name: str,
+        *,
+        model: str | None = None,
+        context_window: int | None = None,
+    ) -> None:
+        """Apply a connection choice to one captured session entry."""
+        if self._closing or entry is None or entry.closing:
+            return
+        if self._entries.get(entry.id) is not entry:
             return
         try:
-            self.session.set_connection(name, model=model, context_window=context_window)
+            entry.session.set_connection(name, model=model, context_window=context_window)
         except (RuntimeError, ValueError) as exc:
             self._event(
-                self.active,
+                entry,
                 add_note,
                 f"Could not switch model: {exc}",
             )
             return
-        self._save_setting_change(self.active)
-        self._refresh()
+        self._save_setting_change(entry)
+        if entry.id == self._active_id:
+            self._refresh()
 
     def open_model_picker(self) -> None:
         """Open the modal model picker dialog for the active conversation."""
@@ -1909,9 +1981,10 @@ class DesktopHost:
         connections = self.engine.connections()
         if not connections:
             return
+        target_entry = self.active
         snap = self.session.snapshot()
         ctx_window = self.session.context_usage().context_window
-        slot = DialogSlot(self.page)
+        slot = self._new_dialog_slot()
 
         def open_connections() -> None:
             self.open_settings(panel="connection")
@@ -1922,7 +1995,13 @@ class DesktopHost:
             window: int | None,
         ) -> None:
             # Session-only: defaults for new sessions are managed in Settings -> Connections.
-            self.set_session_connection(conn_name, model=model_id, context_window=window)
+            # Apply to the session that opened the picker, never whichever is active later.
+            self._set_entry_connection(
+                target_entry,
+                conn_name,
+                model=model_id,
+                context_window=window,
+            )
             slot.close()
 
         dialog = build_model_picker_dialog(
@@ -1952,7 +2031,7 @@ class DesktopHost:
         )
         if conn is None:
             return
-        slot = DialogSlot(self.page)
+        slot = self._new_dialog_slot()
 
         def apply_default(
             conn_name: str,
@@ -2103,6 +2182,8 @@ class DesktopHost:
 
     def _on_keyboard(self, e: KeyboardEvent) -> None:
         """Global shortcuts plus autocomplete highlight movement."""
+        if self._modal_dialog_open():
+            return
         command = getattr(e, "meta", False) or getattr(e, "ctrl", False)
         if command and e.key.lower() == "b":
             self.toggle_sidebar()
@@ -2180,125 +2261,152 @@ class DesktopHost:
         name: str,
         args: dict[str, object],
     ) -> str:
-        """Ask the user to approve a tool call (deny or allow_once)."""
-        async with self._modal_lock:
-            previous_phase = entry.activity_phase
-            previous_detail = entry.activity_phase_detail
-            self._update_activity(
-                entry,
-                phase=ActivityPhase.AWAITING_CONFIRM,
-                phase_detail=name,
-                waiting=True,
-            )
-            palette = self._palette()
-            loop = asyncio.get_running_loop()
-            decision: asyncio.Future[str] = loop.create_future()
-            slot = DialogSlot(self.page)
+        """Ask the active session's user to approve a tool call (deny or allow_once).
 
-            def dismiss_dialog() -> None:
-                if decision.done():
-                    return
-                # Flet already removed the dismissed dialog from the stack.
-                slot.dismissed()
-                decision.set_result(contracts.ConfirmDecision.DENY)
-
-            def resolve(choice: str) -> None:
-                if decision.done():
-                    return
-                decision.set_result(choice)
-                slot.close()
-
-            try:
-                view = entry.session.snapshot()
-                dialog = build_approval_dialog(
-                    palette,
-                    name=name,
-                    args=args,
-                    workspace=Path(view.workspace),
-                    on_decision=resolve,
-                    on_dismiss=dismiss_dialog,
-                )
-                slot.show(dialog)
-                return await decision
-            finally:
-                # Stop (or a shutdown) cancels this await. Without closing here the
-                # modal dialog would stay on screen and block the whole window.
-                slot.close()
+        A background session's request waits until that session is activated;
+        a dialog is never shown over a different session.
+        """
+        while True:
+            if not await self._wait_for_active_session(entry):
+                return contracts.ConfirmDecision.DENY
+            async with self._modal_lock:
+                if self._closing or entry.closing:
+                    return contracts.ConfirmDecision.DENY
+                if entry.session.session_id != self._active_id:
+                    # Active session changed while waiting for the modal lock.
+                    continue
+                previous_phase = entry.activity_phase
+                previous_detail = entry.activity_phase_detail
                 self._update_activity(
                     entry,
-                    phase=previous_phase,
-                    phase_detail=previous_detail,
-                    waiting=False,
+                    phase=ActivityPhase.AWAITING_CONFIRM,
+                    phase_detail=name,
+                    waiting=True,
                 )
+                palette = self._palette()
+                loop = asyncio.get_running_loop()
+                decision: asyncio.Future[str] = loop.create_future()
+                slot = self._new_dialog_slot()
+
+                def dismiss_dialog() -> None:
+                    if decision.done():
+                        return
+                    # Flet already removed the dismissed dialog from the stack.
+                    slot.dismissed()
+                    decision.set_result(contracts.ConfirmDecision.DENY)
+
+                def resolve(choice: str) -> None:
+                    if decision.done():
+                        return
+                    decision.set_result(choice)
+                    slot.close()
+
+                try:
+                    view = entry.session.snapshot()
+                    dialog = build_approval_dialog(
+                        palette,
+                        name=name,
+                        args=args,
+                        workspace=Path(view.workspace),
+                        on_decision=resolve,
+                        on_dismiss=dismiss_dialog,
+                    )
+                    slot.show(dialog)
+                    return await decision
+                finally:
+                    # Stop (or a shutdown) cancels this await. Without closing here
+                    # the modal dialog would stay on screen and block the window.
+                    slot.close()
+                    self._update_activity(
+                        entry,
+                        phase=previous_phase,
+                        phase_detail=previous_detail,
+                        waiting=False,
+                    )
 
     async def ask_user(
         self,
         entry: SessionEntry,
         request: contracts.AskUserRequest,
     ) -> contracts.AskUserResponse:
-        """Show the ask_user modal and wait for the user's answer."""
-        async with self._modal_lock:
-            previous_phase = entry.activity_phase
-            previous_detail = entry.activity_phase_detail
-            self._update_activity(
-                entry,
-                phase=ActivityPhase.AWAITING_ANSWER,
-                waiting=True,
-            )
-            palette = self._palette()
-            loop = asyncio.get_running_loop()
-            response: asyncio.Future[contracts.AskUserResponse] = loop.create_future()
-            slot = DialogSlot(self.page)
-
-            def finish(result: dict[str, object], *, close: bool) -> None:
-                if response.done():
-                    return
-                if close:
-                    slot.close()
-                else:
-                    # Flet already removed the dismissed dialog from the stack.
-                    slot.dismissed()
-                selected = result.get("selected_option")
-                response.set_result(
-                    contracts.AskUserResponse(
-                        answer=str(result.get("answer") or ""),
-                        selected_option=str(selected) if isinstance(selected, str) else None,
-                        timed_out=result.get("timed_out") is True,
+        """Show the active session's ask_user modal and wait for its answer."""
+        while True:
+            if not await self._wait_for_active_session(entry):
+                return contracts.AskUserResponse(
+                    answer=request.default_if_no_answer,
+                    selected_option=None,
+                    timed_out=True,
+                )
+            async with self._modal_lock:
+                if self._closing or entry.closing:
+                    return contracts.AskUserResponse(
+                        answer=request.default_if_no_answer,
+                        selected_option=None,
+                        timed_out=True,
                     )
-                )
-
-            def resolve(result: dict[str, object]) -> None:
-                finish(result, close=True)
-
-            def dismiss_dialog(result: dict[str, object]) -> None:
-                finish(result, close=False)
-
-            try:
-                options = [
-                    {"label": option.label, "detail": option.detail}
-                    for option in request.options
-                ]
-                dialog = build_ask_user_dialog(
-                    palette,
-                    question=request.question,
-                    options=options,
-                    allow_free_text=request.allow_free_text,
-                    default_if_no_answer=request.default_if_no_answer,
-                    on_answer=resolve,
-                    on_dismiss=dismiss_dialog,
-                )
-                slot.show(dialog)
-                return await response
-            finally:
-                # Stop (or a shutdown/timeout) cancels this await. Without closing
-                # here the modal dialog would stay on screen and block the window.
-                slot.close()
+                if entry.session.session_id != self._active_id:
+                    continue
+                previous_phase = entry.activity_phase
+                previous_detail = entry.activity_phase_detail
                 self._update_activity(
                     entry,
-                    phase=previous_phase,
-                    phase_detail=previous_detail,
-                    waiting=False,
+                    phase=ActivityPhase.AWAITING_ANSWER,
+                    waiting=True,
                 )
+                palette = self._palette()
+                loop = asyncio.get_running_loop()
+                response: asyncio.Future[contracts.AskUserResponse] = loop.create_future()
+                slot = self._new_dialog_slot()
+
+                def finish(result: dict[str, object], *, close: bool) -> None:
+                    if response.done():
+                        return
+                    if close:
+                        slot.close()
+                    else:
+                        # Flet already removed the dismissed dialog from the stack.
+                        slot.dismissed()
+                    selected = result.get("selected_option")
+                    response.set_result(
+                        contracts.AskUserResponse(
+                            answer=str(result.get("answer") or ""),
+                            selected_option=str(selected) if isinstance(selected, str) else None,
+                            timed_out=result.get("timed_out") is True,
+                        )
+                    )
+
+                def resolve(result: dict[str, object]) -> None:
+                    finish(result, close=True)
+
+                def dismiss_dialog(result: dict[str, object]) -> None:
+                    finish(result, close=False)
+
+                try:
+                    options = [
+                        {"label": option.label, "detail": option.detail}
+                        for option in request.options
+                    ]
+                    dialog = build_ask_user_dialog(
+                        palette,
+                        question=request.question,
+                        options=options,
+                        allow_free_text=request.allow_free_text,
+                        default_if_no_answer=request.default_if_no_answer,
+                        on_answer=resolve,
+                        on_dismiss=dismiss_dialog,
+                    )
+                    slot.show(dialog)
+                    return await response
+                finally:
+                    # Stop (or shutdown/timeout) cancels this await. Without closing
+                    # here the modal would stay on screen and block the window.
+                    slot.close()
+                    self._update_activity(
+                        entry,
+                        phase=previous_phase,
+                        phase_detail=previous_detail,
+                        waiting=False,
+                    )
 
     # -- settings callbacks ---------------------------------------------
 
