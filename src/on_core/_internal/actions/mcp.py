@@ -593,10 +593,12 @@ class _ServerConnection:
         self._stop = asyncio.Event()
         self._reconnect_lock = asyncio.Lock()
         self._owner_task: asyncio.Task[None] | None = None
+        self._retired = False
 
     def _is_alive(self) -> bool:
         return (
-            self._session is not None
+            not self._retired
+            and self._session is not None
             and self.state == McpServerState.CONNECTED
             and (self._owner_task is None or not self._owner_task.done())
         )
@@ -606,15 +608,22 @@ class _ServerConnection:
         async with self._reconnect_lock:
             if self._is_alive():
                 return True
-            if not self.config.enabled:
+            if self._retired or not self.config.enabled:
                 return False
             await self.close()
             self._ready.clear()
             self._stop.clear()
-            await self.connect()
+            await self._connect_locked()
             return self._is_alive()
 
     async def connect(self) -> None:
+        async with self._reconnect_lock:
+            await self._connect_locked()
+
+    async def _connect_locked(self) -> None:
+        if self._retired:
+            self.state = McpServerState.DISABLED
+            return
         if not self.config.enabled:
             self.state = McpServerState.DISABLED
             return
@@ -725,7 +734,7 @@ class _ServerConnection:
     async def _mark_disconnected(self, session: ClientSession, exc: Exception) -> None:
         """Close and mark ``session`` dead unless another caller already reconnected."""
         async with self._reconnect_lock:
-            if self._session is not session:
+            if self._retired or self._session is not session:
                 return
             self.state = McpServerState.ERROR
             self.error = f"{type(exc).__name__}: {exc}"
@@ -736,6 +745,8 @@ class _ServerConnection:
             reason = self.error or self.state
             return f"Error: MCP server '{self.config.name}' is not connected ({reason})"
         for attempt in range(2):
+            if self._retired:
+                break
             session = self._session
             if session is None:
                 break
@@ -766,7 +777,10 @@ class _ServerConnection:
         reason = self.error or self.state
         return f"Error: MCP server '{self.config.name}' is not connected ({reason})"
 
-    async def close(self) -> None:
+    async def close(self, *, permanent: bool = False) -> None:
+        if permanent:
+            self._retired = True
+            self.state = McpServerState.DISABLED
         self._stop.set()
         task = self._owner_task
         self._owner_task = None
@@ -791,6 +805,8 @@ class _ServerConnection:
             raise
         finally:
             self._session = None
+            if permanent:
+                self.state = McpServerState.DISABLED
 
 
 _INLINE_SCHEMA_LIMIT = 10
@@ -1084,4 +1100,4 @@ class McpManager:
         connections = list(self._connections.values())
         self._connections = {}
         if connections:
-            await asyncio.gather(*(conn.close() for conn in connections))
+            await asyncio.gather(*(conn.close(permanent=True) for conn in connections))

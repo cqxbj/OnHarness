@@ -1058,6 +1058,228 @@ async def test_mcp_connection_marks_dead_and_reconnects_on_transport_crash(
         await conn.close()
 
 
+async def test_mcp_connection_permanent_close_retires_and_transient_close_reconnects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #162: permanent close blocks reconnect; plain close still allows recovery."""
+    from contextlib import asynccontextmanager
+
+    from mcp import types as mcp_types
+
+    from on_core._internal.actions import mcp as mcp_mod
+
+    state: dict[str, object] = {"spawns": 0, "gate": None, "entered": None}
+
+    @asynccontextmanager
+    async def fake_stdio_client(_params, errlog=None):
+        state["spawns"] = int(state["spawns"]) + 1
+        yield (object(), object())
+
+    class FakeSession:
+        def __init__(self, _read, _write) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        async def initialize(self) -> None:
+            gate = state["gate"]
+            if gate is not None:
+                entered = state["entered"]
+                assert isinstance(entered, asyncio.Event)
+                entered.set()
+                await gate.wait()
+
+        async def list_tools(self, *, params=None):
+            tool = mcp_types.Tool(
+                name="ping", inputSchema={"type": "object", "properties": {}}
+            )
+            return type("Resp", (), {"tools": [tool], "next_cursor": None})()
+
+        async def call_tool(self, _tool_name: str, arguments=None):
+            return mcp_types.CallToolResult(
+                content=[mcp_types.TextContent(type="text", text="ok")],
+                isError=False,
+            )
+
+    monkeypatch.setattr(mcp_mod, "stdio_client", fake_stdio_client)
+    monkeypatch.setattr(mcp_mod, "ClientSession", FakeSession)
+
+    cfg = parse_mcp_server_spec(
+        {"name": "demo", "transport": "stdio", "command": "npx", "enabled": True}
+    )
+
+    # 1. close(permanent=True) retires the connection: no connect/reconnect/call_tool resurrection.
+    conn = mcp_mod._ServerConnection(cfg)
+    await conn.connect()
+    assert conn.state == "connected"
+    assert state["spawns"] == 1
+    await conn.close(permanent=True)
+    assert conn.state == "disabled"
+    assert conn._is_alive() is False
+    assert conn._owner_task is None
+    await conn.connect()
+    assert conn.state == "disabled"
+    assert state["spawns"] == 1
+    assert await conn.reconnect() is False
+    assert state["spawns"] == 1
+    result = await conn.call_tool("ping", {})
+    assert "not connected" in result
+    assert state["spawns"] == 1
+
+    # 2. Plain close() is still transient and reconnectable.
+    conn2 = mcp_mod._ServerConnection(cfg)
+    await conn2.connect()
+    assert state["spawns"] == 2
+    await conn2.close()
+    assert conn2._retired is False
+    assert await conn2.reconnect() is True
+    assert conn2.state == "connected"
+    assert state["spawns"] == 3
+    await conn2.close(permanent=True)
+
+    # 3. Permanent close during an in-flight connect cancels it and leaves it retired.
+    gate = asyncio.Event()
+    state["gate"] = gate
+    state["entered"] = asyncio.Event()
+    conn3 = mcp_mod._ServerConnection(cfg)
+    connect_task = asyncio.create_task(conn3.connect())
+    await asyncio.wait_for(state["entered"].wait(), timeout=1.0)
+    assert conn3._owner_task is not None
+    await conn3.close(permanent=True)
+    await asyncio.wait_for(connect_task, timeout=1.0)
+    assert conn3._owner_task is None
+    assert conn3.state == "disabled"
+    assert state["spawns"] == 4
+    assert await conn3.reconnect() is False
+    await conn3.connect()
+    assert state["spawns"] == 4
+    assert conn3.state == "disabled"
+
+
+async def test_mcp_detached_connection_never_reconnects_after_manager_retire(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #162: in-flight call_tool on a detached connection must not resurrect it."""
+    import json
+    from contextlib import asynccontextmanager
+
+    import anyio
+    from mcp import types as mcp_types
+
+    from on_core._internal.actions import mcp as mcp_mod
+
+    state: dict[str, object] = {"spawns": 0, "entered": None, "closed": None}
+
+    @asynccontextmanager
+    async def fake_stdio_client(_params, errlog=None):
+        state["spawns"] = int(state["spawns"]) + 1
+        try:
+            yield (object(), object())
+        finally:
+            closed = state["closed"]
+            assert isinstance(closed, asyncio.Event)
+            closed.set()
+
+    class FakeSession:
+        def __init__(self, _read, _write) -> None:
+            self.first = state["spawns"] == 1
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        async def initialize(self) -> None:
+            pass
+
+        async def list_tools(self, *, params=None):
+            tool = mcp_types.Tool(
+                name="ping", inputSchema={"type": "object", "properties": {}}
+            )
+            return type("Resp", (), {"tools": [tool], "next_cursor": None})()
+
+        async def call_tool(self, _tool_name: str, arguments=None):
+            if self.first:
+                entered = state["entered"]
+                closed = state["closed"]
+                assert isinstance(entered, asyncio.Event)
+                assert isinstance(closed, asyncio.Event)
+                entered.set()
+                await closed.wait()
+                raise anyio.ClosedResourceError()
+            return mcp_types.CallToolResult(
+                content=[mcp_types.TextContent(type="text", text="resurrected")],
+                isError=False,
+            )
+
+    monkeypatch.setattr(mcp_mod, "stdio_client", fake_stdio_client)
+    monkeypatch.setattr(mcp_mod, "ClientSession", FakeSession)
+
+    async def run_case(name: str, mutation, expected_spawns: int) -> None:
+        state["spawns"] = 0
+        state["entered"] = asyncio.Event()
+        state["closed"] = asyncio.Event()
+        config_path = tmp_path / f"{name}.json"
+        config_path.write_text(
+            json.dumps(
+                {
+                    "mcpServers": {
+                        "demo": {
+                            "transport": "stdio",
+                            "command": "echo",
+                            "enabled": True,
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        mgr = mcp_mod.McpManager(config_path)
+        await mgr.start()
+        assert state["spawns"] == 1
+        old_conn = mgr._connections["demo"]
+
+        in_flight = asyncio.create_task(mgr.call_tool("demo", "ping", {}))
+        await asyncio.wait_for(state["entered"].wait(), timeout=1.0)
+        await mutation(mgr)
+        result = await asyncio.wait_for(in_flight, timeout=1.0)
+        assert "resurrected" not in result
+        assert result.startswith("Error: MCP server 'demo'")
+        assert "not connected" in result or "failed" in result
+        assert state["spawns"] == expected_spawns
+        assert old_conn._owner_task is None
+        assert old_conn._is_alive() is False
+        assert await old_conn.reconnect() is False
+        assert state["spawns"] == expected_spawns
+        await mgr.close()
+
+    await run_case("delete", lambda mgr: mgr.delete_server("demo"), expected_spawns=1)
+    await run_case(
+        "disable", lambda mgr: mgr.toggle_server("demo", False), expected_spawns=1
+    )
+    await run_case("reload", lambda mgr: mgr.reload(), expected_spawns=2)
+    await run_case("close", lambda mgr: mgr.close(), expected_spawns=1)
+    await run_case(
+        "save",
+        lambda mgr: mgr.save_server_spec(
+            {
+                "name": "demo",
+                "transport": "stdio",
+                "command": "echo2",
+                "enabled": True,
+            },
+            existing_name="demo",
+        ),
+        expected_spawns=2,
+    )
+
+
 async def test_mcp_config_preserves_bom_top_level_keys_and_malformed_entries(
     tmp_path: Path,
 ) -> None:
