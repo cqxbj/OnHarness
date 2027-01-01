@@ -1713,7 +1713,12 @@ async def test_serial_tool_errors_preserve_history_pairing_and_restore(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Issues #18 & #128: serial failures always emit and record an Error tool result."""
-    from on_core._internal.loop import tool_dispatch
+    from on_core._internal.loop import session_orchestrator, tool_dispatch
+    from on_core._internal.primitives.sandbox import SandboxStatus
+
+    active_sb = lambda: SandboxStatus(enabled=True, backend="seatbelt")  # noqa: E731
+    monkeypatch.setattr(session_orchestrator, "sandbox_status", active_sb)
+    monkeypatch.setattr(tool_dispatch, "sandbox_status", active_sb)
 
     ws = tmp_path / "ws"
     ws.mkdir()
