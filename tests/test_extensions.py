@@ -446,19 +446,17 @@ async def test_skills_project_override_and_custom_data_dir(tmp_path: Path) -> No
     ws.mkdir()
 
     async with Engine() as local:
-        local.save_skill(
-            contracts.SkillInput(
-                name="demo", description="User demo", body="User body", scope="user"
-            )
+        user_skill_dir = Path(local.skills_dir) / "demo"
+        user_skill_dir.mkdir(parents=True)
+        (user_skill_dir / "SKILL.md").write_text(
+            "---\nname: demo\ndescription: User demo\n---\n\nUser body\n",
+            encoding="utf-8",
         )
-        local.save_skill(
-            contracts.SkillInput(
-                name="demo",
-                description="Project demo",
-                body="Project body",
-                scope="project",
-            ),
-            workspace=ws,
+        project_skill_dir = ws / ".on-harness" / "skills" / "demo"
+        project_skill_dir.mkdir(parents=True)
+        (project_skill_dir / "SKILL.md").write_text(
+            "---\nname: demo\ndescription: Project demo\n---\n\nProject body\n",
+            encoding="utf-8",
         )
         entries = local.skills(workspace=ws)
         assert [(e.name, e.scope) for e in entries] == [("demo", "project")]
@@ -480,7 +478,12 @@ async def test_skills_project_override_and_custom_data_dir(tmp_path: Path) -> No
     async with Engine(other_data) as other:
         # Project skills still work; a separate data dir has its own user skills.
         assert [(e.name, e.scope) for e in other.skills(workspace=ws)] == [("demo", "project")]
-        other.save_skill(contracts.SkillInput(name="x", description="d", body="b", scope="user"))
+        other_user_dir = Path(other.skills_dir) / "x"
+        other_user_dir.mkdir(parents=True)
+        (other_user_dir / "SKILL.md").write_text(
+            "---\nname: x\ndescription: d\n---\n\nb\n",
+            encoding="utf-8",
+        )
         assert {(e.name, e.scope) for e in other.skills(workspace=ws)} == {
             ("demo", "project"),
             ("x", "user"),
@@ -1428,61 +1431,6 @@ async def test_mcp_manager_rejects_operations_after_close(tmp_path: Path) -> Non
     await mgr.close()  # idempotent
 
 
-def test_delete_skill_rejects_symlinked_and_bounds_oversized_skill_md(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from on_core._internal.state import skills as skills_mod
-
-    skills_root = tmp_path / "skills"
-    skills_root.mkdir()
-
-    # 1. Symlinked SKILL.md pointing outside the skill directory is rejected.
-    outside = tmp_path / "outside.md"
-    outside.write_text(
-        "---\nname: demo\ndescription: SECRET OUTSIDE CONTENT\n---\n\nsecret\n",
-        encoding="utf-8",
-    )
-    sym_dir = skills_root / "demo"
-    sym_dir.mkdir()
-    try:
-        (sym_dir / "SKILL.md").symlink_to(outside)
-    except OSError:
-        sym_created = False
-    else:
-        sym_created = True
-    if sym_created:
-        with pytest.raises(ValueError, match="symlink"):
-            skills_mod.delete_skill("demo", directory=skills_root)
-        assert sym_dir.exists()
-        assert outside.exists()
-
-    # 2. Oversized regular SKILL.md skips metadata read (bounded) while still deleting dir.
-    monkeypatch.setattr(skills_mod, "SKILL_FILE_MAX_BYTES", 64)
-    huge_dir = skills_root / "huge"
-    huge_dir.mkdir()
-    (huge_dir / "SKILL.md").write_text(
-        "---\nname: huge\ndescription: too big\n---\n\n" + ("x" * 200),
-        encoding="utf-8",
-    )
-    removed_huge = skills_mod.delete_skill("huge", directory=skills_root)
-    assert removed_huge.name == "huge"
-    assert removed_huge.description == ""
-    assert not huge_dir.exists()
-
-    # 3. Valid regular SKILL.md within size limit returns description and deletes dir.
-    ok_dir = skills_root / "ok"
-    ok_dir.mkdir()
-    (ok_dir / "SKILL.md").write_text(
-        "---\nname: ok\ndescription: small\n---\n\nhi\n",
-        encoding="utf-8",
-    )
-    removed_ok = skills_mod.delete_skill("ok", directory=skills_root)
-    assert removed_ok.name == "ok"
-    assert removed_ok.description == "small"
-    assert not ok_dir.exists()
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX symlink semantics")
 def test_project_skills_root_symlink_traversal_and_skill_md_guards(
     tmp_path: Path,
@@ -1494,8 +1442,7 @@ def test_project_skills_root_symlink_traversal_and_skill_md_guards(
     empty_user = tmp_path / "empty_user_skills"
     empty_user.mkdir()
 
-    # 1. Symlinked .on-harness/skills -> .. must NOT expose workspace/src as a skill
-    #    or allow delete_skill to rmtree workspace/src or save_skill to write outside.
+    # 1. Symlinked .on-harness/skills -> .. must NOT expose workspace/src as a skill.
     ws = tmp_path / "repo"
     ws.mkdir()
     src_dir = ws / "src"
@@ -1511,16 +1458,7 @@ def test_project_skills_root_symlink_traversal_and_skill_md_guards(
     assert skills_mod.entries(ws, directory=empty_user) == ()
     with pytest.raises(ValueError, match="unknown skill"):
         skills_mod.load_skill("src", ws, directory=empty_user)
-    with pytest.raises(ValueError, match="symlink"):
-        skills_mod.delete_skill("src", scope="project", workspace=ws, directory=empty_user)
     assert src_dir.is_dir() and (src_dir / "app.py").read_text(encoding="utf-8") == "important\n"
-    with pytest.raises(ValueError, match="symlink"):
-        skills_mod.save_skill(
-            {"name": "evil", "description": "d", "body": "b", "scope": "project"},
-            workspace=ws,
-            directory=empty_user,
-        )
-    assert not (ws / "evil").exists()
 
     # 2. Symlinked .on-harness parent component is also rejected.
     ws2 = tmp_path / "repo2"
@@ -1534,17 +1472,9 @@ def test_project_skills_root_symlink_traversal_and_skill_md_guards(
     (ws2 / ".on-harness").symlink_to("real_dir")
 
     assert skills_mod.entries(ws2, directory=empty_user) == ()
-    with pytest.raises(ValueError, match="symlink"):
-        skills_mod.delete_skill("demo", scope="project", workspace=ws2, directory=empty_user)
     assert (decoy_target / "skills" / "demo").is_dir()
-    with pytest.raises(ValueError, match="symlink"):
-        skills_mod.save_skill(
-            {"name": "new-one", "description": "d", "body": "b", "scope": "project"},
-            workspace=ws2,
-            directory=empty_user,
-        )
 
-    # 3. Symlinked user skills root is rejected on discovery, save, and delete.
+    # 3. Symlinked user skills root is rejected on discovery.
     real_user_target = tmp_path / "real_user_target"
     (real_user_target / "keep").mkdir(parents=True)
     (real_user_target / "keep" / "SKILL.md").write_text(
@@ -1555,27 +1485,19 @@ def test_project_skills_root_symlink_traversal_and_skill_md_guards(
     user_link.symlink_to(real_user_target)
 
     assert skills_mod.entries(directory=user_link) == ()
-    with pytest.raises(ValueError, match="symlink"):
-        skills_mod.delete_skill("keep", scope="user", directory=user_link)
     assert (real_user_target / "keep").is_dir()
-    with pytest.raises(ValueError, match="symlink"):
-        skills_mod.save_skill(
-            {"name": "x", "description": "d", "body": "b", "scope": "user"},
-            directory=user_link,
-        )
 
     # 4. entries() and load_skill() reject symlinked SKILL.md (even to sibling skill)
     #    and enforce SKILL_FILE_MAX_BYTES, while valid project skills still work cleanly.
     ws3 = tmp_path / "repo3"
     ws3.mkdir()
-    saved = skills_mod.save_skill(
-        {"name": "legit", "description": "ok", "body": "hello", "scope": "project"},
-        workspace=ws3,
-        directory=empty_user,
-    )
-    assert saved.name == "legit"
-
     proj_root = ws3 / ".on-harness" / "skills"
+    legit_dir = proj_root / "legit"
+    legit_dir.mkdir(parents=True)
+    (legit_dir / "SKILL.md").write_text(
+        "---\nname: legit\ndescription: ok\n---\n\nhello\n",
+        encoding="utf-8",
+    )
     sym_skill = proj_root / "stolen"
     sym_skill.mkdir()
     (sym_skill / "SKILL.md").symlink_to(proj_root / "legit" / "SKILL.md")
@@ -1600,11 +1522,7 @@ def test_project_skills_root_symlink_traversal_and_skill_md_guards(
     assert any("huge" in w and "exceeds" in w for w in warnings_big)
     with pytest.raises(ValueError, match="exceeds"):
         skills_mod.load_skill("huge", ws3, directory=empty_user)
-
-    # Legitimate project skill deletes cleanly.
-    deleted = skills_mod.delete_skill("legit", scope="project", workspace=ws3, directory=empty_user)
-    assert deleted.name == "legit"
-    assert not (proj_root / "legit").exists()
+    assert legit_dir.is_dir()
 
 
 @pytest.mark.parametrize(
@@ -1624,31 +1542,6 @@ def test_project_skills_root_symlink_traversal_and_skill_md_guards(
         "LPT9",
     ],
 )
-def test_validate_skill_name_rejects_trailing_dot_and_reserved_names(
-    tmp_path: Path,
-    name: str,
-) -> None:
-    """Issue #97: reject names that Windows cannot store as directories."""
-    from on_core._internal.state import skills as skills_mod
-
-    with pytest.raises(ValueError):
-        skills_mod.validate_skill_name(name)
-    with pytest.raises(ValueError):
-        skills_mod.save_skill(
-            {"name": name, "description": "d", "body": "b"},
-            directory=tmp_path / "skills",
-        )
-    assert not (tmp_path / "skills" / name).exists()
-
-
-@pytest.mark.parametrize("name", ["demo", "a", "v1.2", "my-con", "console", "com10", "a" * 64])
-def test_validate_skill_name_accepts_portable_names(name: str) -> None:
-    from on_core._internal.state import skills as skills_mod
-
-    assert skills_mod.validate_skill_name(name) == name
-
-
-@pytest.mark.parametrize("name", ["CON", "demo."])
 def test_parse_skill_meta_rejects_unsafe_skill_names(name: str) -> None:
     from on_core._internal.state import skills as skills_mod
 
@@ -1939,11 +1832,11 @@ def test_memory_agent_ops_survive_concurrent_root_swap_race(tmp_path: Path) -> N
     assert [p.name for p in victim_mem_dir.iterdir()] == ["deadbeef9999.json"]
 
 
-def test_skill_case_collision_is_rejected_across_save_delete_and_load(
+def test_skill_case_collision_does_not_load_another_skill(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Issue #84: folded skill names never overwrite, delete, or load another skill."""
+    """Issue #84: a folded skill name never loads a differently-cased skill."""
     import os
 
     from on_core._internal.state import skills as skills_mod
@@ -1970,40 +1863,16 @@ def test_skill_case_collision_is_rejected_across_save_delete_and_load(
 
         monkeypatch.setattr(skills_mod.os.path, "lexists", fake_lexists)
 
-    # 1. save with a case-colliding name is rejected without touching MySkill.
-    with pytest.raises(ValueError, match="collides") as excinfo:
-        skills_mod.save_skill(
-            {"name": "myskill", "description": "new", "body": "new body"},
-            directory=skills_root,
-        )
-    if case_insensitive:
-        assert "MySkill" in str(excinfo.value)
-    assert [entry.name for entry in skills_root.iterdir()] == ["MySkill"]
-    assert (existing / "SKILL.md").read_text(encoding="utf-8") == original
-    assert bundled.read_text(encoding="utf-8") == "keep\n"
-    assert [skill.name for skill in skills_mod.entries(directory=skills_root)] == ["MySkill"]
-
-    # 2. delete with a case-colliding name must not remove MySkill.
-    with pytest.raises(ValueError, match="collides"):
-        skills_mod.delete_skill("myskill", directory=skills_root)
-    assert existing.is_dir()
-    assert bundled.read_text(encoding="utf-8") == "keep\n"
-
-    # 3. load with a case-colliding name does not load MySkill.
+    # Case-colliding load does not load MySkill.
     with pytest.raises(ValueError, match="unknown skill"):
         skills_mod.load_skill("myskill", directory=skills_root)
 
-    # 4. The exact on-disk name still updates, loads, and deletes normally.
-    saved = skills_mod.save_skill(
-        {"name": "MySkill", "description": "updated", "body": "updated body"},
-        directory=skills_root,
-    )
-    assert saved.description == "updated"
+    # The exact on-disk name still loads normally.
     loaded = skills_mod.load_skill("MySkill", directory=skills_root)
-    assert "updated body" in loaded.body
-    deleted = skills_mod.delete_skill("MySkill", directory=skills_root)
-    assert deleted.name == "MySkill"
-    assert [entry.name for entry in skills_root.iterdir()] == []
+    assert "body" in loaded.body
+    assert (existing / "SKILL.md").read_text(encoding="utf-8") == original
+    assert bundled.read_text(encoding="utf-8") == "keep\n"
+    assert [skill.name for skill in skills_mod.entries(directory=skills_root)] == ["MySkill"]
 
 
 def test_load_skill_skips_folded_project_skill_for_exact_user_skill(tmp_path: Path) -> None:

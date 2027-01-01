@@ -50,7 +50,6 @@ _SETTINGS_CAPABILITY_SCOPES = (
     ("runtime_config", _MutationScope.LIVE),
     ("connections", _MutationScope.LIVE),
     ("permissions", _MutationScope.LIVE),
-    ("skills", _MutationScope.LIVE),
     ("mcp_servers", _MutationScope.IDLE),
     ("memories", _MutationScope.LIVE),
 )
@@ -70,14 +69,15 @@ class Engine:
     another run.
 
     Settings mutation contract:
-      * runtime config, connections, permissions, skills, and memories are
-        live-safe; MCP server mutations require no active conversation
+      * runtime config, connections, permissions, and memories are live-safe;
+        MCP server mutations require no active conversation; skill refresh
+        rescans the folder live without mutating skill files
       * :meth:`settings_capabilities` reads the same scope gate enforced on writes
       * pure writes return ``None`` and raise on error; warning-producing calls
         (``start``, ``reload_*``, MCP mutations) return ``tuple[str, ...]``
       * :meth:`subscribe` emits domain change notices (config/connections emit
         via ``ConfigStore``, memories via ``_memory.subscribe_changes``, and
-        permissions/skills/MCP emit explicitly after each mutation)
+        permissions/skills/MCP emit explicitly after each change)
     """
 
     version_label = _version.DISPLAY_VERSION
@@ -216,7 +216,6 @@ class Engine:
             runtime_config=values["runtime_config"],
             connections=values["connections"],
             permissions=values["permissions"],
-            skills=values["skills"],
             mcp_servers=values["mcp_servers"],
             memories=values["memories"],
         )
@@ -703,38 +702,6 @@ class Engine:
         warnings = _skills.reload_skills(workspace, directory=self._paths.skills_dir)
         self._emit_change(contracts.SettingsDomain.SKILLS)
         return warnings
-
-    def save_skill(
-        self,
-        spec: contracts.SkillInput | Mapping[str, object],
-        *,
-        workspace: str | Path | None = None,
-    ) -> None:
-        """Create or update a skill's ``SKILL.md`` (preserving bundled files)."""
-        self._ensure_mutation_allowed(_MutationScope.LIVE, "change skills")
-        _skills.save_skill(
-            _projectors.spec_mapping(spec),
-            workspace=workspace,
-            directory=self._paths.skills_dir,
-        )
-        self._emit_change(contracts.SettingsDomain.SKILLS)
-
-    def delete_skill(
-        self,
-        name: str,
-        *,
-        scope: str = "user",
-        workspace: str | Path | None = None,
-    ) -> None:
-        """Delete one skill directory from the selected scope."""
-        self._ensure_mutation_allowed(_MutationScope.LIVE, "delete skills")
-        _skills.delete_skill(
-            name,
-            scope=scope,
-            workspace=workspace,
-            directory=self._paths.skills_dir,
-        )
-        self._emit_change(contracts.SettingsDomain.SKILLS)
 
     # -- memories --------------------------------------------------------
     # Note: create/update/delete emit SettingsDomain.MEMORIES automatically via

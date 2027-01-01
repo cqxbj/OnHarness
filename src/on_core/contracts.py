@@ -234,7 +234,6 @@ class SettingsCapabilitiesOutput:
     runtime_config: bool
     connections: bool
     permissions: bool
-    skills: bool
     mcp_servers: bool
     memories: bool
 
@@ -495,16 +494,6 @@ class MemoryUpdateInput:
     kind: MemoryKind | str | None = None
     tags: tuple[str, ...] | None = None
     pinned: bool | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class SkillInput:
-    """Input specification for saving one ``SKILL.md`` document."""
-
-    name: str
-    description: str
-    body: str
-    scope: SkillScope | str = SkillScope.USER
 
 
 @dataclass(frozen=True, slots=True)
