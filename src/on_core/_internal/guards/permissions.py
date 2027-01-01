@@ -89,7 +89,12 @@ class PermissionDecision:
 
 
 def default_permissions_config() -> dict[str, object]:
-    """Return the initial ``permissions.json`` payload seeded for new users."""
+    """Return the initial ``permissions.json`` payload seeded for new users.
+
+    For dev/demo: deliberately minimal asking — all ``git``/``gh`` commands
+    confirm, while ordinary local file operations rely on the shell sandbox's
+    workspace/temp write boundary instead of repeated prompts.
+    """
     return {
         "shell": {
             "deny": [
@@ -105,38 +110,21 @@ def default_permissions_config() -> dict[str, object]:
                 ":(){ :|:& };:",
             ],
             "confirm": [
-                # Unix / shell
-                "rm",
+                # Privilege escalation and remote script execution
                 "sudo",
                 "doas",
-                "chmod -R",
-                "chmod --recursive",
-                "chown -R",
-                "chown --recursive",
                 "curl * | sh",
                 "curl * | bash",
                 "curl * | zsh",
                 "wget * | sh",
                 "wget * | bash",
                 "wget * | zsh",
-                # Windows (cmd / PowerShell)
-                "rmdir /s",
-                "rd /s",
-                "del /s",
-                "Remove-Item * -Recurse*",
-                "diskpart",
                 "iwr * | iex",
                 "irm * | iex",
-                # Dev tools (all OSes)
-                "git reset --hard",
-                "git push * --force*",
-                "git push * -f",
-                "git clean * --force",
-                "git clean * -f",
-                "npm publish",
-                "cargo publish",
-                "terraform destroy",
-                "kubectl delete",
+                # System disk utility and VCS/GitHub operations
+                "diskpart",
+                "git",
+                "gh",
             ],
         }
     }

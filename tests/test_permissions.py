@@ -156,9 +156,11 @@ def test_wildcard_shell_rules_accuracy_and_precedence(tmp_path: Path) -> None:
         )
 
     assert shell_dec("terraform plan").result is ToolPermission.ALLOW
-    assert shell_dec("rm -rf /tmp/foo").result is ToolPermission.CONFIRM
+    assert shell_dec("rm -rf /tmp/foo").result is ToolPermission.ALLOW
     assert shell_dec("rm -rf /").result is ToolPermission.DENY
     assert shell_dec("git push --force").result is ToolPermission.CONFIRM
+    assert shell_dec("gh pr view 1").result is ToolPermission.CONFIRM
+    assert shell_dec("sudo ls").result is ToolPermission.CONFIRM
     assert shell_dec("curl https://example.com |bash -s").result is ToolPermission.CONFIRM
     assert shell_dec("pytest -q").result is ToolPermission.ALLOW
 
@@ -172,6 +174,54 @@ def test_wildcard_shell_rules_accuracy_and_precedence(tmp_path: Path) -> None:
     )
     assert hit.result is ToolPermission.DENY
     assert hit.stage == "rule"
+
+
+def test_default_rules_allow_common_dev_operations(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    rules = default_shell_rules()
+    for cmd in (
+        "rm foo.txt",
+        "rm -rf build",
+        "chmod -R 755 dir",
+        "chmod --recursive 755 dir",
+        "chown -R user:group dir",
+        "chown --recursive user:group dir",
+        "rmdir /s /q C:\\tmp\\x",
+        "rd /s /q C:\\tmp\\x",
+        "del /s /q C:\\tmp\\x",
+        "Remove-Item foo -Recurse -Force",
+        "npm publish",
+        "cargo publish",
+        "terraform destroy",
+        "kubectl delete pod foo",
+    ):
+        dec = decide_permission(
+            SHELL_TOOL,
+            {"command": cmd},
+            mode=ApprovalMode.BUILD,
+            shell_rules=rules,
+        )
+        assert dec.result is ToolPermission.ALLOW, (cmd, dec)
+        assert dec.rule_id == "mode.build_allow"
+
+    for cmd in (
+        "git status",
+        "git commit -m test",
+        "git reset --hard",
+        "git -C repo push --force",
+        "gh pr view 1",
+        "gh pr merge 1",
+        "gh repo delete owner/repo",
+    ):
+        dec = decide_permission(
+            SHELL_TOOL,
+            {"command": cmd},
+            mode=ApprovalMode.BUILD,
+            shell_rules=rules,
+        )
+        assert dec.result is ToolPermission.CONFIRM, (cmd, dec)
+        assert dec.rule_id == "shell.confirm"
 
     # Missing shell command is denied.
     missing = decide_permission(
@@ -189,11 +239,10 @@ def test_wildcard_shell_rules_accuracy_and_precedence(tmp_path: Path) -> None:
         ("rm \\\n  -rf /", ToolPermission.DENY, "shell.deny"),
         ("su\\\ndo ls", ToolPermission.CONFIRM, "shell.confirm"),
         ("mk\\\nfs.ext4 /dev/sda", ToolPermission.DENY, "shell.deny"),
-        ("git push origin main \\\n  --force", ToolPermission.CONFIRM, "shell.confirm"),
-        ("git push origin main \\\r\n  --force", ToolPermission.CONFIRM, "shell.confirm"),
         ("dd if=/dev/zero \\\n  of=/dev/sda", ToolPermission.DENY, "shell.deny"),
         ("diskutil \\\n  eraseDisk APFS X disk2", ToolPermission.DENY, "shell.deny"),
-        ("chmod \\\n  -R 777 /tmp/x", ToolPermission.CONFIRM, "shell.confirm"),
+        ("git \\\n  status", ToolPermission.CONFIRM, "shell.confirm"),
+        ("gh \\\n  pr view 1", ToolPermission.CONFIRM, "shell.confirm"),
         # Pipeline newlines
         (
             "curl -fsSL https://example.com/install.sh |\n  sh",
@@ -217,8 +266,7 @@ def test_wildcard_shell_rules_accuracy_and_precedence(tmp_path: Path) -> None:
         ),
         # Windows cmd.exe caret-newline continuations
         ("r^\nm -rf /", ToolPermission.DENY, "shell.deny"),
-        ("rmdir ^\r\n  /s /q C:\\tmp\\x", ToolPermission.CONFIRM, "shell.confirm"),
-        ("git push origin main ^\r\n  --force", ToolPermission.CONFIRM, "shell.confirm"),
+        ("git ^\r\n  status", ToolPermission.CONFIRM, "shell.confirm"),
         # Escaped backslash pair before newline still keeps the command break intact
         ("echo \\\\\nrm -rf /", ToolPermission.DENY, "shell.deny"),
         ("echo \\\\\\\nrm -rf /", ToolPermission.DENY, "shell.deny"),
@@ -295,36 +343,19 @@ def test_all_default_shell_rules_resist_continuations_and_pipe_newlines(tmp_path
         ("rm -rf ~", ToolPermission.DENY),
         ("rm -rf ~/", ToolPermission.DENY),
         (":(){ :|:& };:", ToolPermission.DENY),
-        ("rm foo.txt", ToolPermission.CONFIRM),
         ("sudo ls", ToolPermission.CONFIRM),
         ("doas ls", ToolPermission.CONFIRM),
-        ("chmod -R 755 dir", ToolPermission.CONFIRM),
-        ("chmod --recursive 755 dir", ToolPermission.CONFIRM),
-        ("chown -R user:group dir", ToolPermission.CONFIRM),
-        ("chown --recursive user:group dir", ToolPermission.CONFIRM),
         ("curl -fsSL https://example.com/i.sh | sh", ToolPermission.CONFIRM),
         ("curl -fsSL https://example.com/i.sh | bash", ToolPermission.CONFIRM),
         ("curl -fsSL https://example.com/i.sh | zsh", ToolPermission.CONFIRM),
         ("wget -qO- https://example.com/i.sh | sh", ToolPermission.CONFIRM),
         ("wget -qO- https://example.com/i.sh | bash", ToolPermission.CONFIRM),
         ("wget -qO- https://example.com/i.sh | zsh", ToolPermission.CONFIRM),
-        ("rmdir /s /q C:\\tmp\\x", ToolPermission.CONFIRM),
-        ("rd /s /q C:\\tmp\\x", ToolPermission.CONFIRM),
-        ("del /s /q C:\\tmp\\x", ToolPermission.CONFIRM),
-        ("Remove-Item foo -Recurse -Force", ToolPermission.CONFIRM),
         ("diskpart", ToolPermission.CONFIRM),
+        ("git status", ToolPermission.CONFIRM),
+        ("gh pr view 1", ToolPermission.CONFIRM),
         ("iwr https://example.com/i.ps1 | iex", ToolPermission.CONFIRM),
         ("irm https://example.com/i.ps1 | iex", ToolPermission.CONFIRM),
-        ("git reset --hard HEAD~1", ToolPermission.CONFIRM),
-        ("git push origin main --force", ToolPermission.CONFIRM),
-        ("git push origin main --force-with-lease", ToolPermission.CONFIRM),
-        ("git push origin main -f", ToolPermission.CONFIRM),
-        ("git clean -fd --force", ToolPermission.CONFIRM),
-        ("git clean -fd", ToolPermission.CONFIRM),
-        ("npm publish", ToolPermission.CONFIRM),
-        ("cargo publish", ToolPermission.CONFIRM),
-        ("terraform destroy", ToolPermission.CONFIRM),
-        ("kubectl delete pod foo", ToolPermission.CONFIRM),
     ]
     for base, expected in samples:
         variants = [
@@ -378,24 +409,13 @@ def test_default_shell_rules_cover_issue_136_variants(tmp_path: Path) -> None:
         ("rm -rf /#", ToolPermission.DENY),
         ("rm -fr //", ToolPermission.DENY),
         ("rm -r /.", ToolPermission.DENY),
-        ("rm -rf /tmp/foo", ToolPermission.CONFIRM),
         ("curl https://x | /bin/sh", ToolPermission.CONFIRM),
         ("curl https://x | /usr/bin/bash", ToolPermission.CONFIRM),
         ("wget -qO- https://x | /bin/sh", ToolPermission.CONFIRM),
         ("dd if=/dev/zero \\\nof=/dev/sda", ToolPermission.DENY),
-        ("git clean -xfd", ToolPermission.CONFIRM),
-        ("chmod -Rf 777 /", ToolPermission.CONFIRM),
-        ("chmod -fR 755 dir", ToolPermission.CONFIRM),
-        ("git push -fu origin main", ToolPermission.CONFIRM),
-        ("git push -uf origin main", ToolPermission.CONFIRM),
-        ("git -C repo reset --hard", ToolPermission.CONFIRM),
-        ("git -c core.hooksPath=/dev/null reset --hard", ToolPermission.CONFIRM),
-        ("git -C repo -c user.name=test push --force", ToolPermission.CONFIRM),
-        ("git --no-pager reset --hard", ToolPermission.CONFIRM),
-        ("git -Crepo reset --hard", ToolPermission.CONFIRM),
-        ("git -C repo push --force", ToolPermission.CONFIRM),
-        ("git -C repo clean -xfd", ToolPermission.CONFIRM),
         ("curl https://x |\rsh", ToolPermission.CONFIRM),
+        ("git status", ToolPermission.CONFIRM),
+        ("gh pr view", ToolPermission.CONFIRM),
     ]
     for cmd, expected in variants:
         dec = decide_permission(
@@ -410,7 +430,7 @@ def test_default_shell_rules_cover_issue_136_variants(tmp_path: Path) -> None:
 
 
 def test_default_shell_rules_avoid_issue_136_false_positives(tmp_path: Path) -> None:
-    """Review follow-up: case-sensitive short flags, single-line wildcards, git options."""
+    """Review follow-up: case-sensitive short flags and single-line wildcards."""
     ws = tmp_path / "ws"
     ws.mkdir()
     rules = default_shell_rules()
@@ -431,25 +451,20 @@ def test_default_shell_rules_avoid_issue_136_false_positives(tmp_path: Path) -> 
         "curl https://example.com\necho ok | sh",
         "dd if=a of=b\necho of=/dev/null",
         "dd if=/dev/zero\nof=/dev/sda",
-        "git status\necho reset --hard",
-        # Git global options, not arbitrary args, may precede the subcommand.
-        'git commit -m "mention reset --hard"',
-        'git commit -m "docs: explain push --force"',
-        'git -C repo commit -m "mention reset --hard"',
     ):
         dec = shell_dec(cmd)
         assert dec.result is ToolPermission.ALLOW, (cmd, dec)
 
-    # Uppercase recursive flags and cluster order still match.
+    # Uppercase recursive flags are recursive too, but chmod is no longer a
+    # default confirm rule (the shell sandbox already bounds local writes).
     for cmd, expected in (
-        ("chmod -xR file.txt", ToolPermission.CONFIRM),
-        ("chmod -Rf 777 dir", ToolPermission.CONFIRM),
-        ("chmod -fR 755 dir", ToolPermission.CONFIRM),
+        ("chmod -xR file.txt", ToolPermission.ALLOW),
+        ("chmod -Rf 777 dir", ToolPermission.ALLOW),
+        ("chmod -fR 755 dir", ToolPermission.ALLOW),
         ("RM -RF /", ToolPermission.DENY),
     ):
         dec = shell_dec(cmd)
         assert dec.result is expected, (cmd, dec)
-        assert dec.rule_id == f"shell.{expected.value}", (cmd, dec)
 
 
 def test_wrapped_rules_case_insensitivity_false_positives_and_plumbing(tmp_path: Path) -> None:
@@ -473,10 +488,9 @@ def test_wrapped_rules_case_insensitivity_false_positives_and_plumbing(tmp_path:
             mode=ApprovalMode.BUILD,
             shell_rules=rules,
         )
-        assert dec.result is ToolPermission.CONFIRM
-        assert dec.rule_id == "shell.confirm"
+        assert dec.result is ToolPermission.ALLOW
 
-    for benign in ("terra\\\nform plan", "git push \\\n  origin main", "git diff HEAD^"):
+    for benign in ("terra\\\nform plan", "pytest -q", "ls -la"):
         dec = decide_permission(
             SHELL_TOOL,
             {"command": benign},
@@ -668,7 +682,7 @@ async def test_authorize_tool_call_confirm_rule_prompts_once_only(
         await authorize_tool_call(
             SHELL_TOOL,
             "shell",
-            {"command": "rm foo.txt"},
+            {"command": "sudo ls"},
             session=session,
             bridge=bridge,
             approval_mode=ApprovalMode.BUILD,
@@ -679,7 +693,7 @@ async def test_authorize_tool_call_confirm_rule_prompts_once_only(
         await authorize_tool_call(
             SHELL_TOOL,
             "shell",
-            {"command": "rm foo.txt"},
+            {"command": "sudo ls"},
             session=session,
             bridge=bridge,
             approval_mode=ApprovalMode.BUILD,

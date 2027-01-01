@@ -1286,7 +1286,7 @@ async def test_parallel_authorization_stress_and_mid_burst_sandbox_drop(
             tool_dispatch.authorize_tool_call(
                 SHELL_TOOL,
                 "shell",
-                {"command": "rm foo.txt"},
+                {"command": "sudo ls"},
                 session=session,
                 bridge=bridge,
                 approval_mode=ApprovalMode.BUILD,
