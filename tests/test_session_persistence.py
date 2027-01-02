@@ -569,3 +569,99 @@ async def test_load_restored_closes_sessions_with_invalid_desktop_metadata(
             for warning in warnings
         )
         assert session_id not in engine_desktop._sessions  # noqa: SLF001
+
+
+async def test_missing_and_swapped_workspace_sessions_stay_locked_and_fail_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #234: missing-at-init and swapped pinned workspaces stay locked and fail closed."""
+    from on_core._internal.actions.tools.files.edit import write_file
+    from on_core._internal.loop import session_orchestrator, tool_dispatch
+    from on_core._internal.primitives.confined_fs import PinnedRootError
+    from on_core._internal.primitives.sandbox import SandboxStatus
+
+    up = SandboxStatus(enabled=True, backend="seatbelt")
+    monkeypatch.setattr(session_orchestrator, "sandbox_status", lambda: up)
+    monkeypatch.setattr(tool_dispatch, "sandbox_status", lambda: up)
+
+    ws_missing = tmp_path / "ws_missing"
+    ws_live = tmp_path / "ws_live"
+    victim = tmp_path / "victim"
+    other = tmp_path / "other"
+    for directory in (ws_missing, ws_live, victim, other):
+        directory.mkdir()
+    data = tmp_path / "data"
+
+    async with Engine(data_dir=data) as engine:
+        engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
+        s1 = engine.create_session(ws_missing)
+        s2 = engine.create_session(ws_live)
+        engine.save_session(s1, metadata={"title": "Missing"})
+        engine.save_session(s2, metadata={"title": "Live"})
+        id_missing, id_live = s1.session_id, s2.session_id
+        await s1.close()
+        await s2.close()
+
+    ws_missing.rmdir()
+
+    async with Engine(data_dir=data) as engine:
+        restored = {
+            item.session.session_id: item.session
+            for item in engine.restore_sessions().sessions
+        }
+        s_missing = restored[id_missing]
+        s_live = restored[id_live]
+        await s_missing.start()
+        await s_live.start()
+
+        # 1. Planting a symlink (or new directory) at a missing workspace's path must NOT unlock it.
+        try:
+            ws_missing.symlink_to(victim, target_is_directory=True)
+        except OSError:
+            pytest.skip("symlinks unavailable on this platform")
+
+        assert s_missing.status().workspace_available is False
+        assert s_missing.status().settings_editable is False
+        with pytest.raises(RuntimeError, match="read-only archive"):
+            s_missing.switch_agent("build")
+        with pytest.raises(RuntimeError, match="read-only archive"):
+            s_missing.submit("hello")
+        with pytest.raises(PinnedRootError):
+            write_file(
+                str(ws_missing / "pwn.txt"),
+                "escaped",
+                workspace=s_missing._session_orchestrator.tool_view().workspace,
+            )
+        assert not (victim / "pwn.txt").exists()
+
+        # Even replacing with a real directory keeps the restored archive read-only.
+        ws_missing.unlink()
+        ws_missing.mkdir()
+        assert s_missing.status().workspace_available is False
+        with pytest.raises(PinnedRootError):
+            write_file(
+                str(ws_missing / "pwn2.txt"),
+                "escaped",
+                workspace=s_missing._session_orchestrator.tool_view().workspace,
+            )
+        assert not (ws_missing / "pwn2.txt").exists()
+
+        # 2. Swapping a live pinned workspace with a symlink or different dir immediately locks it.
+        assert s_live.status().workspace_available is True
+        ws_live_backup = tmp_path / "ws_live_backup"
+        ws_live.rename(ws_live_backup)
+        ws_live.symlink_to(victim, target_is_directory=True)
+        assert s_live.status().workspace_available is False
+        with pytest.raises(RuntimeError, match="read-only archive"):
+            s_live.submit("hello")
+
+        ws_live.unlink()
+        other.rename(ws_live)
+        assert s_live.status().workspace_available is False
+        with pytest.raises(RuntimeError, match="read-only archive"):
+            s_live.switch_agent("plan")
+
+        await s_missing.close()
+        await s_live.close()
+
