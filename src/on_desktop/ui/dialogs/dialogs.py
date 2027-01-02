@@ -1,8 +1,9 @@
 """Modal dialog builders for tool approval and project management.
 
 These dialogs are mounted imperatively via ``page.show_dialog`` by
-``DesktopHost`` so they sit above the component tree; keeping their Flet
-widget construction here keeps ``host.py`` focused on lifecycle and state.
+``DesktopController`` so they sit above the component tree; keeping their Flet
+widget construction here keeps the controller layer focused on lifecycle and
+state.
 """
 
 from __future__ import annotations
@@ -14,8 +15,8 @@ import flet as ft
 
 from on_core import contracts
 
+from ..theme import DISPLAY_FONT, DISPLAY_FONT_FALLBACK, Palette, mono_style
 from .approval import approval_content, approval_title
-from .theme import DISPLAY_FONT, DISPLAY_FONT_FALLBACK, Palette, mono_style
 
 
 class DialogSlot:

@@ -378,7 +378,7 @@ async def test_clear_and_close_cancel_background_tasks(tmp_path: Path) -> None:
 
 async def test_desktop_host_tasks_event_clear_and_remove_project(tmp_path: Path) -> None:
     from on_desktop.config import DesktopConfig
-    from on_desktop.host import DesktopHost
+    from on_desktop.controller import DesktopController
 
     class _FakeWindow:
         width = 1200
@@ -415,7 +415,7 @@ async def test_desktop_host_tasks_event_clear_and_remove_project(tmp_path: Path)
 
     async with Engine(data_dir=tmp_path / "data") as engine:
         engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
-        host = DesktopHost(
+        host = DesktopController(
             page,  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -432,7 +432,7 @@ async def test_desktop_host_tasks_event_clear_and_remove_project(tmp_path: Path)
             view=runtime.tool_view(),
         )
         assert "Started background task" in started
-        assert len(host._snapshot().tasks) == 1
+        assert len(host._snapshot().conversation.tasks) == 1
         assert entry.session.snapshot().tasks[0].kind == "shell"
 
         # Issue #45: live background tasks block project removal.

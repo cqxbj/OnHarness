@@ -318,6 +318,13 @@ class TranscriptStream:
         self._flush()
         self._set(lambda t: fn(t, *args))
 
+    def close(self) -> None:
+        """Cancel any pending flush timer and drop buffered text."""
+        if self._flusher is not None:
+            self._flusher.cancel()
+            self._flusher = None
+        self._pending.clear()
+
     def _flush(self) -> None:
         buf = self._pending
         self._pending = []

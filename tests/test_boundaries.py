@@ -173,3 +173,62 @@ def test_public_contract_enums_are_single_source_str_enums() -> None:
     assert skills.SKILL_SCOPE_USER is contracts.SkillScope.USER
     assert skills.SKILL_SCOPE_PROJECT is contracts.SkillScope.PROJECT
     assert constants.EFFORT_CHOICES == tuple(contracts.ReasoningEffort)
+
+
+def test_desktop_pure_state_modules_are_flet_controller_and_ui_free() -> None:
+    """Pure state models and reducers must stay independent of Flet, controller, and ui."""
+    pure_state_files = (
+        SRC / "on_desktop" / "state" / "ui_state.py",
+        SRC / "on_desktop" / "state" / "desktop_state.py",
+        SRC / "on_desktop" / "state" / "transcript.py",
+        SRC / "on_desktop" / "state" / "transcript_codec.py",
+    )
+    offenders: list[str] = []
+    for path in pure_state_files:
+        for mod in _imported_modules(path):
+            parts = mod.split(".")
+            if parts[0] == "flet" or any(seg in {"controller", "ui"} for seg in parts):
+                offenders.append(f"{path.relative_to(ROOT)}: {mod}")
+    assert offenders == []
+
+
+def test_desktop_stores_never_import_controller_or_ui() -> None:
+    """Reactive stores sit in state/ and must not depend upward on controller/ or ui/."""
+    stores_path = SRC / "on_desktop" / "state" / "stores.py"
+    offenders = [
+        mod
+        for mod in _imported_modules(stores_path)
+        if any(seg in {"controller", "ui"} for seg in mod.split("."))
+    ]
+    assert offenders == []
+
+
+def test_desktop_controllers_use_composition_without_pyright_suppressions() -> None:
+    """Controller modules must use typed composition (no Mixins, no attribute suppressions)."""
+    controller_dir = SRC / "on_desktop" / "controller"
+    offenders: list[str] = []
+    for path in sorted(controller_dir.glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        if "reportAttributeAccessIssue=false" in text:
+            offenders.append(f"{path.relative_to(ROOT)}: reportAttributeAccessIssue=false")
+        tree = ast.parse(text, filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef) and node.name.endswith("Mixin"):
+                offenders.append(f"{path.relative_to(ROOT)}: class {node.name}")
+    assert offenders == []
+
+
+def test_desktop_ui_never_uses_imperative_page_dialogs_or_overlay() -> None:
+    """UI components must route modals through DialogController, never page.show_dialog."""
+    ui_dir = SRC / "on_desktop" / "ui"
+    allowed_dialog_slot = ui_dir / "dialogs" / "dialogs.py"
+    forbidden_attrs = {"show_dialog", "pop_dialog", "_dialogs", "overlay"}
+    offenders: list[str] = []
+    for path in sorted(ui_dir.rglob("*.py")):
+        if "__pycache__" in path.parts or path == allowed_dialog_slot:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr in forbidden_attrs:
+                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: .{node.attr}")
+    assert offenders == []

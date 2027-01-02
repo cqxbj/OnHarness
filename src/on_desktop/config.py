@@ -52,6 +52,7 @@ class DesktopConfig:
     show_work: bool = True
     window_width: int = 1200
     window_height: int = 1000
+    sidebar_open: bool = False
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> "DesktopConfig":
@@ -71,7 +72,7 @@ class DesktopConfig:
             if "accent" not in values:
                 values["accent"] = _LEGACY_ACCENT.get(legacy_theme, DEFAULT_ACCENT)
 
-        for key in ("markdown", "show_work"):
+        for key in ("markdown", "show_work", "sidebar_open"):
             value = data.get(key)
             if isinstance(value, bool):
                 values[key] = value
@@ -95,6 +96,7 @@ class DesktopConfig:
             "show_work": self.show_work,
             "window_width": self.window_width,
             "window_height": self.window_height,
+            "sidebar_open": self.sidebar_open,
         }
 
 

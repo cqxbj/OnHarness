@@ -19,8 +19,23 @@ import flet as ft
 
 from on_core import contracts
 
-from ..config import DesktopConfig
-from ..state.ui_state import MemoryRow, SettingsPanel
+from ...config import DesktopConfig
+from ...state.ui_state import MemoryRow, SettingsPanel
+from ..hooks import use_hover
+from ..theme import (
+    DEFAULT_CONTENT_WIDTH,
+    DISPLAY_FONT,
+    DISPLAY_FONT_FALLBACK,
+    FONT_SIZE_CHOICES,
+    HOVER_ANIM,
+    RADIUS_CONTROL,
+    Palette,
+    font_size_label,
+    mono_style,
+    normalize_font_size,
+    segmented_button_style,
+)
+from ..widgets import action_button
 from .connections import ConnectionsPanel
 from .mcp import McpPanel
 from .memory import MemoryPanel
@@ -34,20 +49,6 @@ from .settings_kit import (
     use_status,
 )
 from .skills import SkillsPanel
-from .theme import (
-    DEFAULT_CONTENT_WIDTH,
-    DISPLAY_FONT,
-    DISPLAY_FONT_FALLBACK,
-    FONT_SIZE_CHOICES,
-    HOVER_ANIM,
-    RADIUS_CONTROL,
-    Palette,
-    font_size_label,
-    mono_style,
-    normalize_font_size,
-    segmented_button_style,
-)
-from .widgets import action_button
 
 _NAV_GROUPS: tuple[
     tuple[str, tuple[tuple[SettingsPanel, str, ft.IconData], ...]], ...
@@ -82,13 +83,6 @@ _RAIL_WIDTH = 188
 _RAIL_GAP = 24
 
 
-def _hover_on(event: object) -> bool:
-    data = getattr(event, "data", None)
-    if isinstance(data, bool):
-        return data
-    return str(data).lower() == "true"
-
-
 @ft.component
 def _NavItem(
     palette: Palette,
@@ -100,12 +94,7 @@ def _NavItem(
     on_select: Callable[[], None],
 ):
     """One quiet navigation row in the settings rail."""
-    hovered, set_hovered = ft.use_state(False)
-
-    def on_hover(event: object) -> None:
-        value = _hover_on(event)
-        if value != hovered:
-            set_hovered(value)
+    hovered, hover = use_hover()
 
     if active:
         bg = palette.accent_soft
@@ -141,7 +130,7 @@ def _NavItem(
         padding=ft.Padding.symmetric(horizontal=10, vertical=8),
         animate=HOVER_ANIM,
         ink=not active,
-        on_hover=on_hover,
+        on_hover=hover,
         on_click=None if active else (lambda _e: on_select()),
     )
 
@@ -221,6 +210,7 @@ def _status_text(palette: Palette, status: tuple[str, bool]) -> ft.Control:
     return status_line(palette, text, error=error)
 
 
+@ft.memo
 @ft.component
 def SettingsView(
     palette: Palette,

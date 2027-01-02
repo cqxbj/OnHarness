@@ -16,7 +16,22 @@ import flet as ft
 
 from on_core import contracts
 
-from ..formatting import format_context_window
+from ...formatting import format_context_window
+from ..context import use_optional_controller
+from ..theme import (
+    DISPLAY_FONT,
+    DISPLAY_FONT_FALLBACK,
+    MONO_FONT,
+    Palette,
+    mono_style,
+)
+from ..widgets import (
+    action_button,
+    icon_action_button,
+    pill_tabs,
+    provider_badge,
+    provider_logo,
+)
 from .settings_kit import (
     collection_card,
     collection_header,
@@ -28,20 +43,6 @@ from .settings_kit import (
     subtle_tag,
     text_field,
     use_status,
-)
-from .theme import (
-    DISPLAY_FONT,
-    DISPLAY_FONT_FALLBACK,
-    MONO_FONT,
-    Palette,
-    mono_style,
-)
-from .widgets import (
-    action_button,
-    icon_action_button,
-    pill_tabs,
-    provider_badge,
-    provider_logo,
 )
 
 
@@ -55,6 +56,7 @@ def build_connection_dialog(
     context_window_max: int = 1_000_000,  # noqa: ARG001 - kept for caller compatibility
     on_save: Callable[[dict[str, object], str | None, bool], tuple[str, bool]],
     on_close: Callable[[], None],
+    on_dismiss: Callable[[], None] | None = None,
 ) -> ft.AlertDialog:
     """Build a clean, minimalist modal ``AlertDialog`` to add or edit a connection."""
     preset_by_provider = {str(item.provider): item for item in presets}
@@ -199,6 +201,8 @@ def build_connection_dialog(
         if state["closed"]:
             return
         state["closed"] = True
+        if on_dismiss is not None:
+            on_dismiss()
 
     def _sync_default_toggle() -> None:
         checked = bool(state["set_default"])
@@ -450,6 +454,7 @@ def ConnectionsPanel(
         default_provider = first_provider
 
     status, set_status, clear_status = use_status()
+    controller = use_optional_controller()
 
     if not preset_list:
         return ft.Container(
@@ -471,48 +476,29 @@ def ConnectionsPanel(
         return provider_id.title() or "Custom"
 
     def _open_dialog(existing: Any | None) -> None:
-        if on_save is None:
+        if on_save is None or controller is None:
             return
         save_fn = on_save
-        try:
-            page = ft.context.page
-        except RuntimeError:
-            return
-        closed = False
 
-        def _close() -> None:
-            nonlocal closed
-            if closed:
-                return
-            closed = True
-            page.pop_dialog()
-
-        def _save(
-            connection: dict[str, object],
-            existing_name: str | None,
-            set_default: bool,
-        ) -> tuple[str, bool]:
-            message, is_error = save_fn(connection, existing_name, set_default)
+        def _after_save(result: tuple[str, bool], saved_name: str | None) -> None:
+            message, is_error = result
             set_status((message, is_error))
-            if not is_error and existing is None and on_pick_default_model is not None:
-                saved_name = str(connection.get("name", "") or "").strip()
-                if saved_name:
-                    _close()
-                    if on_pick_default_model is not None:
-                        on_pick_default_model(saved_name)
-            return message, is_error
+            if (
+                not is_error
+                and existing is None
+                and saved_name
+                and on_pick_default_model is not None
+            ):
+                on_pick_default_model(saved_name)
 
-        dialog = build_connection_dialog(
-            palette,
+        controller.dialogs.open_connection_dialog(
             presets=preset_list,
             existing=existing,
             default_provider=default_provider,
             initial_set_default=(not connections if existing is None else False),
-            context_window_max=context_window_max,
-            on_save=_save,
-            on_close=_close,
+            on_save=save_fn,
+            on_after_save=_after_save,
         )
-        page.show_dialog(dialog)
 
     def handle_delete(name: str) -> None:
         if on_delete is None:

@@ -146,18 +146,24 @@ def format_elapsed(seconds: int | float | None) -> str:
     return f"{minutes:02d}:{rest:02d}"
 
 
-def format_age(timestamp: float, now: float | None = None) -> str:
+def format_age(
+    timestamp: float,
+    now: float | None = None,
+    *,
+    compact: bool = False,
+) -> str:
     """Relative last-activity label for a conversation row."""
     if not timestamp:
         return ""
     delta = max(0, int((time.time() if now is None else now) - timestamp))
     if delta < 45:
         return "now"
+    suffix = "" if compact else " ago"
     if delta < 3600:
-        return f"{delta // 60}m ago"
+        return f"{max(1, delta // 60)}m{suffix}"
     if delta < 86_400:
-        return f"{delta // 3600}h ago"
-    return f"{delta // 86_400}d ago"
+        return f"{delta // 3600}h{suffix}"
+    return f"{delta // 86_400}d{suffix}"
 
 
 def format_local_datetime(timestamp: object) -> str:

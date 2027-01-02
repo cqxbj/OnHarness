@@ -1,4 +1,4 @@
-"""Focused DesktopHost and transcript codec tests (no TUI dependency)."""
+"""Focused DesktopController and transcript codec tests (no TUI dependency)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import flet as ft  # noqa: E402
 
 from on_core import Engine, contracts, events  # noqa: E402
 from on_desktop.config import DesktopConfig  # noqa: E402
-from on_desktop.host import DesktopHost  # noqa: E402
+from on_desktop.controller import DesktopController  # noqa: E402
 
 
 class FakeWindow:
@@ -67,7 +67,7 @@ async def test_desktop_host_respects_persist_flag(tmp_path: Path) -> None:
     fallback_root = tmp_path / "desktop"
 
     async with Engine() as engine:
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -92,7 +92,7 @@ async def test_concurrent_tool_progress_and_saved_results(
     from on_desktop.state.transcript_codec import decode_transcript, encode_transcript
 
     async with Engine() as engine:
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -138,7 +138,7 @@ async def test_desktop_host_memory_cache_invalidates_via_subscribe(tmp_path: Pat
     root = tmp_path / "desktop"
 
     async with Engine(root) as engine:
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -171,11 +171,12 @@ async def test_desktop_host_ask_user_returns_typed_response(
         captured.update(kwargs)
         return object()
 
-    monkeypatch.setattr("on_desktop.host.build_ask_user_dialog", fake_dialog)
+    monkeypatch.setattr(
+        "on_desktop.controller.dialog_controller.build_ask_user_dialog", fake_dialog)
     page = FakePage()
 
     async with Engine() as engine:
-        host = DesktopHost(
+        host = DesktopController(
             page,  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -224,12 +225,14 @@ async def test_desktop_host_confirm_tool_serializes_with_ask_user(
         ask_cb.update(kwargs)
         return object()
 
-    monkeypatch.setattr("on_desktop.host.build_approval_dialog", fake_approval)
-    monkeypatch.setattr("on_desktop.host.build_ask_user_dialog", fake_ask)
+    monkeypatch.setattr(
+        "on_desktop.controller.dialog_controller.build_approval_dialog", fake_approval)
+    monkeypatch.setattr(
+        "on_desktop.controller.dialog_controller.build_ask_user_dialog", fake_ask)
     page = FakePage()
 
     async with Engine() as engine:
-        host = DesktopHost(
+        host = DesktopController(
             page,  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -277,10 +280,11 @@ async def test_background_session_modal_waits_for_activation_and_blocks_switch(
         captured.update(kwargs)
         return object()
 
-    monkeypatch.setattr("on_desktop.host.build_approval_dialog", fake_approval)
+    monkeypatch.setattr(
+        "on_desktop.controller.dialog_controller.build_approval_dialog", fake_approval)
 
     async with Engine(data) as engine:
-        host = DesktopHost(
+        host = DesktopController(
             page,  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -341,7 +345,8 @@ async def test_model_picker_applies_to_the_session_that_opened_it(
         captured.update(kwargs)
         return object()
 
-    monkeypatch.setattr("on_desktop.host.build_model_picker_dialog", fake_picker)
+    monkeypatch.setattr(
+        "on_desktop.controller.dialog_controller.build_model_picker_dialog", fake_picker)
 
     async with Engine(data) as engine:
         engine.save_connection(
@@ -350,7 +355,7 @@ async def test_model_picker_applies_to_the_session_that_opened_it(
         engine.save_connection(
             contracts.ConnectionInput(name="c2", api_key="k", default_model="m2")
         )
-        host = DesktopHost(
+        host = DesktopController(
             page,  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -400,13 +405,15 @@ async def test_model_picker_dismiss_releases_modal_guard(
         captured.update(kwargs)
         return object()
 
-    monkeypatch.setattr("on_desktop.host.build_model_picker_dialog", fake_picker)
+    monkeypatch.setattr(
+        "on_desktop.controller.dialog_controller.build_model_picker_dialog", fake_picker
+    )
 
     async with Engine(data) as engine:
         engine.save_connection(
             contracts.ConnectionInput(name="c1", api_key="k", default_model="m1")
         )
-        host = DesktopHost(
+        host = DesktopController(
             page,  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -455,7 +462,7 @@ async def test_project_registration_failure_keeps_session_visible(
     data = tmp_path / "data"
 
     async with Engine(data) as engine:
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -473,8 +480,8 @@ async def test_project_registration_failure_keeps_session_visible(
             entry.promote()
             snap = host._snapshot()
             workspace = entry.session.snapshot().workspace
-            assert any(project.raw_path == workspace for project in snap.projects)
-            assert [tab.id for tab in snap.sessions] == [entry.session.session_id]
+            assert any(project.raw_path == workspace for project in snap.workspace.projects)
+            assert [tab.id for tab in snap.workspace.sessions] == [entry.session.session_id]
         finally:
             await host._shutdown()
 
@@ -490,11 +497,12 @@ async def test_desktop_host_confirm_tool_resets_waiting_if_dialog_build_fails(
     def broken_approval(_palette, **kwargs):
         raise RuntimeError("dialog build failed")
 
-    monkeypatch.setattr("on_desktop.host.build_approval_dialog", broken_approval)
+    monkeypatch.setattr(
+        "on_desktop.controller.dialog_controller.build_approval_dialog", broken_approval)
     page = FakePage()
 
     async with Engine() as engine:
-        host = DesktopHost(
+        host = DesktopController(
             page,  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -540,12 +548,13 @@ async def test_desktop_host_pick_workspace_confirms_before_activating(
         return object()
 
     monkeypatch.setattr(
-        "on_desktop.host.build_workspace_confirm_dialog", fake_confirm_dialog
+        "on_desktop.controller.dialog_controller.build_workspace_confirm_dialog",
+        fake_confirm_dialog,
     )
     page = FakePage()
 
     async with Engine() as engine:
-        host = DesktopHost(
+        host = DesktopController(
             page,  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -588,7 +597,7 @@ async def test_desktop_host_loads_user_skills_without_active_project(
         encoding="utf-8",
     )
     async with Engine(data_dir=data_dir) as engine:
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -596,19 +605,16 @@ async def test_desktop_host_loads_user_skills_without_active_project(
         )
         try:
             await host.mount()
-            assert host.snapshot is not None
-            assert [s.name for s in host.snapshot.skills] == ["demo-skill"]
-            assert host.snapshot.skills[0].scope == "user"
+            assert [s.name for s in host.state.settings.skills] == ["demo-skill"]
+            assert host.state.settings.skills[0].scope == "user"
 
             # Refreshing skills without an active project pushes newly added user skills.
             pushed: list[Any] = []
-            host.bind_ui(
-                set_ui=lambda fn: pushed.append(fn(host.snapshot)),
-                set_transcript=lambda _fn: None,
-                set_desktop=lambda _fn: None,
-                set_core=lambda _fn: None,
-                set_seed=lambda _fn: None,
-            )
+
+            def on_store_change(sender: object, field: str | None) -> None:
+                pushed.append(host.state.settings)
+
+            host.subscribe(on_store_change)
             second = data_dir / "skills" / "second-skill"
             second.mkdir(parents=True)
             (second / "SKILL.md").write_text(
@@ -718,7 +724,7 @@ async def test_desktop_host_open_model_picker_works_imperatively(
 
         monkeypatch.setattr(engine, "list_models", fake_list_models)
         monkeypatch.setattr(engine, "get_connection_usage", fake_get_usage)
-        host = DesktopHost(
+        host = DesktopController(
             page,  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -822,7 +828,7 @@ async def test_desktop_host_open_model_picker_works_imperatively(
 
 
 def test_build_connection_dialog_switches_provider_and_closes_once() -> None:
-    from on_desktop.ui.connections import build_connection_dialog
+    from on_desktop.ui.settings.connections import build_connection_dialog
     from on_desktop.ui.theme import build_palette
 
     saved: list[tuple[dict[str, object], str | None, bool]] = []
@@ -893,7 +899,7 @@ def test_build_connection_dialog_switches_provider_and_closes_once() -> None:
 
 def test_build_connection_dialog_opens_non_default_preset_url_in_custom() -> None:
     """Issue #47: preset tabs stay fixed to official URLs; custom URLs open in custom."""
-    from on_desktop.ui.connections import build_connection_dialog
+    from on_desktop.ui.settings.connections import build_connection_dialog
     from on_desktop.ui.theme import build_palette
 
     saved: list[tuple[dict[str, object], str | None, bool]] = []
@@ -1007,7 +1013,7 @@ async def test_delete_session_lands_on_blank_draft_and_ignores_draft(tmp_path: P
     root = tmp_path / "desktop"
 
     async with Engine(root) as engine:
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -1069,7 +1075,7 @@ async def test_open_settings_dismisses_chat_autocomplete(tmp_path: Path, draft: 
     (tmp_path / "note.txt").touch()
     page = FakePage()
     async with Engine() as engine:
-        host = DesktopHost(
+        host = DesktopController(
             page,  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -1083,11 +1089,15 @@ async def test_open_settings_dismisses_chat_autocomplete(tmp_path: Path, draft: 
             host.on_composer_change(draft)
             assert host._suggestions is not None
             value = host._suggestions.items[0].value
-            assert host._dropdown in page.overlay
+            assert host.stores.autocomplete.suggestions is not None
+            assert host.stores.composer.suggestions_open is True
+            # Declarative AutocompleteOverlay never pollutes page.overlay.
+            assert page.overlay == [other]
 
             host.open_settings()
             assert page.overlay == [other]
-            assert not host._snapshot().suggestions_open
+            assert host.stores.autocomplete.suggestions is None
+            assert not host._snapshot().composer.suggestions_open
 
             # Late composer events and arrow keys must not bring back the overlay.
             host.on_composer_change("@")
@@ -1096,12 +1106,14 @@ async def test_open_settings_dismisses_chat_autocomplete(tmp_path: Path, draft: 
             )
             host.pick_suggestion(value)
             assert page.overlay == [other]
+            assert host.stores.autocomplete.suggestions is None
             assert host._page == "settings"
             assert host._composer_text == draft
 
             host.close_page()
             host.on_composer_change(draft)
-            assert host._dropdown in page.overlay
+            assert host.stores.autocomplete.suggestions is not None
+            assert page.overlay == [other]
         finally:
             await host._shutdown()
 
@@ -1114,7 +1126,7 @@ async def test_clicking_active_sidebar_row_returns_to_chat_from_settings(
     root = tmp_path / "desktop"
 
     async with Engine() as engine:
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -1141,7 +1153,7 @@ async def test_desktop_host_starts_without_default_project_and_clears_on_last_re
     desktop_path = root / "desktop.json"
 
     async with Engine(root) as engine:
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -1150,10 +1162,10 @@ async def test_desktop_host_starts_without_default_project_and_clears_on_last_re
         try:
             await host.mount()
             assert host._active_id == ""  # noqa: SLF001
-            assert host.snapshot is not None
-            assert host.snapshot.workspace_path == ""
-            assert host.snapshot.workspace_name == ""
-            assert host.snapshot.projects == ()
+            state = host.state
+            assert state.conversation.workspace_path == ""
+            assert state.conversation.workspace_name == ""
+            assert state.workspace.projects == ()
             assert host.configured is False
             assert not desktop_path.exists()
 
@@ -1169,28 +1181,28 @@ async def test_desktop_host_starts_without_default_project_and_clears_on_last_re
             )
             host._refresh()  # noqa: SLF001
             assert host.configured is True
-            assert host.snapshot.workspace_path == ""
-            assert host.snapshot.projects == ()
+            assert host.state.conversation.workspace_path == ""
+            assert host.state.workspace.projects == ()
 
             # Picking a project tracks it; generic new_chat(None) returns to
             # an unselected project picker when saved projects exist.
             await host.new_chat(ws)
             assert host._active_id != ""  # noqa: SLF001
-            assert len(host._snapshot().projects) == 1  # noqa: SLF001
+            assert len(host._snapshot().workspace.projects) == 1  # noqa: SLF001
 
             await host.new_chat(None)
             assert host._active_id == ""  # noqa: SLF001
             unselected = host._snapshot()  # noqa: SLF001
-            assert unselected.workspace_name == ""
-            assert len(unselected.projects) == 1
-            assert unselected.is_draft is True
-            assert unselected.model_name == "m"
+            assert unselected.conversation.workspace_name == ""
+            assert len(unselected.workspace.projects) == 1
+            assert unselected.conversation.is_draft is True
+            assert unselected.composer.model_name == "m"
 
             await host.remove_project(ws)
             assert host._active_id == ""  # noqa: SLF001
             snap = host._snapshot()  # noqa: SLF001
-            assert snap.workspace_path == ""
-            assert snap.projects == ()
+            assert snap.conversation.workspace_path == ""
+            assert snap.workspace.projects == ()
         finally:
             await host._shutdown()
 
@@ -1258,7 +1270,7 @@ async def test_desktop_host_build_mode_gated_by_sandbox(
 
     async with Engine(root) as engine:
         engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -1272,7 +1284,7 @@ async def test_desktop_host_build_mode_gated_by_sandbox(
             assert host.session.snapshot().agent_name == "plan"
             host.set_agent("build")
             assert host.session.snapshot().agent_name == "plan"
-            assert host._snapshot().agent_name == "plan"
+            assert host._snapshot().composer.agent_name == "plan"
             assert not (root / "projects").exists()
 
             # Once sandbox becomes available, build is selectable and persisted.
@@ -1296,7 +1308,7 @@ async def test_desktop_host_build_mode_gated_by_sandbox(
 
 def test_mode_lock_hint_all_sandbox_states() -> None:
     from on_core._internal.primitives.sandbox import SandboxStatus
-    from on_desktop.ui.composer import _describe_sandbox, _mode_lock_hint
+    from on_desktop.ui.chat.composer import _describe_sandbox, _mode_lock_hint
     from on_desktop.ui.theme import build_palette
 
     palette = build_palette("dark")
@@ -1348,7 +1360,7 @@ async def test_desktop_host_auto_installs_windows_sandbox_on_bind(
 
     async with Engine(root) as engine:
         monkeypatch.setattr(engine, "install_shell_sandbox", fake_install)
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -1429,7 +1441,7 @@ async def test_desktop_host_install_sandbox_shutdown_and_retry_stress(
 
     async with Engine(root) as engine:
         monkeypatch.setattr(engine, "install_shell_sandbox", hanging_install)
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -1464,7 +1476,7 @@ async def test_desktop_host_install_sandbox_shutdown_and_retry_stress(
 
     async with Engine(tmp_path / "desktop2") as engine:
         monkeypatch.setattr(engine, "install_shell_sandbox", flaky_install)
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -1490,14 +1502,14 @@ async def test_turn_start_does_not_write_desktop_json(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Issue #41: turn start never writes desktop.json; project registration is separate."""
-    from on_desktop import host as host_mod
+    from on_desktop.controller import settings_controller as host_mod
 
     ws = tmp_path / "ws"
     ws.mkdir()
 
     async with Engine(tmp_path / "data") as engine:
         engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -1593,7 +1605,7 @@ async def test_core_project_store_crud_corruption_and_failed_open(
 
     # 3. Failed _open_session never registers the workspace (#78).
     async with Engine(data) as engine:
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -1632,7 +1644,7 @@ class FakeReplyLLM:
 
 async def test_close_interception_armed_only_after_window_handler(tmp_path: Path) -> None:
     """Issue #167: prevent_close is not set until window.on_event is installed."""
-    from on_desktop.host import configure_window
+    from on_desktop.controller import configure_window
 
     class OrderWindow(FakeWindow):
         def __init__(self) -> None:
@@ -1659,7 +1671,7 @@ async def test_close_interception_armed_only_after_window_handler(tmp_path: Path
     assert page.window.armed_after_handler is False
 
     async with Engine() as engine:
-        host = DesktopHost(
+        host = DesktopController(
             page,  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -1680,7 +1692,7 @@ async def test_failed_startup_clears_prevent_close_and_shuts_down(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Issue #167: startup failure leaves a closable window and a released engine."""
-    from on_desktop import app as app_module
+    from on_desktop import bootstrap as app_module
 
     captured: dict[str, Any] = {}
 
@@ -1716,7 +1728,7 @@ async def test_failed_startup_clears_prevent_close_and_shuts_down(
 async def test_app_runtime_reuses_single_engine_until_terminated(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from on_desktop import app as app_module
+    from on_desktop import bootstrap as app_module
 
     monkeypatch.setattr(app_module, "_runtime_engine", None)
     first, first_path, _ = app_module._prepare_runtime()
@@ -1736,7 +1748,7 @@ async def test_new_page_startup_releases_previous_host_and_restores_sessions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A second page registration must not reuse sessions started by the old page."""
-    from on_desktop import app as app_module
+    from on_desktop import bootstrap as app_module
     from on_desktop.state.transcript import Transcript
     from on_desktop.state.transcript_codec import encode_transcript
 
@@ -1746,7 +1758,7 @@ async def test_new_page_startup_releases_previous_host_and_restores_sessions(
             self.rendered_hosts: list[object] = []
 
         def render(self, *_args: object, **kwargs: object) -> None:
-            self.rendered_hosts.append(kwargs.get("host"))
+            self.rendered_hosts.append(kwargs.get("controller"))
 
     ws = tmp_path / "ws"
     ws.mkdir()
@@ -1816,20 +1828,18 @@ async def test_remove_active_project_lands_on_unassociated_new_conversation(
     async with Engine(data) as engine:
         engine.add_project(ws_a)
         engine.add_project(ws_b)
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
             desktop_path,
         )
-        transcripts: list[Transcript] = []
-        host.bind_ui(
-            set_ui=lambda _fn: None,
-            set_transcript=lambda fn: transcripts.append(fn(Transcript([]))),
-            set_desktop=lambda _cfg: None,
-            set_core=lambda _value: None,
-            set_seed=lambda _fn: None,
-        )
+        transcripts: list[Transcript] = [host.state.transcript]
+
+        def on_transcript_change(sender: object, field: str | None) -> None:
+            transcripts.append(host.state.transcript)
+
+        host.subscribe(on_transcript_change)
         try:
             await host.mount()
             assert await host._open_session(ws_a)
@@ -1853,9 +1863,9 @@ async def test_remove_active_project_lands_on_unassociated_new_conversation(
             assert transcripts[-1].items == []
             assert [p.path for p in engine.projects()] == [str(ws_b.resolve())]
             snap = host._snapshot()
-            assert snap.workspace_path == ""
-            assert snap.workspace_name == ""
-            assert snap.is_draft is True
+            assert snap.conversation.workspace_path == ""
+            assert snap.conversation.workspace_name == ""
+            assert snap.conversation.is_draft is True
         finally:
             await host._shutdown()
 
@@ -1869,7 +1879,7 @@ async def test_open_session_stops_when_closing_during_start(
     ws.mkdir()
     data = tmp_path / "data"
     async with Engine(data) as engine:
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -1881,7 +1891,7 @@ async def test_open_session_stops_when_closing_during_start(
             async def start_then_close(_entry: object) -> None:
                 host._closing = True
 
-            monkeypatch.setattr(host, "_start_session", start_then_close)
+            monkeypatch.setattr(host.sessions, "start_session", start_then_close)
             assert await host._open_session(ws) is False
             assert host._startup_warnings == []
         finally:
@@ -1900,7 +1910,7 @@ async def test_new_chat_and_activate_workspace_stop_when_closing(
     ws.mkdir()
     data = tmp_path / "data"
     async with Engine(data) as engine:
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -1919,7 +1929,7 @@ async def test_new_chat_and_activate_workspace_stop_when_closing(
                 calls.append("add_project")
                 return SimpleNamespace(path=str(Path(path).resolve()))
 
-            monkeypatch.setattr(host, "_open_session", open_and_close)
+            monkeypatch.setattr(host.workspace, "open_session", open_and_close)
             monkeypatch.setattr(engine, "add_project", record_add_project)
             await host.new_chat(ws)
             assert calls == ["open"]
@@ -1943,7 +1953,7 @@ async def test_new_chat_none_stops_after_discard_drafts_when_closing(
     data = tmp_path / "data"
     async with Engine(data) as engine:
         engine.add_project(ws)
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -1956,7 +1966,7 @@ async def test_new_chat_none_stops_after_discard_drafts_when_closing(
             async def discard_then_close(*, keep: str = "") -> None:
                 host._closing = True
 
-            monkeypatch.setattr(host, "_discard_drafts", discard_then_close)
+            monkeypatch.setattr(host.workspace, "discard_drafts", discard_then_close)
             await host.new_chat(None)
             assert host._active_id == "sentinel"
         finally:
@@ -1977,7 +1987,7 @@ async def test_remove_project_stops_when_closing_after_await(
     async with Engine(data) as engine:
         engine.add_project(ws_a)
         engine.add_project(ws_b)
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -1997,7 +2007,7 @@ async def test_remove_project_stops_when_closing_after_await(
             async def close_then_close(_session: object) -> None:
                 host._closing = True
 
-            monkeypatch.setattr(host, "_close_quietly", close_then_close)
+            monkeypatch.setattr(host.sessions, "close_quietly", close_then_close)
             await host.remove_project(ws_a)
             assert host._active_id == ""
             assert remove_calls == []
@@ -2016,7 +2026,7 @@ async def test_remove_session_entry_stops_when_closing_during_close(
     ws.mkdir()
     data = tmp_path / "data"
     async with Engine(data) as engine:
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -2059,7 +2069,7 @@ async def test_compact_current_stops_after_await_when_closing(
     ws.mkdir()
     data = tmp_path / "data"
     async with Engine(data) as engine:
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -2075,14 +2085,12 @@ async def test_compact_current_stops_after_await_when_closing(
             monkeypatch.setattr(
                 engine, "save_session", lambda *_a, **_k: saved.append("save")
             )
-            transcripts: list[Transcript] = []
-            host.bind_ui(
-                set_ui=lambda _fn: None,
-                set_transcript=lambda fn: transcripts.append(fn(Transcript([]))),
-                set_desktop=lambda _cfg: None,
-                set_core=lambda _value: None,
-                set_seed=lambda _fn: None,
-            )
+            transcripts: list[Transcript] = [host.state.transcript]
+
+            def on_compact_store_change(sender: object, field: str | None) -> None:
+                transcripts.append(host.state.transcript)
+
+            host.subscribe(on_compact_store_change)
 
             async def compact_then_close() -> object:
                 host._closing = True
@@ -2105,7 +2113,7 @@ async def test_install_sandbox_returns_closed_status_when_closing(
     """Issue #50: install_sandbox reports a closed status after await on close."""
     data = tmp_path / "data"
     async with Engine(data) as engine:
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -2141,7 +2149,7 @@ async def test_mcp_action_returns_closed_status_when_closing(
     """Issue #50: MCP settings actions skip refresh and return closed status."""
     data = tmp_path / "data"
     async with Engine(data) as engine:
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -2182,7 +2190,7 @@ async def test_dismissing_modal_dialogs_never_pops_underlying_dialog(tmp_path: P
     page = FakePage()
 
     async with Engine(data) as engine:
-        host = DesktopHost(
+        host = DesktopController(
             page,  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -2243,7 +2251,7 @@ async def test_request_open_link_confirms_before_opening(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Issue #166: no Markdown link reaches the OS without confirmation."""
-    import on_desktop.host as host_module
+    import on_desktop.controller.dialog_controller as host_module
 
     opened: list[str] = []
     monkeypatch.setattr(host_module, "_open_target", opened.append)
@@ -2251,7 +2259,7 @@ async def test_request_open_link_confirms_before_opening(
     page = FakePage()
 
     async with Engine(data) as engine:
-        host = DesktopHost(
+        host = DesktopController(
             page,  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -2293,7 +2301,7 @@ async def test_request_open_link_confirms_before_opening(
 
 def test_connection_dialog_dismiss_does_not_call_close_handler() -> None:
     """Issue #76: dismissing the connection editor does not invoke on_close/pop."""
-    from on_desktop.ui.connections import build_connection_dialog
+    from on_desktop.ui.settings.connections import build_connection_dialog
     from on_desktop.ui.theme import build_palette
 
     closed: list[int] = []
@@ -2340,7 +2348,7 @@ async def test_model_picker_dismiss_does_not_pop_dialog(
             return ()
 
         monkeypatch.setattr(engine, "list_models", fake_list_models)
-        host = DesktopHost(
+        host = DesktopController(
             page,  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -2363,13 +2371,13 @@ async def test_concurrent_remove_session_entry_is_idempotent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Issue #42: concurrent removal closes once and deletes one record."""
-    from on_desktop.session_registry import SessionPhase
+    from on_desktop.controller.session_registry import SessionPhase
 
     ws = tmp_path / "ws"
     ws.mkdir()
     data = tmp_path / "data"
     async with Engine(data) as engine:
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -2425,7 +2433,7 @@ async def test_submitted_draft_promotes_before_turn_started(
     """Issue #44: a submitted draft cannot be discarded before TurnStarted."""
     from types import SimpleNamespace
 
-    from on_desktop.session_registry import SessionPhase
+    from on_desktop.controller.session_registry import SessionPhase
 
     ws = tmp_path / "ws"
     ws.mkdir()
@@ -2434,7 +2442,7 @@ async def test_submitted_draft_promotes_before_turn_started(
         engine.save_connection(
             contracts.ConnectionInput(name="c", api_key="k", default_model="m")
         )
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -2473,7 +2481,7 @@ async def test_remove_project_blocks_while_live_work_exists(
     data = tmp_path / "data"
     async with Engine(data) as engine:
         engine.add_project(ws)
-        host = DesktopHost(
+        host = DesktopController(
             FakePage(),  # type: ignore[arg-type]
             engine,
             DesktopConfig(),
@@ -2524,7 +2532,7 @@ async def test_remove_project_blocks_while_live_work_exists(
 
 async def test_session_registry_phase_transitions(tmp_path: Path) -> None:
     """Session phases are a one-owner state machine, not independent booleans."""
-    from on_desktop.session_registry import SessionEntry, SessionPhase, SessionRegistry
+    from on_desktop.controller.session_registry import SessionEntry, SessionPhase, SessionRegistry
     from on_desktop.state.transcript import Transcript
 
     ws = tmp_path / "ws"

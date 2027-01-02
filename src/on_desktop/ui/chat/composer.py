@@ -17,13 +17,10 @@ import flet as ft
 
 from on_core import contracts
 
-from ..formatting import format_context_window, format_sandbox_backend, truncate
-from ..state.ui_state import ActivityPhase, ActivitySnapshot
-from .checklist_panel import ChecklistTrigger
-from .sidebar import _hover_on, _use_hover
-from .status_bar import status_details, usage_readout
-from .tasks_panel import TasksTrigger
-from .theme import (
+from ...formatting import format_context_window, format_sandbox_backend, truncate
+from ...state.ui_state import ActivityPhase, ActivitySnapshot
+from ..hooks import hover_on, use_hover
+from ..theme import (
     DEFAULT_CONTENT_WIDTH,
     HOVER_ANIM,
     MONO_FONT,
@@ -32,7 +29,10 @@ from .theme import (
     Palette,
     mono_style,
 )
-from .widgets import kbd_badge, provider_logo
+from ..widgets import kbd_badge, provider_logo
+from .checklist_panel import ChecklistTrigger
+from .status_bar import status_details, usage_readout
+from .tasks_panel import TasksTrigger
 
 # Agent menu icons; mode behavior stays model-facing in <agent status> rather
 # than being explained in the UI. Unknown names fall back cleanly.
@@ -257,7 +257,7 @@ def _ModeMenu(
         is_first = idx == 0
 
         def on_row_hover(event: object, n: str = name) -> None:
-            if _hover_on(event):
+            if hover_on(event):
                 if hovered_agent != n:
                     set_hovered_agent(n)
             elif hovered_agent == n:
@@ -466,7 +466,7 @@ def _ModeMenu(
         )
 
     def on_sandbox_hover(event: object) -> None:
-        active_hover = _hover_on(event)
+        active_hover = hover_on(event)
         if active_hover != hovered_sandbox:
             set_hovered_sandbox(active_hover)
 
@@ -597,7 +597,7 @@ def _EffortMenu(
             highlight_alpha, highlight_width = 0.0, 0
 
         def on_row_hover(event: object, v: str = value) -> None:
-            if _hover_on(event):
+            if hover_on(event):
                 if hovered_effort != v:
                     set_hovered_effort(v)
             elif hovered_effort == v:
@@ -730,7 +730,7 @@ def ComposerInput(
         on_submit=lambda _e: submit_ref.current() if submit_ref.current is not None else None,
         on_change=_handle_change,
     )
-    # Hand the live instance to the host for read-on-submit and focus().
+    # Hand the live instance to the controller for read-on-submit and focus().
     if register_ref.current is not None:
         register_ref.current(field)
     return field
@@ -892,7 +892,7 @@ def _WorkspaceStrip(
     projects, 'New project…', and 'Open folder…'; on committed sessions it
     stays a calm label.
     """
-    hovered, hover = _use_hover()
+    hovered, hover = use_hover()
     interactive = (
         is_draft
         and not disabled
@@ -1498,7 +1498,7 @@ def ComposerView(
                 stable_register,
                 input_hint,
                 suggestions_open,
-                # A new nonce remounts the field: this is how the host clears
+                # A new nonce remounts the field: this is how the controller clears
                 # or fills the input without touching live text.
                 key=seed_nonce,  # pyright: ignore[reportCallIssue]
             ),

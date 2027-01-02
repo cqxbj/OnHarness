@@ -69,7 +69,7 @@ class _McpPanelHarness:
     """Render ``McpPanel`` headlessly and replay state-driven re-renders."""
 
     def __init__(self, **panel_kwargs: Any) -> None:
-        from on_desktop.ui.mcp import McpPanel
+        from on_desktop.ui.settings.mcp import McpPanel
         from on_desktop.ui.theme import build_palette
 
         self.page = _FakePage()
@@ -456,7 +456,7 @@ def test_approval_write_diff_handles_exists_oserror(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from on_desktop.ui.approval import approval_content
+    from on_desktop.ui.dialogs.approval import approval_content
     from on_desktop.ui.theme import build_palette
 
     palette = build_palette("light")
@@ -512,8 +512,8 @@ def test_link_confirm_dialog_renders_url_and_routes_actions() -> None:
 
 def test_markdown_links_never_auto_follow_and_route_to_callback() -> None:
     """Issue #166: Markdown links require the host confirmation callback."""
+    from on_desktop.ui.chat.transcript_view import _markdown_control
     from on_desktop.ui.theme import build_palette
-    from on_desktop.ui.transcript_view import _markdown_control
 
     class _LinkEvent:
         def __init__(self, data: str) -> None:
@@ -534,6 +534,22 @@ def test_markdown_links_never_auto_follow_and_route_to_callback() -> None:
     no_callback = _markdown_control("[docs](https://example.com)", palette)
     assert no_callback.auto_follow_links is False
     assert no_callback.on_tap_link is None
+
+
+def test_markdown_inline_code_bg_is_translucent_for_selection_highlight() -> None:
+    """Flutter paints TextStyle.backgroundColor over selection highlights."""
+    from on_desktop.ui.chat.transcript_view import _markdown_control
+    from on_desktop.ui.theme import build_palette
+
+    for brightness in ("light", "dark"):
+        palette = build_palette(brightness)
+        md = _markdown_control("Run `sleep 9` now", palette)
+        assert md.selectable is True
+        code_style = md.md_style_sheet.code_text_style
+        assert code_style is not None
+        bg = str(code_style.bgcolor or "")
+        # Must not be a 100%-opaque #RRGGBB color (which hides selection highlights).
+        assert not (bg.startswith("#") and len(bg) == 7), bg
 
 
 def test_flet_theme_uses_palette_text_color_for_desktop_markdown() -> None:
@@ -589,7 +605,7 @@ def test_workspace_confirm_dialog_renders_modify_warning_and_actions() -> None:
 
 def test_archived_workspace_bar_renders_readonly_and_delete_action() -> None:
     """PR E: missing workspace replaces composer with read-only archive bar + delete."""
-    from on_desktop.ui.composer import _ArchivedWorkspaceBar
+    from on_desktop.ui.chat.composer import _ArchivedWorkspaceBar
     from on_desktop.ui.theme import build_palette
 
     deleted: list[bool] = []
@@ -646,9 +662,9 @@ def _walk_decoration_checks(control: object) -> None:
 def test_rendered_ui_never_pairs_nonuniform_border_with_radius(tmp_path: Path) -> None:
     """Issue #54: approval, transcript notes, and markdown quotes stay valid."""
     from on_desktop.state.transcript import NoteItem
-    from on_desktop.ui.approval import approval_content
+    from on_desktop.ui.chat.transcript_view import ItemView, _markdown_control
+    from on_desktop.ui.dialogs.approval import approval_content
     from on_desktop.ui.theme import build_palette
-    from on_desktop.ui.transcript_view import ItemView, _markdown_control
 
     palette = build_palette("light")
     target = tmp_path / "note.txt"
@@ -715,8 +731,8 @@ def test_large_write_diff_skips_sequence_matcher_and_shows_summary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Issue #59: oversized write content never reaches SequenceMatcher."""
-    from on_desktop.ui import approval as approval_mod
-    from on_desktop.ui.approval import approval_content
+    from on_desktop.ui.dialogs import approval as approval_mod
+    from on_desktop.ui.dialogs.approval import approval_content
     from on_desktop.ui.theme import build_palette
 
     def fail_matcher(*_args: object, **_kwargs: object) -> None:
@@ -755,8 +771,8 @@ def test_large_edit_diff_skips_sequence_matcher_and_bounds_replacement(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Issue #59: oversized edit args and exploding replacements stay bounded."""
-    from on_desktop.ui import approval as approval_mod
-    from on_desktop.ui.approval import approval_content
+    from on_desktop.ui.dialogs import approval as approval_mod
+    from on_desktop.ui.dialogs.approval import approval_content
     from on_desktop.ui.theme import build_palette
 
     def fail_matcher(*_args: object, **_kwargs: object) -> None:
@@ -882,3 +898,50 @@ def test_dialog_builders_route_dismiss_without_button_callbacks(tmp_path: Path) 
     new_dialog.actions[0].on_click(None)
     new_dialog.on_dismiss(None)
     assert calls == [("cancel",), ("new_dismiss",)]
+
+
+def test_sidebar_session_age_is_compact_and_right_aligned() -> None:
+    """Sidebar ages must not soft-wrap inside the fixed trailing slot."""
+    from on_desktop.formatting import format_age
+    from on_desktop.state.ui_state import SessionTab
+    from on_desktop.ui.shell.sidebar import SessionRow
+    from on_desktop.ui.theme import build_palette
+
+    now = 1_700_000_000.0
+    assert format_age(now - 10, now=now, compact=True) == "now"
+    assert format_age(now - 50, now=now, compact=True) == "1m"
+    assert format_age(now - 9 * 60, now=now, compact=True) == "9m"
+    assert format_age(now - 6 * 3600, now=now, compact=True) == "6h"
+    assert format_age(now - 3 * 86_400, now=now, compact=True) == "3d"
+    assert format_age(now - 9 * 60, now=now) == "9m ago"
+
+    palette = build_palette("light")
+    tab = SessionTab(
+        id="s1",
+        title="你好",
+        workspace_name="my-project",
+        workspace_path="/tmp/my-project",
+        active=False,
+        last_active_at=now - 9 * 60,
+    )
+    component = Renderer(None).render(
+        SessionRow,
+        tab,
+        palette,
+        lambda _sid: None,
+        lambda _sid: None,
+    )
+    component._state.mounted = True
+    body = Renderer(component).render(
+        component.fn, *component.args, **component.kwargs
+    )
+    row = body.content
+    assert isinstance(row, ft.Row)
+    trailing_slot = row.controls[-1]
+    assert isinstance(trailing_slot, ft.Container)
+    assert trailing_slot.alignment == ft.Alignment.CENTER_RIGHT
+    age_text = trailing_slot.content
+    assert isinstance(age_text, ft.Text)
+    assert age_text.no_wrap is True
+    assert age_text.text_align == ft.TextAlign.RIGHT
+    assert " " not in (age_text.value or "")

@@ -18,7 +18,7 @@ from collections.abc import Callable, Sequence
 
 import flet as ft
 
-from .theme import (
+from ..theme import (
     DISPLAY_FONT,
     DISPLAY_FONT_FALLBACK,
     MONO_FONT,
@@ -27,7 +27,7 @@ from .theme import (
     Palette,
     mono_style,
 )
-from .widgets import compact_input, empty_status, setting_switch
+from ..widgets import compact_input, empty_status, setting_switch
 
 
 def use_status(

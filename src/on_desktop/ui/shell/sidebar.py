@@ -11,41 +11,19 @@ from collections.abc import Callable
 
 import flet as ft
 
-from ..formatting import format_age
-from ..state.ui_state import ProjectItem, SessionTab
-from .theme import (
+from ...formatting import format_age
+from ...state.ui_state import ProjectItem, SessionTab
+from ..hooks import use_hover
+from ..theme import (
     DISPLAY_FONT,
     DISPLAY_FONT_FALLBACK,
     HOVER_ANIM,
-    MONO_FONT,
     RADIUS_CONTROL,
     SIDEBAR_WIDTH,
     Palette,
     mono_style,
 )
-from .widgets import kbd_badge
-
-
-def _hover_on(event: object) -> bool:
-    data = getattr(event, "data", None)
-    if isinstance(data, bool):
-        return data
-    return str(data).lower() == "true"
-
-
-def _use_hover() -> tuple[bool, Callable[[object], None]]:
-    """Track pointer hover for one component; returns (hovered, on_hover)."""
-    hovered, set_hovered = ft.use_state(False)
-
-    def on_hover(event: object) -> None:
-        value = _hover_on(event)
-        if value != hovered:
-            set_hovered(value)
-
-    return hovered, on_hover
-
-
-use_hover = _use_hover
+from ..widgets import kbd_badge
 
 
 @ft.component
@@ -56,7 +34,7 @@ def SidebarToggleButton(
     on_click: Callable[[], None],
 ):
     """Flat 28x28 left-sidebar glyph button (macOS / Linear style)."""
-    hovered, hover = _use_hover()
+    hovered, hover = use_hover()
 
     stroke = palette.text if hovered else palette.text_secondary
     left_fill = (
@@ -148,7 +126,7 @@ def SessionRow(
     on_close: Callable[[str], None],
 ):
     """One single-line conversation row: optional status, title, age / delete."""
-    hovered, hover = _use_hover()
+    hovered, hover = use_hover()
 
     show_close = hovered or tab.active
     trailing: ft.Control = (
@@ -165,11 +143,11 @@ def SessionRow(
         )
         if show_close
         else ft.Text(
-            format_age(tab.last_active_at),
-            size=palette.fs(10),
-            font_family=MONO_FONT,
-            color=palette.text_tertiary,
+            format_age(tab.last_active_at, compact=True),
+            style=mono_style(palette, size=10, color=palette.text_tertiary),
             max_lines=1,
+            no_wrap=True,
+            text_align=ft.TextAlign.RIGHT,
         )
     )
     row_controls: list[ft.Control] = []
@@ -233,9 +211,9 @@ def ProjectHeader(
     on_remove: Callable[[str], None] | None = None,
 ):
     """Collapsible workspace header with inline new-session and project menu."""
-    header_hovered, header_hover = _use_hover()
-    add_hovered, add_hover = _use_hover()
-    menu_hovered, menu_hover = _use_hover()
+    header_hovered, header_hover = use_hover()
+    add_hovered, add_hover = use_hover()
+    menu_hovered, menu_hover = use_hover()
 
     if count > 0 and collapsed:
         leading_icon = ft.Icon(
@@ -459,7 +437,7 @@ def _ProjectsHeader(
     on_create_project: Callable[[], None] | None = None,
 ):
     """'Projects' section label with a unified add-project action."""
-    hovered, hover = _use_hover()
+    hovered, hover = use_hover()
 
     trigger = ft.Container(
         data="open-project" if on_create_project is None else None,
@@ -642,7 +620,7 @@ def _SettingsFooter(
     on_click: Callable[[], None],
 ):
     """Settings entry pinned to the bottom, with the app version pill."""
-    hovered, hover = _use_hover()
+    hovered, hover = use_hover()
 
     row_controls: list[ft.Control] = [
         ft.Icon(
@@ -690,6 +668,7 @@ def _SettingsFooter(
     )
 
 
+@ft.memo
 @ft.component
 def SidebarView(
     palette: Palette,
