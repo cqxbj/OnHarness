@@ -12,7 +12,7 @@ on:
           - windows
           - macos
       build_version:
-        description: Optional version override (defaults to src/on_core/version.py)
+        description: Optional display version override (e.g. dev-0.1.0; defaults to DISPLAY_VERSION in src/on_core/version.py)
         type: string
         default: ""
 
@@ -52,17 +52,19 @@ jobs:
           python - <<'PY'
           import os
           import re
+          import runpy
           from pathlib import Path
 
+          ver_ns = runpy.run_path("src/on_core/version.py")
+          base_version = str(ver_ns["__version__"])
           override = os.environ.get("INPUT_BUILD_VERSION", "").strip()
           if override:
-              version = override
+              display_version = override
+              m = re.search(r"\d+\.\d+\.\d+", override)
+              build_version = m.group(0) if m else base_version
           else:
-              ver_text = Path("src/on_core/version.py").read_text(encoding="utf-8")
-              match = re.search(r'^__version__\s*=\s*"([^"]+)"', ver_text, re.M)
-              if not match:
-                  raise SystemExit("Could not parse __version__ from src/on_core/version.py")
-              version = match.group(1)
+              display_version = str(ver_ns.get("DISPLAY_VERSION") or base_version)
+              build_version = base_version
 
           # Strip the dev-only [desktop] extra in the ephemeral CI checkout so
           # flet build does not bundle flet-desktop alongside the native binary.
@@ -74,8 +76,9 @@ jobs:
                   path.write_text(updated, encoding="utf-8")
 
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
-              fh.write(f"BUILD_VERSION={version}\n")
-          print(f"Resolved BUILD_VERSION={version}")
+              fh.write(f"BUILD_VERSION={build_version}\n")
+              fh.write(f"DISPLAY_VERSION={display_version}\n")
+          print(f"Resolved BUILD_VERSION={build_version}, DISPLAY_VERSION={display_version}")
           PY
 
       - name: Build Windows package
@@ -113,13 +116,57 @@ jobs:
           $sourceDir = (Resolve-Path build/windows).Path
           $outputDir = (Resolve-Path dist).Path
           $iconPath = (Resolve-Path dist/app.ico).Path
+          $issPath = Join-Path $outputDir "installer.iss"
+          @'
+          [Setup]
+          AppId={{7E8B6C41-9A32-4E8B-A1D5-6F3B82C1E4A9}
+          AppName=OnHarness
+          AppVersion={#AppDisplayVersion}
+          AppVerName=OnHarness {#AppDisplayVersion}
+          VersionInfoVersion={#AppVersion}
+          AppPublisher=OnHarness
+          DefaultDirName={autopf}\OnHarness
+          DefaultGroupName=OnHarness
+          DisableProgramGroupPage=yes
+          PrivilegesRequired=lowest
+          PrivilegesRequiredOverridesAllowed=dialog
+          ArchitecturesAllowed=x64compatible
+          ArchitecturesInstallIn64BitMode=x64compatible
+          OutputDir={#OutputDir}
+          OutputBaseFilename=OnHarness-Setup-{#AppDisplayVersion}-x64
+          SetupIconFile={#SetupIcon}
+          UninstallDisplayIcon={app}\{#AppExeName}
+          Compression=lzma2/max
+          SolidCompression=yes
+          WizardStyle=modern
+          CloseApplications=force
+          RestartApplications=no
+
+          [Languages]
+          Name: "english"; MessagesFile: "compiler:Default.isl"
+
+          [Tasks]
+          Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+          [Files]
+          Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+          [Icons]
+          Name: "{autoprograms}\OnHarness"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"
+          Name: "{autodesktop}\OnHarness"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+
+          [Run]
+          Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,OnHarness}"; Flags: nowait postinstall skipifsilent
+          '@ | Set-Content -Path $issPath -Encoding utf8
+
           & $iscc `
             "/DAppVersion=$env:BUILD_VERSION" `
+            "/DAppDisplayVersion=$env:DISPLAY_VERSION" `
             "/DAppExeName=$($exe.Name)" `
             "/DSourceDir=$sourceDir" `
             "/DOutputDir=$outputDir" `
             "/DSetupIcon=$iconPath" `
-            packaging/windows/installer.iss
+            $issPath
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
@@ -128,7 +175,7 @@ jobs:
       - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v7
         with:
-          path: dist/OnHarness-Setup-${{ env.BUILD_VERSION }}-x64.exe
+          path: dist/OnHarness-Setup-${{ env.DISPLAY_VERSION }}-x64.exe
           archive: false
           if-no-files-found: error
           retention-days: 14
@@ -160,17 +207,19 @@ jobs:
           python - <<'PY'
           import os
           import re
+          import runpy
           from pathlib import Path
 
+          ver_ns = runpy.run_path("src/on_core/version.py")
+          base_version = str(ver_ns["__version__"])
           override = os.environ.get("INPUT_BUILD_VERSION", "").strip()
           if override:
-              version = override
+              display_version = override
+              m = re.search(r"\d+\.\d+\.\d+", override)
+              build_version = m.group(0) if m else base_version
           else:
-              ver_text = Path("src/on_core/version.py").read_text(encoding="utf-8")
-              match = re.search(r'^__version__\s*=\s*"([^"]+)"', ver_text, re.M)
-              if not match:
-                  raise SystemExit("Could not parse __version__ from src/on_core/version.py")
-              version = match.group(1)
+              display_version = str(ver_ns.get("DISPLAY_VERSION") or base_version)
+              build_version = base_version
 
           # Strip the dev-only [desktop] extra in the ephemeral CI checkout so
           # flet build does not bundle flet-desktop alongside the native binary.
@@ -182,8 +231,9 @@ jobs:
                   path.write_text(updated, encoding="utf-8")
 
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
-              fh.write(f"BUILD_VERSION={version}\n")
-          print(f"Resolved BUILD_VERSION={version}")
+              fh.write(f"BUILD_VERSION={build_version}\n")
+              fh.write(f"DISPLAY_VERSION={display_version}\n")
+          print(f"Resolved BUILD_VERSION={build_version}, DISPLAY_VERSION={display_version}")
           PY
 
       - name: Build macOS package
@@ -209,16 +259,16 @@ jobs:
           ditto "$APP_BUNDLE" "dist/dmg-stage/$(basename "$APP_BUNDLE")"
           ln -s /Applications dist/dmg-stage/Applications
           hdiutil create \
-            -volname "OnHarness" \
+            -volname "OnHarness ${DISPLAY_VERSION}" \
             -srcfolder dist/dmg-stage \
             -ov -format UDZO \
-            "dist/OnHarness-${BUILD_VERSION}-macos-arm64.dmg"
+            "dist/OnHarness-${DISPLAY_VERSION}-macos-arm64.dmg"
           ls -lh dist/*.dmg
 
       - name: Upload macOS installer artifact
         uses: actions/upload-artifact@v7
         with:
-          path: dist/OnHarness-${{ env.BUILD_VERSION }}-macos-arm64.dmg
+          path: dist/OnHarness-${{ env.DISPLAY_VERSION }}-macos-arm64.dmg
           archive: false
           if-no-files-found: error
           retention-days: 14
