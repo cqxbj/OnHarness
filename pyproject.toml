@@ -30,10 +30,20 @@ path = "src/on_core/version.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/on_core", "src/on_desktop"]
 
+[tool.flet]
+org = "com.onharness"
+product = "OnHarness"
+company = "OnHarness"
+
 [tool.flet.app]
 # Runtime sources (main.py, assets/, on_core/, on_desktop/) live under src/,
 # so `flet build` packages only runtime files without maintaining an exclude list.
 path = "src"
+
+[tool.flet.macos.entitlement]
+# OnHarness reads/writes user-selected workspaces and runs sandboxed shell/MCP subprocesses.
+"com.apple.security.app-sandbox" = false
+"com.apple.security.network.client" = true
 
 [tool.pyright]
 include = ["src"]
