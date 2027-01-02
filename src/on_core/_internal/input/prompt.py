@@ -65,7 +65,8 @@ cwd and read it with `read` as needed.
   - `mcp_call`: calls enabled MCP servers (no shell sandbox).
   - `shell`: arbitrary commands; always runs inside the OS shell sandbox when
     `build` mode is active (writes limited to cwd and temp dirs; reads and
-    network stay allowed).
+    network stay allowed). When a normal call returns, any leftover child
+    processes it started (including `&` jobs) are cleaned up.
 
 ## Execution modes
 Calls in one reply run in emitted order (`mode` is only on multi-mode tools):
@@ -77,8 +78,12 @@ Calls in one reply run in emitted order (`mode` is only on multi-mode tools):
   and `shell`/`mcp_call` with `mode="parallel"` (never share files, ports,
   caches, or server state).
 - **`background`** (detach, return task id): `shell` with
-  `mode="background"` for slow independent work. Avoid mutating files a running
-  task uses. Results auto-report once in `<task-result>`; do not poll `manage_tasks`
+  `mode="background"` for slow independent work or long-running local services
+  (for example a local web server). Run the service in the foreground of the
+  background task (no trailing `&`), redirect its logs to a workspace file you
+  can `read`, and omit `timeout` (or pass 0) so it has no time limit. Stop it
+  with `manage_tasks(id=..., cancel=true)`. Avoid mutating files a running task
+  uses. Results auto-report once in `<task-result>`; do not poll `manage_tasks`
   in a loop.
 Example: `[read a, read b, edit c, read d]` runs `read a` + `read b`, waits,
 runs `edit c`, then `read d`.

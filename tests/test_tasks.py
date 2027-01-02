@@ -203,6 +203,76 @@ async def test_turn_queue_separates_and_batches_background_entries() -> None:
     await queue2.wait_until_idle()
 
 
+def test_shell_timeout_rules_and_background_unlimited() -> None:
+    from on_core._internal.actions.tools.shell.shell import (
+        SHELL_TIMEOUT_MAX_MS,
+        SHELL_TIMEOUT_MS,
+        _shell_timeout_seconds,
+    )
+
+    assert _shell_timeout_seconds(None) == SHELL_TIMEOUT_MS / 1000
+    assert _shell_timeout_seconds(0) == SHELL_TIMEOUT_MS / 1000
+    assert _shell_timeout_seconds(500) == 0.5
+    assert _shell_timeout_seconds(999_999_999) == SHELL_TIMEOUT_MAX_MS / 1000
+
+    # Background mode: omitted/0 timeout means no limit; explicit values stay bounded.
+    assert _shell_timeout_seconds(None, background=True) is None
+    assert _shell_timeout_seconds(0, background=True) is None
+    assert _shell_timeout_seconds(500, background=True) == 0.5
+    assert _shell_timeout_seconds(999_999_999, background=True) == SHELL_TIMEOUT_MAX_MS / 1000
+
+
+async def test_background_shell_timeout_forwarding(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from on_core._internal.actions.tools.shell import shell as shell_mod
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    seen: list[float | None] = []
+    events = [asyncio.Event(), asyncio.Event()]
+
+    async def fake_run(command, cwd, timeout_s, **kwargs):
+        seen.append(timeout_s)
+        return shell_mod.ShellResult(output="done", exit_code=0)
+
+    def on_complete(_result: object) -> None:
+        for event in events:
+            if not event.is_set():
+                event.set()
+                return
+
+    monkeypatch.setattr(shell_mod, "run_local_shell", fake_run)
+    tasks = TaskRegistry(max_running=4, on_complete=on_complete)
+
+    class _View:
+        workspace = ws
+        outputs_dir = tmp_path / "outputs"
+
+    view = _View()
+    view.tasks = tasks  # type: ignore[attr-defined]
+
+    started = await run_shell(
+        command="echo hi",
+        mode="background",
+        view=view,  # type: ignore[arg-type]
+    )
+    assert "no timeout" in started
+    await asyncio.wait_for(events[0].wait(), timeout=5.0)
+
+    started_bounded = await run_shell(
+        command="echo hi",
+        timeout=500,
+        mode="background",
+        view=view,  # type: ignore[arg-type]
+    )
+    assert "timeout 500 ms" in started_bounded
+    await asyncio.wait_for(events[1].wait(), timeout=5.0)
+
+    assert seen == [None, 0.5]
+
+
 async def test_shell_background_mode_cancel_and_stop_turn_isolation(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()

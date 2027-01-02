@@ -259,10 +259,11 @@ async def _drain_after_exit(
 ) -> None:
     """Reap pipe readers after exit; detach still-open ones in discard mode.
 
-    Pipes close immediately when the process group exits. If a surviving
-    background process still holds a pipe past the grace window, stop
-    capturing into the returned output/spill file and keep draining in the
-    background until EOF so the process neither deadlocks nor dies on SIGPIPE.
+    Pipes normally close immediately once the process group is cleaned up. If
+    a process that escaped group cleanup still holds a pipe past the grace
+    window (for example a Windows descendant), stop capturing into the returned
+    output/spill file and keep draining in the background until EOF so the
+    process neither deadlocks nor dies on SIGPIPE.
     """
     _done, pending = await asyncio.wait(readers, timeout=_EXIT_DRAIN_GRACE_S)
     if not pending:
@@ -335,24 +336,27 @@ def _compose_result(
 
 async def _wait_for_process(
     proc: asyncio.subprocess.Process,
-    timeout_s: float,
+    timeout_s: float | None,
     *,
     spill_path: Path | None = None,
 ) -> ShellResult:
     """Wait for a spawned command and normalize timeout/cancellation.
 
-    - normal exit -> bounded combined output plus exit code;
+    - normal exit -> kill any leftover process-group members, then return
+      bounded combined output plus exit code;
     - timeout -> kill the process group, reap it, and return the output
       captured so far with ``timed_out`` set;
     - cancellation (desktop Stop) -> kill/reap and re-raise ``CancelledError``
       so the turn loop can propagate the stop.
 
-    Pipes are drained concurrently while the command runs. The timeout wraps
-    only ``proc.wait()``: cancelling it must not cancel the readers, or the
-    output captured so far would be lost with the timeout. When ``spill_path``
-    is supplied and either stream exceeds the in-memory retention window, the
-    full byte stream is lazily spilled to disk (0600, capped at
-    ``SHELL_SPILL_MAX_BYTES``) right before any middle bytes would be dropped.
+    ``timeout_s`` may be ``None`` for no time limit (long-running background
+    tasks); cancellation still stops the command. Pipes are drained concurrently
+    while the command runs. The timeout wraps only ``proc.wait()``: cancelling
+    it must not cancel the readers, or the output captured so far would be lost
+    with the timeout. When ``spill_path`` is supplied and either stream exceeds
+    the in-memory retention window, the full byte stream is lazily spilled to
+    disk (0600, capped at ``SHELL_SPILL_MAX_BYTES``) right before any middle
+    bytes would be dropped.
     """
     if proc.stdout is None or proc.stderr is None:
         raise RuntimeError("shell process was started without pipes")
@@ -448,7 +452,17 @@ async def _wait_for_process(
         asyncio.create_task(_drain_stream(proc.stderr, err, _on_chunk, capturing=capturing)),
     ]
     try:
-        await asyncio.wait_for(_wait_for_exit(proc), timeout_s)
+        if timeout_s is None:
+            await _wait_for_exit(proc)
+        else:
+            await asyncio.wait_for(_wait_for_exit(proc), timeout_s)
+        # Normal completion still cleans up the call's process group on POSIX:
+        # background children started with ``&`` must not outlive the shell call
+        # (long-running services belong in background tasks). Linux's private
+        # PID namespace already kills them when bwrap exits; macOS needs this
+        # explicit killpg.
+        if sys.platform != "win32":
+            await _kill_process_group(proc)
         # Inside the try on purpose: a Stop arriving during this post-exit
         # drain must still kill the leftover process group, exactly as it did
         # when communicate() (which also waits for EOF) sat inside the try.
@@ -556,17 +570,19 @@ def _shell_argv(command: str, env: dict[str, str]) -> tuple[str, ...]:
 async def run_local_shell(
     command: str,
     cwd: RootRef,
-    timeout_s: float,
+    timeout_s: float | None,
     *,
     spill_path: Path | None = None,
     writable_roots: Sequence[RootRef] | None = None,
 ) -> ShellResult:
     """Run one command in the local shell inside the active OS sandbox.
 
-    ``writable_roots`` defaults to ``(cwd,)``; callers pass the session
-    workspace root (typically a ``PinnedRoot``) so a custom ``workdir`` cannot
-    widen sandbox writes. Any ``PinnedRoot`` in ``cwd`` or ``writable_roots`` is
-    verified synchronously before wrapping and forwarded without re-resolving.
+    ``timeout_s=None`` disables the time limit (used by long-running background
+    tasks) while still honoring cancellation. ``writable_roots`` defaults to
+    ``(cwd,)``; callers pass the session workspace root (typically a
+    ``PinnedRoot``) so a custom ``workdir`` cannot widen sandbox writes. Any
+    ``PinnedRoot`` in ``cwd`` or ``writable_roots`` is verified synchronously
+    before wrapping and forwarded without re-resolving.
     Raises ``RuntimeError`` (fail closed) whenever the OS sandbox is unavailable.
 
     - **Windows**: wrapped with MXC (``wxc-exec.exe --config-env``).

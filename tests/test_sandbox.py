@@ -111,20 +111,20 @@ _SEATBELT_IPC_RULES = (
     "(deny appleevent-send)",
     "(deny user-preference-write)",
     "(deny job-creation)",
+    "(deny signal)",
+    "(allow signal (target same-sandbox))",
 )
 
 
 def test_seatbelt_profile_ipc_hardening_rules(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Issue #158 hardening keeps host IPC/app launch blocked; signals stay allowed."""
+    """Issue #158 hardening keeps host IPC/app launch and cross-sandbox signals blocked."""
     ws = tmp_path / "ws"
     ws.mkdir()
     lines = _sandbox.seatbelt_profile((ws,)).splitlines()
     for rule in _SEATBELT_IPC_RULES:
         assert rule in lines
-    assert "(deny signal)" not in lines
-    assert "(allow signal (target same-sandbox))" not in lines
     # Hardening sits right after (allow default) so later write rules cannot shadow it.
     allow_idx = lines.index("(allow default)")
     assert tuple(lines[allow_idx + 1 : allow_idx + 1 + len(_SEATBELT_IPC_RULES)]) == (
@@ -170,15 +170,19 @@ def test_linux_bwrap_args_mounts_and_validation(tmp_path: Path) -> None:
         "--tmpfs",
         "/run",
         "--unshare-ipc",
-        "--ro-bind",
-        "/proc",
+        "--unshare-pid",
+        "--proc",
         "/proc",
         "--die-with-parent",
     )
     assert args[: len(base)] == base
-    # Keep host PID namespace + read-only host /proc for cross-call signalling.
-    assert "--unshare-pid" not in args
-    assert "--proc" not in args
+    # Private PID namespace and private procfs: host processes and procfs magic
+    # links are not visible from the sandbox.
+    assert "--unshare-pid" in args
+    assert not any(
+        args[index] == "--ro-bind" and args[index + 1] == "/proc"
+        for index in range(len(args) - 2)
+    )
     assert "--unshare-net" not in args
     ws_str = str(ws.resolve())
     extra_str = str(extra.resolve())
@@ -217,9 +221,9 @@ def test_linux_bwrap_isolates_host_tmp_run_and_ipc(
             for index in range(len(args) - 1)
         )
     assert "--unshare-ipc" in args
-    assert "--unshare-pid" not in args
-    assert "--proc" not in args
-    assert "--ro-bind" in args and "/proc" in args
+    assert "--unshare-pid" in args
+    assert "--proc" in args and args.index("--proc") + 1 < len(args)
+    assert args[args.index("--proc") + 1] == "/proc"
 
     bind_pairs = [
         (args[index + 1], args[index + 2])
@@ -429,6 +433,7 @@ async def test_run_local_shell_linux_strips_host_ipc_env(
     assert isinstance(argv, tuple)
     assert argv[0] == "/usr/bin/bwrap"
     assert "--unshare-ipc" in argv
+    assert "--unshare-pid" in argv
     env = seen["env"]
     assert isinstance(env, dict)
     assert env["PATH"] == os.environ.get("PATH", "/usr/bin:/bin")
@@ -1962,7 +1967,7 @@ async def test_real_seatbelt_blocks_writes_outside_workspace() -> None:
 
 
 async def test_real_seatbelt_ipc_hardening_and_dev_workflows() -> None:
-    """Keep LaunchServices/AppleEvent/prefs/job hardening while allowing signals."""
+    """Keep LaunchServices/AppleEvent/prefs/job hardening and deny host signals."""
     _require_real_sandbox("darwin", "seatbelt")
     from on_core._internal.actions.tools.shell._executor import run_local_shell
 
@@ -2021,17 +2026,17 @@ async def test_real_seatbelt_ipc_hardening_and_dev_workflows() -> None:
             subprocess.run(["defaults", "delete", domain], capture_output=True)
             plist.unlink(missing_ok=True)
 
-        # 3. Signals: the sandbox may signal other same-user processes again,
-        #    including processes from earlier shell calls; child job control works.
+        # 3. Signals: host processes (and other sandbox instances) cannot be
+        #    signalled; child job control inside the same sandbox still works.
         sibling = subprocess.Popen(["sleep", "60"])
         try:
             killed = run_sb(f"kill -TERM {sibling.pid}")
-            assert killed.returncode == 0, killed.stderr
-            assert await asyncio.to_thread(sibling.wait, 5) is not None
+            assert killed.returncode != 0
+            await asyncio.sleep(0.3)
+            assert sibling.poll() is None
         finally:
-            if sibling.poll() is None:
-                sibling.kill()
-                sibling.wait()
+            sibling.kill()
+            sibling.wait()
         res_child = run_sb("sleep 30 & pid=$!; kill -TERM $pid; wait $pid; [ $? -ge 128 ]")
         assert res_child.returncode == 0, res_child.stderr
         py_child = (
@@ -2041,6 +2046,19 @@ async def test_real_seatbelt_ipc_hardening_and_dev_workflows() -> None:
         res_py = run_sb(f"{q(sys.executable)} -B -c {q(py_child)}")
         assert res_py.returncode == 0, res_py.stderr
 
+        # 4. A normal shell call cleans up leftover background children on exit.
+        marker = ws / "seatbelt_survived.txt"
+        res_bg = await run_local_shell(
+            f"(sleep 0.5; touch {q(str(marker))}) & echo ok",
+            cwd=ws,
+            timeout_s=10.0,
+            writable_roots=(ws,),
+        )
+        assert res_bg.exit_code == 0, res_bg.output
+        assert res_bg.output.strip() == "ok"
+        await asyncio.sleep(0.8)
+        assert not marker.exists()
+
 
 async def test_real_bwrap_blocks_writes_outside_workspace() -> None:
     """Runs when bwrap is actually usable on a Linux host (enforced in Linux CI)."""
@@ -2048,9 +2066,10 @@ async def test_real_bwrap_blocks_writes_outside_workspace() -> None:
     await _assert_posix_sandbox_isolation("/bin/sh")
 
 
-async def test_real_bwrap_allows_cross_invocation_signal_and_host_proc() -> None:
-    """A later shell call can see and signal same-user host processes (like macOS)."""
+async def test_real_bwrap_isolates_host_pid_namespace_and_blocks_signals() -> None:
+    """Host processes/procfs are invisible and unsignalable; child job control works."""
     _require_real_sandbox("linux", "bwrap")
+    q = shlex.quote
     with tempfile.TemporaryDirectory(dir="/var/tmp") as root_str:
         root = Path(root_str).resolve()
         ws = root / "ws"
@@ -2062,14 +2081,26 @@ async def test_real_bwrap_allows_cross_invocation_signal_and_host_proc() -> None
 
         sibling = subprocess.Popen(["sleep", "60"])
         try:
-            assert run_sb(f"test -d /proc/{sibling.pid}").returncode == 0
+            assert run_sb(f"test ! -e /proc/{sibling.pid}").returncode == 0
             killed = run_sb(f"kill -TERM {sibling.pid}")
-            assert killed.returncode == 0, killed.stderr
-            assert await asyncio.to_thread(sibling.wait, 5) is not None
+            assert killed.returncode != 0
+            await asyncio.sleep(0.3)
+            assert sibling.poll() is None
         finally:
-            if sibling.poll() is None:
-                sibling.kill()
-                sibling.wait()
+            sibling.kill()
+            sibling.wait()
+
+        # Same-call child job control keeps working.
+        res_child = run_sb("sleep 30 & pid=$!; kill -TERM $pid; wait $pid; [ $? -ge 128 ]")
+        assert res_child.returncode == 0, res_child.stderr
+
+        # A background process from one sandbox call does not outlive that call.
+        marker = ws / "survived.txt"
+        started = run_sb(f"(sleep 0.5; touch {q(str(marker))}) & echo ok")
+        assert started.returncode == 0, started.stderr
+        assert started.stdout.strip() == "ok"
+        await asyncio.sleep(1.0)
+        assert not marker.exists()
 
 
 async def test_real_bwrap_blocks_tmp_run_and_ipc_escapes() -> None:

@@ -25,19 +25,23 @@ SHELL_HEAD_CHARS = 40_000
 SHELL_TAIL_CHARS = 18_000
 
 
-def _shell_timeout_seconds(timeout: object) -> float:
-    """Normalize a model-supplied timeout (ms) to bounded seconds.
+def _shell_timeout_seconds(timeout: object, *, background: bool = False) -> float | None:
+    """Normalize a model-supplied timeout (ms) to seconds.
 
     The JSON schema is advisory only, so clamp at runtime: missing, zero,
     negative, boolean, or non-integer values fall back to the default; anything
-    above the cap is bounded. There is no unlimited option.
+    above the cap is bounded. For ``mode="background"``, omitting ``timeout``
+    (or passing 0) means no time limit, so long-running services stay alive
+    until cancelled; an explicit positive timeout stays bounded.
     """
+    if background and (timeout is None or (not isinstance(timeout, bool) and timeout == 0)):
+        return None
     if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
         timeout = SHELL_TIMEOUT_MS
     return min(timeout, SHELL_TIMEOUT_MAX_MS) / 1000
 
 
-def format_shell_result(result: ShellResult, timeout_ms: int) -> str:
+def format_shell_result(result: ShellResult, timeout_ms: int | None) -> str:
     """Format an executor's raw ``ShellResult`` into the model-facing text."""
     if result.timed_out:
         message = f"Error: command timed out after {timeout_ms} ms"
@@ -94,7 +98,7 @@ def _validate_shell_args(command: object, mode: object) -> None:
 
 async def run_shell(
     command: str,
-    timeout: int = SHELL_TIMEOUT_MS,
+    timeout: int | None = None,
     mode: str = "serial",
     *,
     view: SessionToolView,
@@ -106,14 +110,16 @@ async def run_shell(
       * ``"parallel"``: run concurrently with other parallel calls in the same
         reply and wait for the batch to finish.
       * ``"background"``: detach as a session background task, return its task id
-        immediately, and deliver the result automatically when finished.
+        immediately, and deliver the result automatically when finished. With
+        ``timeout`` omitted (or 0) the task has no time limit, so long-running
+        services stay alive until cancelled.
     """
     _validate_shell_args(command, mode)
     ws_root = view.workspace
     if not root_path(ws_root).is_dir():
         raise NotADirectoryError(f"Working directory does not exist: {root_path(ws_root)}")
-    timeout_seconds = _shell_timeout_seconds(timeout)
-    timeout_ms = int(timeout_seconds * 1000)
+    timeout_seconds = _shell_timeout_seconds(timeout, background=(mode == "background"))
+    timeout_ms = None if timeout_seconds is None else int(timeout_seconds * 1000)
     spill_path = spill_file_path(view.outputs_dir)
     writable_roots = (ws_root,)
 
@@ -138,8 +144,9 @@ async def run_shell(
             return formatted
 
         task = view.tasks.start(kind="shell", label=command, runner=_run_task)
+        timeout_label = "no timeout" if timeout_ms is None else f"timeout {timeout_ms} ms"
         return (
-            f"Started background task {task.id} (shell, timeout {timeout_ms} ms): "
+            f"Started background task {task.id} (shell, {timeout_label}): "
             f"{_short_command(command)}\n"
             f'It will report automatically when finished; use manage_tasks(id="{task.id}") '
             f'to check or manage_tasks(id="{task.id}", cancel=true) to cancel.'
@@ -155,7 +162,12 @@ SHELL_TOOL = Tool(
     name=SHELL_TOOL_NAME,
     description=(
         "Run a local shell command (tests, builds, git, package managers). "
-        "Use absolute paths; prefer dedicated tools."
+        "Use absolute paths; prefer dedicated tools. A normal call cleans up "
+        "leftover child processes (including '&' jobs) when it returns. Start "
+        "long-running services such as local web servers with "
+        "mode='background' (run the command in the foreground without a "
+        "trailing '&', redirect logs to a workspace file, and stop them with "
+        "manage_tasks cancel)."
     ),
     parameters={
         "type": "object",
@@ -167,10 +179,13 @@ SHELL_TOOL = Tool(
             },
             "timeout": {
                 "type": "integer",
-                "minimum": 1,
+                "minimum": 0,
                 "maximum": SHELL_TIMEOUT_MAX_MS,
                 "description": (
-                    f"Timeout ms (default {SHELL_TIMEOUT_MS}, max {SHELL_TIMEOUT_MAX_MS})."
+                    f"Timeout ms (serial/parallel default {SHELL_TIMEOUT_MS}, "
+                    f"max {SHELL_TIMEOUT_MAX_MS}). In background mode omit it "
+                    "(or 0) for no time limit, or pass a positive timeout for "
+                    "bounded background work."
                 ),
             },
             "mode": {
@@ -179,7 +194,8 @@ SHELL_TOOL = Tool(
                 "default": ToolMode.SERIAL.value,
                 "description": (
                     "'serial' (default), 'parallel' (independent batch), or "
-                    "'background' (returns task id; auto-reports)."
+                    "'background' (returns task id; auto-reports; omit timeout "
+                    "for long-running services)."
                 ),
             },
         },

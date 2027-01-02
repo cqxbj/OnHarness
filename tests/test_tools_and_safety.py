@@ -225,6 +225,25 @@ async def test_shell_executor_runs_command_and_times_out(
     assert timed_out.exit_code is None
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX process groups")
+async def test_shell_executor_unlimited_timeout_runs_until_cancelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _allow_executor_without_host_sandbox(monkeypatch)
+    task = asyncio.create_task(
+        run_local_shell(
+            f"{sys.executable} -c 'import time; time.sleep(30)'",
+            tmp_path,
+            timeout_s=None,
+        )
+    )
+    await asyncio.sleep(0.2)
+    assert not task.done()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
 async def test_shell_executor_spawns_with_devnull_stdin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -285,16 +304,14 @@ async def test_shell_executor_stdin_does_not_inherit_harness_fd0(
     assert result.output == ""
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX background pipe semantics")
-async def test_shell_executor_drains_surviving_background_writer_without_deadlock(
+@pytest.mark.skipif(sys.platform == "win32", reason="requires POSIX background process groups")
+async def test_shell_executor_kills_leftover_background_child_on_exit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Issue #22: post-exit drain detaches in discard mode so writers never block or leak fds."""
+    """A normal shell call cleans up background children when it returns."""
     from on_core._internal.actions.tools.shell import _executor
 
     monkeypatch.setattr(_executor, "_EXIT_DRAIN_GRACE_S", 0.2)
-    # Bypass Linux bwrap (--unshare-pid / --die-with-parent), which kills the
-    # entire namespace when bash exits before a surviving writer can run.
     monkeypatch.setattr(_executor, "wrap_command", lambda argv, _roots: tuple(argv))
     marker = tmp_path / "done.txt"
     writer = tmp_path / "writer.py"
@@ -315,14 +332,11 @@ async def test_shell_executor_drains_surviving_background_writer_without_deadloc
     assert result.timed_out is False
     assert result.exit_code == 0
     assert result.output == "started\n"
-
-    # Wait for the surviving writer to finish writing past pipe capacity and exit.
-    for _ in range(50):
-        if marker.exists() and not _executor._BACKGROUND_DRAIN_TASKS:
-            break
-        await asyncio.sleep(0.05)
-    assert marker.read_text(encoding="utf-8") == "ok"
     assert not _executor._BACKGROUND_DRAIN_TASKS
+
+    # The writer must be killed with the call's process group, not run on.
+    await asyncio.sleep(0.7)
+    assert not marker.exists()
     if before_fds is not None:
         assert len(os.listdir("/dev/fd")) == before_fds
 

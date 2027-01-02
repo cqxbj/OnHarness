@@ -247,7 +247,7 @@ Messages
 **核心理念：对应第 0 章三部件中的 `Tool` 与第 1 章 ReAct 的 `Act → Observe` 环节（第 2 章第 4 步）——Tool Use 与 MCP 让只有“嘴”的模型安全地长出能交互的“手脚”，且与 `input/` 和 `model/` 彻底独立。**
 
 - **Tool Use（函数调用）的两半协作**：模型自己并不知道“你此刻在不在上海、今天上海下不下雨”，更没法自己建桌面文件。每个内置工具在 `actions/tools/*.py` 的同一个文件里同时定义“**给上下文看的说明书**（名称、用途、JSON Schema 参数）”和“**留在本机的真实实现**”：上层 `input/tool_schemas.py` 读取它的说明书交给模型；模型推理后发出结构化 **`tool call`**（例如 `查天气(城市="上海")` 或 `写文件(路径="plan.md")`）；`loop/tool_dispatch.py` 过完安全护栏后再调用它的本地实现，把真实输出写回 `Messages` 作为观察结果。
-- **三类内置能力**：除了本地读写、命令执行、按需网页检索以及读写 `state/` 资源的记忆/技能工具（`memory_search` / `memory_write` / `skill` 直接向下调 `state/`，完全不依赖 `input/`），Agent 还需要两类关键协作工具——**主动向人澄清（`ask_user`）**（比如第 2 轮重排雨天计划时拿不准你的偏重，弹窗提供“安静独立咖啡馆 + 独立书店 / 地铁直达商场内咖啡 + 室内艺术展（全程不淋雨）”两个选项确认，避免瞎安排）与**显式任务清单（`checklist`）**（面对“定位查天气 → 筛静安咖啡店 → 查附近室内展/书店并排时间线 → 保存 `plan.md`”这类多步任务时把计划外化记录，防漏步骤）。耗时的 `shell` 支持 `mode="background"` 经 `primitives/tasks.py` 后台执行，并由 `manage_tasks` 工具查询或取消。
+- **三类内置能力**：除了本地读写、命令执行、按需网页检索以及读写 `state/` 资源的记忆/技能工具（`memory_search` / `memory_write` / `skill` 直接向下调 `state/`，完全不依赖 `input/`），Agent 还需要两类关键协作工具——**主动向人澄清（`ask_user`）**（比如第 2 轮重排雨天计划时拿不准你的偏重，弹窗提供“安静独立咖啡馆 + 独立书店 / 地铁直达商场内咖啡 + 室内艺术展（全程不淋雨）”两个选项确认，避免瞎安排）与**显式任务清单（`checklist`）**（面对“定位查天气 → 筛静安咖啡店 → 查附近室内展/书店并排时间线 → 保存 `plan.md`”这类多步任务时把计划外化记录，防漏步骤）。耗时的 `shell` 支持 `mode="background"` 经 `primitives/tasks.py` 后台执行，并由 `manage_tasks` 工具查询或取消；background 模式省略 `timeout` 时表示无时间上限（适合长期服务），普通 shell 调用结束时会清理其残留子进程。
 - **最小权限视图**：工具层刻意拿不到整个会话运行时，只能通过一个窄接口拿到工作区路径和必要回调，从结构上防止某个查询或文件工具越权篡改会话核心状态。
 - **MCP（Model Context Protocol）与稳定工具集**：城市定位、实时气象站、地图导航与同城展演口碑往往来自外部扩展服务，MCP 就是接入它们的“通用外设接口”（配置读写走 `primitives/persistence.py`），无需改内核代码。但外部服务提供的接口常有几十上百个且会动态变化——正如前文所说，工具说明书在模型底层也是上下文前缀的一部分，如果全展开塞进工具声明列表，每次变动就算对话消息一字未改，也会连带打碎整段 **Prompt Cache**。因此内核只向模型暴露两个永远不变的元工具：`mcp_list`（按需查询有哪些定位、天气、地图或展演工具）与 `mcp_call`（按名调用），既保证无限扩展，又保住前缀缓存稳定（只读规划模式下禁用）。
 
@@ -282,8 +282,8 @@ Messages
 - **唯一磁盘写入出口（`persistence.py`）**：统一定义数据目录结构（`DataPaths`，开发期为仓库 `.on-harness/`，打包后使用各平台标准用户数据目录）并提供 JSON / 文本的**崩溃安全原子写**原语——先以受限权限（`0600` 文件 / `0700` 目录）写入同目录临时文件、强制 `fsync` 刷盘，再通过 `os.replace` 原子替换目标路径，避免进程崩溃或断电留下半截损坏的 JSON。
 - **统一复用、各管格式**：上层的业务模块（`state/config`、`state/memory`、`state/skills`、`actions/mcp`、`guards/permissions`、`guards/permissions_store`、`loop/session_store`）各自负责本领域的字段校验与序列化，需要写盘时全部统一走 `primitives/persistence.py`——既保留“一个特性一个文件”的高内聚，又让全站的目录规范、文件权限和崩溃安全在一处集中保障。
 - **登录 Shell 环境快照（`shell_env.py`）**：打包启动桌面端时常拿不到终端里的 `PATH`，该模块在进程启动时一次性探测并缓存登录 shell 环境变量，供 `shell` 工具与 MCP 子进程安全复用。
-- **三端 Shell 沙箱（`sandbox.py` · `_sandbox_{macos,linux,windows}.py`）**：极薄的平台分发门面下挂载三个互不干扰的纯标准库后端——macOS Seatbelt（`sandbox-exec`）、Linux Bubblewrap（`bwrap`）与 Windows MXC ProcessContainer（`wxc-exec.exe`，支持按需单文件下载）。三端统一契约：读与网络放行，写操作限制在工作区与临时目录内（不可用时明确降级）。
-- **后台任务注册表（`tasks.py`）**：会话级 `TaskRegistry`，限制并发后台 `shell` 任务数量，完成时推送一次性 `<task-result>` 通知，清空或关闭会话时统一清理取消。
+- **三端 Shell 沙箱（`sandbox.py` · `_sandbox_{macos,linux,windows}.py`）**：极薄的平台分发门面下挂载三个互不干扰的纯标准库后端——macOS Seatbelt（`sandbox-exec`）、Linux Bubblewrap（`bwrap`）与 Windows MXC ProcessContainer（`wxc-exec.exe`，支持按需单文件下载）。三端统一契约：读与网络放行，写操作限制在工作区与临时目录内（不可用时明确降级）。Linux 额外隔离 PID/IPC 命名空间（私有 `/proc`、tmpfs `/tmp` 与 `/run`、清理宿主 IPC 环境变量）；macOS 禁止 LaunchServices/AppleEvent/信号越出当前沙箱实例（同沙箱内信号放行）；普通 shell 调用结束时清理本次调用的进程组。
+- **后台任务注册表（`tasks.py`）**：会话级 `TaskRegistry`，限制并发后台 `shell` 任务数量，完成时推送一次性 `<task-result>` 通知，支持无超时的长期运行服务，清空或关闭会话时统一清理取消。
 
 ## 5. 怎么开始动手 & 代码约定
 

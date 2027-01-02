@@ -10,9 +10,9 @@ Isolation model:
   temp files and runtime sockets (D-Bus, Wayland, X11, tmux, agents) are not
   reachable; Unix socket connect() works even on read-only bind mounts.
 - Unshare the IPC namespace to isolate System V IPC.
-- Keep the host PID namespace with a read-only host ``/proc`` bind: separate
-  shell calls must still see and signal processes started by earlier calls,
-  matching the current macOS dev workflow.
+- Unshare the PID namespace with a private ``/proc``: sandboxed commands cannot
+  see or signal host processes, cannot reach host procfs magic links, and all
+  processes started by one shell call die when that call exits.
 - Keep the network namespace shared (no ``--unshare-net``).
 """
 
@@ -45,10 +45,8 @@ _BASE_ARGS: tuple[str, ...] = (
     "--tmpfs",
     "/run",
     "--unshare-ipc",
-    # Host PID namespace + read-only host /proc keep cross-invocation process
-    # visibility/signalling; do NOT add --unshare-pid/--proc here.
-    "--ro-bind",
-    "/proc",
+    "--unshare-pid",
+    "--proc",
     "/proc",
     "--die-with-parent",
 )

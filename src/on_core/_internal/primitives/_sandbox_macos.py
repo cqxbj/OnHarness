@@ -28,16 +28,16 @@ _FIXED_TRUE = Path("/usr/bin/true")
 # - user-preference-write: cfprefsd writes ~/Library/Preferences on our behalf.
 # - job-creation: launchd job submission (launchd already refuses sandboxed
 #   callers; kept as defense in depth).
-#
-# Signal is deliberately allowed (no ``(deny signal)``): each shell call is its
-# own sandbox instance, so same-sandbox signalling stopped dev commands from
-# killing processes started by earlier shell calls; normal OS uid permissions
-# govern signals within the sandboxed shell.
+# - signal: only processes in this same sandbox (the command and its children)
+#   may be signalled, so job control and ``terminate()`` keep working while
+#   host processes and other sandbox instances stay protected.
 _IPC_HARDENING: tuple[str, ...] = (
     "(deny lsopen)",
     "(deny appleevent-send)",
     "(deny user-preference-write)",
     "(deny job-creation)",
+    "(deny signal)",
+    "(allow signal (target same-sandbox))",
 )
 
 # Probe with the same hardening rules the real profile uses so a macOS release
