@@ -27,7 +27,32 @@ from .theme import (
     Palette,
     mono_style,
 )
-from .widgets import compact_input, setting_switch
+from .widgets import compact_input, empty_status, setting_switch
+
+
+def use_status(
+    *,
+    reset_key: object = None,
+) -> tuple[tuple[str, bool], Callable[[tuple[str, bool]], None], Callable[[], None]]:
+    """Shared transient status state for settings panels.
+
+    Every settings surface uses this hook so save/load/error reminders follow
+    one lifecycle: local component state, cleared when the component unmounts
+    or (when ``reset_key`` is provided) whenever that key changes.
+    """
+    status, set_status = ft.use_state(empty_status)
+
+    def clear() -> None:
+        set_status(empty_status())
+
+    def reset_on_key_change() -> None:
+        if reset_key is not None:
+            clear()
+
+    # Always call the hook so hook order stays stable even when a caller
+    # switches between an unkeyed and keyed status instance.
+    ft.use_effect(reset_on_key_change, [reset_key])
+    return status, set_status, clear
 
 
 def field_bg(palette: Palette) -> str:
@@ -529,16 +554,27 @@ def status_line(
     color: str | None = None,
     size: float = 11.5,
 ) -> ft.Row:
-    """Quiet semantic status: a colored dot plus a short sentence."""
-    tone = color or (palette.red if error else palette.green)
+    """Quiet status reminder: a clear semantic icon plus concise neutral text."""
+    if error or color == palette.red:
+        icon = ft.Icons.ERROR_ROUNDED
+        icon_color = palette.red
+        text_color = palette.red
+    elif color == palette.yellow:
+        icon = ft.Icons.INFO_ROUNDED
+        icon_color = palette.yellow
+        text_color = palette.text_secondary
+    else:
+        icon = ft.Icons.CHECK_CIRCLE_ROUNDED
+        icon_color = palette.accent
+        text_color = palette.text_secondary
     return ft.Row(
         [
-            ft.Container(width=6, height=6, border_radius=3, bgcolor=tone),
+            ft.Icon(icon, size=15, color=icon_color),
             ft.Text(
                 text,
                 size=palette.fs(size),
                 weight=ft.FontWeight.W_500,
-                color=tone,
+                color=text_color,
                 style=ft.TextStyle(height=1.35),
             ),
         ],

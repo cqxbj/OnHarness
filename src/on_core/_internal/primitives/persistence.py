@@ -12,7 +12,7 @@ import json
 import os
 import re
 import sys
-import tempfile
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,11 +27,9 @@ XDG_APP_NAME = "on-harness"  # packaged per-user dir on Linux
 CONFIG_NAME = "config.json"
 PERMISSIONS_NAME = "permissions.json"
 MCP_NAME = "mcp.json"
-PROJECTS_NAME = "projects.json"
-SESSIONS_DIR_NAME = "sessions"
+PROJECTS_DIR_NAME = "projects"
 SKILLS_DIR_NAME = "skills"
 MEMORIES_DIR_NAME = "memories"
-OUTPUTS_DIR_NAME = "outputs"
 ROOT_NOT_OBJECT_ERROR = "root must be a JSON object"
 
 WriteMode = Literal["replace", "merge", "create"]
@@ -98,8 +96,9 @@ def mcp_path() -> Path:
     return user_dir() / MCP_NAME
 
 
-def sessions_dir() -> Path:
-    return user_dir() / SESSIONS_DIR_NAME
+def projects_dir() -> Path:
+    """Return the directory holding per-project metadata and sessions."""
+    return user_dir() / PROJECTS_DIR_NAME
 
 
 def skills_dir() -> Path:
@@ -109,18 +108,6 @@ def skills_dir() -> Path:
 def memories_dir() -> Path:
     """Return the directory holding one JSON record per long-term memory."""
     return user_dir() / MEMORIES_DIR_NAME
-
-
-def outputs_dir(session_id: str, *, subagent: bool = False) -> Path:
-    """Return the per-session scratch directory for spilled tool output."""
-    if subagent:
-        return Path(tempfile.gettempdir()) / f"on-harness-subagent-{session_id}"
-    return sessions_dir() / session_id / OUTPUTS_DIR_NAME
-
-
-def temporary_outputs_dir(session_id: str) -> Path:
-    """Return an OS temp directory for spilled output of a standalone session."""
-    return Path(tempfile.gettempdir()) / f"on-harness-session-{session_id}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,12 +137,8 @@ class DataPaths:
         return self.root / MCP_NAME
 
     @property
-    def projects_path(self) -> Path:
-        return self.root / PROJECTS_NAME
-
-    @property
-    def sessions_dir(self) -> Path:
-        return self.root / SESSIONS_DIR_NAME
+    def projects_dir(self) -> Path:
+        return self.root / PROJECTS_DIR_NAME
 
     @property
     def skills_dir(self) -> Path:
@@ -165,32 +148,87 @@ class DataPaths:
     def memories_dir(self) -> Path:
         return self.root / MEMORIES_DIR_NAME
 
-    def outputs_dir(self, session_id: str, *, subagent: bool = False) -> Path:
-        if subagent:
-            return Path(tempfile.gettempdir()) / f"on-harness-subagent-{session_id}"
-        return self.sessions_dir / session_id / OUTPUTS_DIR_NAME
-
 
 _SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
 
 
+def _fold_component(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _canonical_existing_components(path: Path) -> Path:
+    """Replace existing path components with their on-disk names.
+
+    On case-insensitive filesystems (macOS/Windows) differently-cased spellings
+    reach the same directory; matching against directory entries (verified with
+    ``os.path.samefile``) maps every spelling to one canonical path. On
+    case-sensitive filesystems a differently-cased name that does not exist is
+    never rewritten, so distinct directories stay distinct.
+    """
+    parts = path.parts
+    if not parts:
+        return path
+    canonical = Path(parts[0])
+    index = 1
+    while index < len(parts):
+        part = parts[index]
+        target = _fold_component(part)
+        actual: str | None = None
+        folded: list[str] = []
+        try:
+            with os.scandir(canonical) as iterator:
+                for entry in iterator:
+                    if entry.name == part:
+                        actual = entry.name
+                        break
+                    if _fold_component(entry.name) == target:
+                        folded.append(entry.name)
+        except OSError:
+            break
+        if actual is None:
+            for candidate in folded:
+                try:
+                    if os.path.samefile(canonical / part, canonical / candidate):
+                        actual = candidate
+                        break
+                except OSError:
+                    continue
+        if actual is None:
+            break
+        canonical = canonical / actual
+        index += 1
+    if index < len(parts):
+        canonical = canonical.joinpath(*parts[index:])
+    return canonical
+
+
 def normalize_project_path(value: object) -> str:
-    """Return a canonical absolute project path string; reject empty/relative values."""
+    """Return a canonical absolute project path string; reject empty/relative values.
+
+    Existing path components are canonicalized to their on-disk spelling so
+    case-insensitive filesystem aliases (for example ``MyApp`` and ``myapp``)
+    produce one project id and one stored path.
+    """
     if isinstance(value, Path):
         raw = str(value)
     elif isinstance(value, str):
-        raw = value.strip()
+        raw = value
     else:
         raise ValueError("project must be an absolute path string")
+    raw = raw.strip()
     if not raw:
         raise ValueError("project is required")
     path = Path(raw).expanduser()
     if not path.is_absolute():
         raise ValueError("project must be an absolute path")
     try:
-        return str(path.resolve())
+        resolved = path.resolve()
     except OSError:
         return str(path)
+    try:
+        return str(_canonical_existing_components(resolved))
+    except OSError:
+        return str(resolved)
 
 
 def sanitize_utf8_text(text: str) -> str:

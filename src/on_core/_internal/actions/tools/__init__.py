@@ -10,7 +10,7 @@ Tools are organized into six domain packages:
 - ``context/``: cross-session assets (``skill``, ``memory_search``,
   ``memory_write``).
 - ``agent/``: session collaboration and orchestration (``ask_user``,
-  ``checklist``, ``subagent``, ``manage_tasks``).
+  ``checklist``, ``manage_tasks``).
 
 Within each package, a bare filename is a model-facing tool and an underscore
 filename is shared machinery behind it. Permission level is driven solely by
@@ -19,11 +19,10 @@ filename is shared machinery behind it. Permission level is driven solely by
 """
 
 from ._base import MAX_OUTPUT_CHARS, SessionToolView, Tool, ToolMode, spill_file_path
-from ._toolset import PRIMARY_TOOLS, SUBAGENT_TOOLS
+from ._toolset import PRIMARY_TOOLS
 from .agent.ask_user import ASK_USER_TOOL, ASK_USER_TOOL_NAME
 from .agent.checklist import CHECKLIST_TOOL, CHECKLIST_TOOL_NAME
 from .agent.manage_tasks import MANAGE_TASKS_TOOL, MANAGE_TASKS_TOOL_NAME
-from .agent.subagent import SUBAGENT_TOOL, SUBAGENT_TOOL_NAME
 from .context.memory_search import MEMORY_SEARCH_TOOL, MEMORY_SEARCH_TOOL_NAME
 from .context.memory_write import MEMORY_WRITE_TOOL, MEMORY_WRITE_TOOL_NAME
 from .context.skill import SKILL_TOOL_NAME
@@ -50,9 +49,6 @@ __all__ = [
     "PRIMARY_TOOLS",
     "SHELL_TOOL_NAME",
     "SKILL_TOOL_NAME",
-    "SUBAGENT_TOOL",
-    "SUBAGENT_TOOL_NAME",
-    "SUBAGENT_TOOLS",
     "SessionToolView",
     "Tool",
     "ToolMode",

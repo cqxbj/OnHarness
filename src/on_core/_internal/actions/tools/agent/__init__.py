@@ -1,1 +1,1 @@
-"""Session collaboration and orchestration tools: ask_user, checklist, subagent, manage_tasks."""
+"""Session collaboration and orchestration tools: ask_user, checklist, manage_tasks."""

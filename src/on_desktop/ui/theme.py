@@ -363,9 +363,18 @@ def segmented_button_style(palette: Palette) -> ft.ButtonStyle:
     )
 
 
-def _ui_text_theme() -> ft.TextTheme:
-    """Apply the fixed platform UI font and CJK fallback across all Material slots."""
-    base = ft.TextStyle(font_family=UI_FONT, font_family_fallback=UI_FONT_FALLBACK)
+def _ui_text_theme(palette: Palette) -> ft.TextTheme:
+    """Apply the UI font, CJK fallback, and palette text color to Material slots.
+
+    Flet's desktop Markdown code block inherits its root text color from this
+    theme instead of the code_theme root; without an explicit color it renders
+    light-theme code blocks white-on-white.
+    """
+    base = ft.TextStyle(
+        font_family=UI_FONT,
+        font_family_fallback=UI_FONT_FALLBACK,
+        color=palette.text,
+    )
     return ft.TextTheme(
         display_large=base,
         display_medium=base,
@@ -389,7 +398,7 @@ def build_flet_theme(palette: Palette) -> ft.Theme:
     """Build a flat Material 3 theme aligned with ``palette``."""
     tooltip_bg = "#1c2029" if palette.is_dark else "#12151c"
     tooltip_border = "#333947" if palette.is_dark else "#272c38"
-    text_theme = _ui_text_theme()
+    text_theme = _ui_text_theme(palette)
     return ft.Theme(
         color_scheme_seed=palette.accent,
         font_family=UI_FONT,

@@ -202,7 +202,11 @@ async def test_consumed_negative_usage_preserves_session_archive(negative_field,
             "total_cache_prompt_tokens": state.total_cache_prompt_tokens,
         },
     )
-    restored = decode_archive(encode_archive(archive))
+    restored = decode_archive(
+        encode_archive(archive),
+        session_id=archive.session_id,
+        workspace=archive.workspace,
+    )
     assert restored.usage["last_prompt_tokens"] == max(0, raw["prompt_tokens"])
     assert restored.usage["last_completion_tokens"] == max(0, raw["completion_tokens"])
     assert restored.usage["total_cached_tokens"] == 2 + max(0, raw["cached_tokens"])
@@ -329,7 +333,6 @@ async def test_unpaired_surrogates_sanitized_at_stream_tool_and_chat_gates(tmp_p
     emitted: list[object] = []
     fake_session = SimpleNamespace(
         session_id="s1",
-        parent_id=None,
         workspace=tmp_path,
         outputs_dir=outputs_dir,
         shell_rules=lambda: (),
@@ -472,7 +475,7 @@ async def test_unpaired_surrogates_sanitized_at_stream_tool_and_chat_gates(tmp_p
             await session.close()
 
     # Corrupt the saved session archive on disk with a literal \ud800 escape and restore.
-    session_files = list((data / "sessions").glob("*/session.json"))
+    session_files = list((data / "projects").glob("*/sessions/*/session.json"))
     assert len(session_files) == 1
     raw_archive = session_files[0].read_text(encoding="utf-8")
     session_files[0].write_text(

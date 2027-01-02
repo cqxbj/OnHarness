@@ -101,5 +101,4 @@ SKILL_TOOL = Tool(
     needs_view=True,
     capability=ToolCapability.READ,
     modes=(ToolMode.PARALLEL,),
-    allow_in_subagent=True,
 )

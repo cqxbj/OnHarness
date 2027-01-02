@@ -260,15 +260,12 @@ def preview_shell_permissions(
     else:
         rules = active_shell_rules(path)
     args = {"command": shell_command}
-    workspace = Path.cwd()
     return {
         mode.value: decide_permission(
             _PREVIEW_SHELL_TOOL,
             args,
-            workspace=workspace,
             mode=mode,
             shell_rules=rules,
-            workspace_is_resolved=True,
         )
         for mode in (ApprovalMode.PLAN, ApprovalMode.BUILD)
     }

@@ -216,8 +216,6 @@ def test_activity_phase_labels_and_headlines_use_enum_state() -> None:
     assert activity_headline(ask) == ("Waiting for your answer", "")
     assert activity_phase_label(ask) == "Waiting for your answer"
 
-    agents = ActivitySnapshot(active=True, phase=ActivityPhase.RUNNING_AGENTS, agents_running=2)
-    assert activity_phase_label(agents) == "2 agents running"
     assert activity_headline(ActivitySnapshot(active=True, phase=ActivityPhase.COMPACTING)) == (
         "Compacting context",
         "",

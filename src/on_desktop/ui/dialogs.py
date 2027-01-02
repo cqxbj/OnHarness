@@ -27,13 +27,23 @@ class DialogSlot:
     ``finally`` blocks call :meth:`close`, which pops at most once.
     """
 
-    def __init__(self, page: ft.Page) -> None:
+    def __init__(
+        self,
+        page: ft.Page,
+        *,
+        on_state_change: Callable[[bool], None] | None = None,
+    ) -> None:
         self._page = page
         self._open = False
+        self._on_state_change = on_state_change
 
     @property
     def is_open(self) -> bool:
         return self._open
+
+    def _notify(self, opened: bool) -> None:
+        if self._on_state_change is not None:
+            self._on_state_change(opened)
 
     def show(self, dialog: ft.AlertDialog) -> None:
         """Mount ``dialog`` on the page and remember that this slot owns it."""
@@ -41,6 +51,7 @@ class DialogSlot:
             raise RuntimeError("DialogSlot is already showing a dialog")
         self._page.show_dialog(dialog)
         self._open = True
+        self._notify(True)
 
     def close(self) -> None:
         """Pop the dialog if this slot still owns it; no-op after a dismiss."""
@@ -48,12 +59,14 @@ class DialogSlot:
             return
         self._open = False
         self._page.pop_dialog()
+        self._notify(False)
 
     def dismissed(self) -> None:
         """Record Flet-owned dismissal without popping another dialog."""
         if not self._open:
             return
         self._open = False
+        self._notify(False)
 
 
 def _outlined_button(
@@ -157,15 +170,10 @@ def build_tool_detail_dialog(
     on_close: Callable[[], None],
 ) -> ft.AlertDialog:
     """Build the modal that shows a tool card's complete content."""
-    body = ft.Container(
-        width=720,
-        content=ft.Column(
-            [content],
-            spacing=0,
-            tight=True,
-            scroll=ft.ScrollMode.AUTO,
-        ),
-    )
+    # Let AlertDialog's own scrollable wrapper size the dialog to its content
+    # (capped by the viewport). A scrollable inner Column expands to the full
+    # available dialog height even for short tool results.
+    body = ft.Container(width=720, content=content)
     return _modal_dialog(
         palette,
         title=title,
@@ -173,6 +181,7 @@ def build_tool_detail_dialog(
         content=body,
         actions=[_outlined_button(palette, "Close", lambda _e: on_close(), subtle=True)],
         on_dismiss=lambda _e: None,
+        scrollable=True,
     )
 
 
@@ -232,7 +241,6 @@ def build_approval_dialog(
     args: dict[str, object],
     workspace: Path,
     on_decision: Callable[[str], None],
-    path_args: Sequence[str] = (),
     on_dismiss: Callable[[], None] | None = None,
 ) -> ft.AlertDialog:
     """Build the tool confirmation modal (Deny / Allow once)."""
@@ -258,7 +266,7 @@ def build_approval_dialog(
         palette,
         title=approval_title(name),
         title_bottom=8,
-        content=approval_content(palette, name, args, workspace, path_args=path_args),
+        content=approval_content(palette, name, args, workspace),
         actions=actions,
         on_dismiss=lambda _e: dismiss(),
     )

@@ -11,7 +11,7 @@ import pytest
 from conftest import FakeLLM
 
 from on_core import Engine, contracts, events
-from on_core._internal.actions.tools import PRIMARY_TOOLS, SUBAGENT_TOOLS
+from on_core._internal.actions.tools import PRIMARY_TOOLS
 from on_core._internal.input.messages import (
     new_messages,
     record_usage,
@@ -21,8 +21,6 @@ from on_core._internal.input.messages import (
 from on_core._internal.input.tool_schemas import (
     PRIMARY_TOOL_SCHEMA_TOKENS,
     PRIMARY_TOOL_SCHEMAS,
-    SUBAGENT_TOOL_SCHEMA_TOKENS,
-    SUBAGENT_TOOL_SCHEMAS,
     build_tool_schemas,
 )
 from on_core._internal.state.checklist import ChecklistItemInternal
@@ -249,7 +247,6 @@ def test_read_only_tools_are_parallel_while_mutating_tools_stay_serial() -> None
     assert {name for name, tool in tools.items() if tool.modes == (ToolMode.SERIAL,)} == serial
     assert tools["shell"].modes == (ToolMode.SERIAL, ToolMode.PARALLEL, ToolMode.BACKGROUND)
     assert tools["mcp_call"].modes == (ToolMode.SERIAL, ToolMode.PARALLEL)
-    assert tools["subagent"].modes == (ToolMode.PARALLEL, ToolMode.BACKGROUND)
 
 
 async def test_read_only_calls_run_concurrently_and_keep_emitted_order(
@@ -780,7 +777,6 @@ async def test_manual_compact_emits_pre_compact_hook_and_honors_veto(tmp_path: P
     assert any(
         isinstance(event, events.PreCompactHookEvent)
         and event.session_id == session_id
-        and event.parent_session_id is None
         for event in hook_events
     )
     assert result.changed is False
@@ -879,17 +875,14 @@ def test_tool_schema_descriptions_are_strings() -> None:
         elif node_type == "array":
             check(node.get("items"), f"{path}.items")
 
-    for tool in (*PRIMARY_TOOLS, *SUBAGENT_TOOLS):
+    for tool in PRIMARY_TOOLS:
         check(tool.parameters, f"{tool.name}.parameters")
 
 
 def test_tool_schemas_projection_and_fallback_token_estimate() -> None:
     assert [s["function"]["name"] for s in PRIMARY_TOOL_SCHEMAS] == [t.name for t in PRIMARY_TOOLS]
-    assert [s["function"]["name"] for s in SUBAGENT_TOOL_SCHEMAS] == [
-        t.name for t in SUBAGENT_TOOLS
-    ]
     assert build_tool_schemas(PRIMARY_TOOLS) == list(PRIMARY_TOOL_SCHEMAS)
-    assert PRIMARY_TOOL_SCHEMA_TOKENS > SUBAGENT_TOOL_SCHEMA_TOKENS > 0
+    assert PRIMARY_TOOL_SCHEMA_TOKENS > 0
 
     without_tools = new_messages("system prompt", context_window=100_000, compact_at_percent=80)
     with_tools = new_messages(
@@ -974,47 +967,6 @@ async def test_web_toggle_keeps_tool_schema_invariant_for_prompt_cache(tmp_path:
     assert schemas_seen[0] == schemas_seen[1]
     assert "web_search" in schemas_seen[0]
     assert "web_fetch" in schemas_seen[0]
-
-
-async def test_subagent_runs_isolated_child_and_rolls_cache_usage_to_parent(tmp_path: Path) -> None:
-    import pytest
-
-    from on_core._internal.loop.subagent import run_subagent_session
-
-    ws = tmp_path / "ws"
-    ws.mkdir()
-    fake_parent = FakeLLM()
-    fake_child = FakeLLM(
-        [
-            (
-                {"role": "assistant", "content": "explored result"},
-                {"prompt_tokens": 100, "completion_tokens": 15, "cached_tokens": 60},
-                "stop",
-            )
-        ]
-    )
-
-    async with Engine() as engine:
-        engine.save_connection(
-            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
-        )
-        parent = engine.create_session(ws)
-        runtime = parent._session_orchestrator
-        runtime.llm_client = fake_parent
-        runtime._build_child_client = lambda connection, model: fake_child
-        await parent.start()
-        try:
-            result = await run_subagent_session(runtime, agent="explore", prompt="find entry point")
-            assert result == "explored result"
-            assert runtime.cache_usage_totals()[0] == 60
-            # The child owns its client and closes it; the parent's stays open.
-            assert fake_child.closed is True
-            assert fake_parent.closed is False
-
-            with pytest.raises(ValueError, match="unknown subagent"):
-                await run_subagent_session(runtime, agent="missing", prompt="nope")
-        finally:
-            await parent.close()
 
 
 async def test_system_prompt_stays_frozen_after_start_and_agent_switch(
@@ -1761,7 +1713,12 @@ async def test_serial_tool_errors_preserve_history_pairing_and_restore(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Issues #18 & #128: serial failures always emit and record an Error tool result."""
-    from on_core._internal.loop import tool_dispatch
+    from on_core._internal.loop import session_orchestrator, tool_dispatch
+    from on_core._internal.primitives.sandbox import SandboxStatus
+
+    active_sb = lambda: SandboxStatus(enabled=True, backend="seatbelt")  # noqa: E731
+    monkeypatch.setattr(session_orchestrator, "sandbox_status", active_sb)
+    monkeypatch.setattr(tool_dispatch, "sandbox_status", active_sb)
 
     ws = tmp_path / "ws"
     ws.mkdir()

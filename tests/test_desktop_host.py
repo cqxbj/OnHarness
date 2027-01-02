@@ -84,7 +84,7 @@ async def test_desktop_host_respects_persist_flag(tmp_path: Path) -> None:
             await host._shutdown()
 
 
-@pytest.mark.parametrize(("name", "call_id"), [("read", None), ("subagent", "shared")])
+@pytest.mark.parametrize(("name", "call_id"), [("read", None), ("read", "shared")])
 async def test_concurrent_tool_progress_and_saved_results(
     tmp_path: Path, name: str, call_id: str | None
 ) -> None:
@@ -104,10 +104,7 @@ async def test_concurrent_tool_progress_and_saved_results(
             entry = host.active
 
             def running() -> int:
-                activity = host._activity_snapshot(entry)
-                if name == "subagent":
-                    return activity.agents_running
-                return len(activity.running_tools)
+                return len(host._activity_snapshot(entry).running_tools)
 
             host._on_event(entry, events.TurnStartedSessionEvent(("run both",)))
             for key in ("first", "second"):
@@ -263,6 +260,225 @@ async def test_desktop_host_confirm_tool_serializes_with_ask_user(
             await host._shutdown()
 
 
+async def test_background_session_modal_waits_for_activation_and_blocks_switch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Session-bound modals never appear over another session or leak across switches."""
+    from types import SimpleNamespace
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    page = FakePage()
+    captured: dict[str, Any] = {}
+
+    def fake_approval(_palette, **kwargs):
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr("on_desktop.host.build_approval_dialog", fake_approval)
+
+    async with Engine(data) as engine:
+        host = DesktopHost(
+            page,  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+            assert await host._open_session(ws)
+            first_entry = host.active
+            first_entry.promote()
+            first_id = first_entry.session.session_id
+            assert await host._open_session(ws)
+            second_entry = host.active
+            second_entry.promote()
+            second_id = second_entry.session.session_id
+            assert second_id != first_id
+            confirmation = asyncio.create_task(
+                host.confirm_tool(first_entry, "shell", {"command": "ls"})
+            )
+            await asyncio.sleep(0.02)
+            assert page.dialogs == []
+            assert confirmation.done() is False
+
+            # Visiting the requesting session reveals its modal.
+            host.switch_session(first_id)
+            await asyncio.sleep(0.02)
+            assert len(page.dialogs) == 1
+            assert host.active.session.session_id == first_id
+
+            # A modal blocks both direct switching and keyboard navigation.
+            host.switch_session(second_id)
+            host._on_keyboard(SimpleNamespace(key="2", meta=True, ctrl=False))  # type: ignore[arg-type]
+            assert host.active.session.session_id == first_id
+
+            captured["on_decision"](contracts.ConfirmDecision.ALLOW_ONCE)
+            assert await asyncio.wait_for(confirmation, timeout=1.0) == (
+                contracts.ConfirmDecision.ALLOW_ONCE
+            )
+            assert page.popped == 1
+
+            host.switch_session(second_id)
+            assert host.active.session.session_id == second_id
+        finally:
+            await host._shutdown()
+
+
+async def test_model_picker_applies_to_the_session_that_opened_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    page = FakePage()
+    captured: dict[str, Any] = {}
+
+    def fake_picker(_palette, **kwargs):
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr("on_desktop.host.build_model_picker_dialog", fake_picker)
+
+    async with Engine(data) as engine:
+        engine.save_connection(
+            contracts.ConnectionInput(name="c1", api_key="k", default_model="m1")
+        )
+        engine.save_connection(
+            contracts.ConnectionInput(name="c2", api_key="k", default_model="m2")
+        )
+        host = DesktopHost(
+            page,  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+            assert await host._open_session(ws)
+            first_entry = host.active
+            first_entry.promote()
+            first_id = first_entry.session.session_id
+            assert first_entry.session.snapshot().connection_name == "c1"
+            assert await host._open_session(ws)
+            second_entry = host.active
+            second_entry.promote()
+            second_id = second_entry.session.session_id
+            assert second_entry.session.snapshot().connection_name == "c1"
+
+            host.switch_session(first_id)
+            host.open_model_picker()
+            # Simulate an active-session change that bypassed the switch guard;
+            # the picker must still target the session that opened it.
+            host._registry.set_active_id(second_id)
+            captured["on_apply"]("c2", "m2", None)
+
+            assert first_entry.session.snapshot().connection_name == "c2"
+            assert first_entry.session.snapshot().model == "m2"
+            assert second_entry.session.snapshot().connection_name == "c1"
+            assert page.popped == 1
+        finally:
+            await host._shutdown()
+
+
+async def test_model_picker_dismiss_releases_modal_guard(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dismissing a model picker must not leave session navigation blocked."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    page = FakePage()
+    captured: dict[str, Any] = {}
+
+    def fake_picker(_palette, **kwargs):
+        captured.clear()
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr("on_desktop.host.build_model_picker_dialog", fake_picker)
+
+    async with Engine(data) as engine:
+        engine.save_connection(
+            contracts.ConnectionInput(name="c1", api_key="k", default_model="m1")
+        )
+        host = DesktopHost(
+            page,  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+            assert await host._open_session(ws)
+            first_entry = host.active
+            first_entry.promote()
+            first_id = first_entry.session.session_id
+            assert await host._open_session(ws)
+            second_entry = host.active
+            second_entry.promote()
+            second_id = second_entry.session.session_id
+
+            host.open_model_picker()
+            assert host._modal_dialog_open() is True
+            assert callable(captured.get("on_dismiss"))
+            captured["on_dismiss"]()
+            assert host._modal_dialog_open() is False
+
+            host.open_default_model_picker("c1")
+            assert host._modal_dialog_open() is True
+            assert callable(captured.get("on_dismiss"))
+            captured["on_dismiss"]()
+            assert host._modal_dialog_open() is False
+
+            host.switch_session(first_id)
+            assert host.active.session.session_id == first_id
+            host.switch_session(second_id)
+            assert host.active.session.session_id == second_id
+        finally:
+            await host._shutdown()
+
+
+async def test_project_registration_failure_keeps_session_visible(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Store failures while registering a project never hide the open conversation."""
+    from on_core._internal.loop.session_store import SessionStoreError
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+
+    async with Engine(data) as engine:
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
+        try:
+            await host.mount()
+
+            def fail_add_project(_path: str | Path) -> None:
+                raise SessionStoreError("store unavailable")
+
+            monkeypatch.setattr(engine, "add_project", fail_add_project)
+            await host._activate_workspace(ws)
+            entry = host.active
+            entry.promote()
+            snap = host._snapshot()
+            workspace = entry.session.snapshot().workspace
+            assert any(project.raw_path == workspace for project in snap.projects)
+            assert [tab.id for tab in snap.sessions] == [entry.session.session_id]
+        finally:
+            await host._shutdown()
+
+
 async def test_desktop_host_confirm_tool_resets_waiting_if_dialog_build_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -271,10 +487,7 @@ async def test_desktop_host_confirm_tool_resets_waiting_if_dialog_build_fails(
     ws.mkdir()
     root = tmp_path / "desktop"
 
-    seen_path_args: list[object] = []
-
     def broken_approval(_palette, **kwargs):
-        seen_path_args.append(kwargs.get("path_args"))
         raise RuntimeError("dialog build failed")
 
     monkeypatch.setattr("on_desktop.host.build_approval_dialog", broken_approval)
@@ -298,9 +511,7 @@ async def test_desktop_host_confirm_tool_resets_waiting_if_dialog_build_fails(
                     entry,
                     "write",
                     {"path": "a.txt"},
-                    path_args=("path",),
                 )
-            assert seen_path_args == [("path",)]
             assert entry.activity_waiting is False
             assert entry.activity_phase == previous_phase
             assert page.popped == 0
@@ -406,7 +617,7 @@ async def test_desktop_host_loads_user_skills_without_active_project(
             )
             msg, is_error = host.refresh_skills()
             assert not is_error
-            assert msg == "Refreshed"
+            assert msg == "Skills refreshed"
             assert [s.name for s in pushed[-1].skills] == ["demo-skill", "second-skill"]
         finally:
             await host._shutdown()
@@ -1009,6 +1220,25 @@ def test_fixed_platform_typography_and_legacy_font_family_ignored() -> None:
     assert theme.text_theme.body_medium.font_family_fallback == UI_FONT_FALLBACK
 
 
+def test_tool_result_preview_is_fixed_and_not_persisted() -> None:
+    from on_desktop.config import TOOL_RESULT_PREVIEW_CHARS
+
+    assert TOOL_RESULT_PREVIEW_CHARS == 600
+    cfg = DesktopConfig.from_mapping(
+        {
+            "tool_result_preview_chars": 500,
+            "workspace": "/Users/example/project",
+            "markdown": False,
+        }
+    )
+    assert not hasattr(cfg, "tool_result_preview_chars")
+    assert not hasattr(cfg, "workspace")
+    assert cfg.markdown is False
+    mapping = cfg.to_mapping()
+    assert "tool_result_preview_chars" not in mapping
+    assert "workspace" not in mapping
+
+
 async def test_desktop_host_build_mode_gated_by_sandbox(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1043,7 +1273,7 @@ async def test_desktop_host_build_mode_gated_by_sandbox(
             host.set_agent("build")
             assert host.session.snapshot().agent_name == "plan"
             assert host._snapshot().agent_name == "plan"
-            assert not (root / "sessions").exists()
+            assert not (root / "projects").exists()
 
             # Once sandbox becomes available, build is selectable and persisted.
             monkeypatch.setattr(
@@ -1053,7 +1283,7 @@ async def test_desktop_host_build_mode_gated_by_sandbox(
             )
             host.set_agent("build")
             assert host.session.snapshot().agent_name == "build"
-            assert (root / "sessions").exists()
+            assert (root / "projects").exists()
         finally:
             await host._shutdown()
 
@@ -1255,47 +1485,38 @@ async def test_desktop_host_install_sandbox_shutdown_and_retry_stress(
             await host._shutdown()
 
 
-async def test_save_projects_config_oserror_in_on_turn_started_preserves_turn_and_config(
+async def test_turn_start_does_not_write_desktop_json(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Issue #41 & PR D: turn start writes projects.json (not desktop.json) and isolates errors."""
+    """Issue #41: turn start never writes desktop.json; project registration is separate."""
     from on_desktop import host as host_mod
-    from on_desktop.state.transcript import NoteItem
 
-    ws = tmp_path / "untracked-ws"
+    ws = tmp_path / "ws"
     ws.mkdir()
 
     async with Engine(tmp_path / "data") as engine:
         engine.save_connection(contracts.ConnectionInput(name="c", api_key="k", default_model="m"))
-        initial_cfg = DesktopConfig()
         host = DesktopHost(
             FakePage(),  # type: ignore[arg-type]
             engine,
-            initial_cfg,
+            DesktopConfig(),
             tmp_path / "data" / "desktop.json",
         )
         try:
             await host.mount()
             await host._activate_workspace(ws)
+            assert [p.path for p in engine.projects()] == [str(ws.resolve())]
 
-            # Turn start must NOT touch desktop.json, and errors in engine.add_project
-            # must never kill TurnQueue or drop the turn.
             desktop_writes: list[Path] = []
 
             def fail_desktop(path: Path, _cfg: DesktopConfig) -> None:
                 desktop_writes.append(path)
                 raise AssertionError("desktop.json must not be written on turn start")
 
-            def fail_add_project(_path: str | Path):
-                raise PermissionError("read-only disk")
-
             monkeypatch.setattr(host_mod, "save_desktop_config", fail_desktop)
-            monkeypatch.setattr(engine, "add_project", fail_add_project)
             before_config = host.desktop_config
-
             entry = host.active
-            assert entry.draft is True
             entry.session._session_orchestrator.llm_client = FakeReplyLLM("hello back")
 
             reply = await entry.session.submit("first message")
@@ -1305,70 +1526,79 @@ async def test_save_projects_config_oserror_in_on_turn_started_preserves_turn_an
             assert desktop_writes == []
             assert entry.busy is False
             assert host.desktop_config == before_config
-            notes = [item.text for item in entry.transcript.items if isinstance(item, NoteItem)]
-            assert any("Could not save project list" in n and "read-only disk" in n for n in notes)
         finally:
             await host._shutdown()
 
 
-async def test_core_project_registry_migration_atomic_desktop_and_failed_open(
+async def test_core_project_store_crud_corruption_and_failed_open(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """PR D (#48, #78): core owns projects.json; desktop migrates once & skips failed opens."""
+    """Per-project store: CRUD, corruption isolation, save/remove, and failed opens."""
     import json
 
-    from on_core._internal.state import projects as projects_mod
-    from on_desktop.config import extract_legacy_projects, save_desktop_config
+    from on_core._internal.loop import session_store as store
 
-    # 1. Core projects.json CRUD, BOM, corrupt refusal, and Linux surrogate round-trip.
-    pfile = tmp_path / "projects.json"
+    root = tmp_path / "projects-root"
     proj_a = tmp_path / "proj-a"
     proj_b = tmp_path / "proj-b"
     proj_a.mkdir()
-    assert projects_mod.load_projects(pfile) == ()
-    assert projects_mod.add_project(pfile, f"{proj_a}/") == (str(proj_a.resolve()),)
-    assert projects_mod.add_project(pfile, proj_a) == (str(proj_a.resolve()),)
-    pfile.write_bytes(b"\xef\xbb\xbf" + pfile.read_bytes())
-    assert projects_mod.load_projects(pfile) == (str(proj_a.resolve()),)
-    # Non-UTF-8 Linux-style path survives round-trip because strict_utf8=False.
-    weird = str(tmp_path / "bad-\udcff-dir")
-    assert weird in projects_mod.add_project(pfile, weird)
-    assert projects_mod.remove_project(pfile, weird) == (str(proj_a.resolve()),)
-    pfile.write_text("{broken json", encoding="utf-8")
-    assert projects_mod.load_projects(pfile) == ()
-    with pytest.raises(ValueError, match="cannot be parsed"):
-        projects_mod.add_project(pfile, proj_b)
-
-    # 2. Engine API: add/save auto-register, remove(delete_sessions=True), busy protection.
-    data = tmp_path / "engine-data"
     proj_b.mkdir()
+
+    # 1. Per-project metadata CRUD, BOM tolerance, and Linux surrogate round-trip.
+    assert store.load_projects(root) == ()
+    record = store.add_project(root, f"{proj_a}/")
+    assert record.path == str(proj_a.resolve())
+    assert store.add_project(root, proj_a).path == str(proj_a.resolve())
+    meta_path = store.project_meta_path(root, proj_a)
+    metadata = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert metadata["version"] == 1
+    assert metadata["path"] == str(proj_a.resolve())
+    assert metadata["sessions"] == []
+    meta_path.write_bytes(b"\xef\xbb\xbf" + meta_path.read_bytes())
+    assert [r.path for r in store.load_projects(root)] == [str(proj_a.resolve())]
+    weird = str(tmp_path / "bad-\udcff-dir")
+    store.add_project(root, weird)
+    assert weird in [r.path for r in store.load_projects(root)]
+
+    # Corrupt project metadata is skipped with a warning and refuses overwrite.
+    corrupt_dir = root / store.project_id(proj_b)
+    corrupt_dir.mkdir()
+    (corrupt_dir / "project.json").write_text("{broken json", encoding="utf-8")
+    warnings: list[str] = []
+    loaded = store.load_projects(root, warnings=warnings)
+    assert {r.path for r in loaded} == {str(proj_a.resolve()), weird}
+    assert any(corrupt_dir.name in warning for warning in warnings)
+    with pytest.raises(ValueError, match="Could not read project metadata"):
+        store.add_project(root, proj_b)
+
+    # 2. Engine API: save creates the project + session in one store, remove clears both.
+    data = tmp_path / "engine-data"
     async with Engine(data) as engine:
         s_a = engine.create_session(proj_a)
         engine.save_session(s_a, metadata={"title": "A"})
         assert [p.path for p in engine.projects()] == [str(proj_a.resolve())]
         assert engine.projects()[0].exists is True
+        projects_root = data / "projects"
+        assert store.record_path(projects_root, proj_a, s_a.session_id).is_file()
+        project_meta = json.loads(
+            store.project_meta_path(projects_root, proj_a).read_text(encoding="utf-8")
+        )
+        assert [entry["id"] for entry in project_meta["sessions"]] == [s_a.session_id]
         await s_a.close()
-        engine.remove_project(proj_a, delete_sessions=True)
+        engine.remove_project(proj_a)
         assert engine.projects() == ()
         assert engine.restore_sessions().sessions == ()
+        assert not store.project_dir(projects_root, proj_a).exists()
 
-    # 3. Legacy desktop.json projects migrate cleanly and strip "projects" key (#48 atomic).
-    desktop_path = data / "desktop.json"
-    desktop_path.write_text(
-        json.dumps({"accent": "teal", "projects": [str(proj_a), str(proj_b)]}),
-        encoding="utf-8",
-    )
-    assert extract_legacy_projects(desktop_path) == (str(proj_a), str(proj_b))
-    cfg = DesktopConfig(accent="teal")
-    save_desktop_config(desktop_path, cfg)
-    saved_doc = json.loads(desktop_path.read_text(encoding="utf-8"))
-    assert "projects" not in saved_doc
-    assert saved_doc["accent"] == "teal"
-
-    # 4. Failed _open_session never registers the workspace (#78).
+    # 3. Failed _open_session never registers the workspace (#78).
     async with Engine(data) as engine:
-        host = DesktopHost(FakePage(), engine, cfg, desktop_path)  # type: ignore[arg-type]
+        host = DesktopHost(
+            FakePage(),  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            data / "desktop.json",
+        )
         try:
             await host.mount()
 
@@ -1481,6 +1711,92 @@ async def test_failed_startup_clears_prevent_close_and_shuts_down(
     assert page.window.prevent_close is False
     assert page.window.destroyed is True
     assert engine.status().state == contracts.EngineState.TERMINATED
+
+
+async def test_app_runtime_reuses_single_engine_until_terminated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from on_desktop import app as app_module
+
+    monkeypatch.setattr(app_module, "_runtime_engine", None)
+    first, first_path, _ = app_module._prepare_runtime()
+    second, second_path, _ = app_module._prepare_runtime()
+    assert second is first
+    assert second_path == first_path
+
+    await first.shutdown()
+    replacement, _, _ = app_module._prepare_runtime()
+    assert replacement is not first
+    assert replacement.status().state == contracts.EngineState.CREATED
+    await replacement.shutdown()
+
+
+async def test_new_page_startup_releases_previous_host_and_restores_sessions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second page registration must not reuse sessions started by the old page."""
+    from on_desktop import app as app_module
+    from on_desktop.state.transcript import Transcript
+    from on_desktop.state.transcript_codec import encode_transcript
+
+    class _RenderPage(FakePage):
+        def __init__(self) -> None:
+            super().__init__()
+            self.rendered_hosts: list[object] = []
+
+        def render(self, *_args: object, **kwargs: object) -> None:
+            self.rendered_hosts.append(kwargs.get("host"))
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    engine = Engine(data)
+    await engine.start()
+    session = engine.create_session(ws)
+    engine.save_session(
+        session,
+        {
+            "title": "Persisted",
+            "last_active_at": 1.0,
+            "transcript": encode_transcript(Transcript(items=[])),
+        },
+    )
+    session_id = session.session_id
+    await session.close()
+
+    captured: dict[str, Any] = {}
+
+    def fake_run(main_fn: Any, *, before_main: Any = None) -> None:
+        captured["app_main"] = main_fn
+
+    monkeypatch.setattr(app_module.ft, "run", fake_run)
+    monkeypatch.setattr(app_module, "_runtime_engine", engine)
+    monkeypatch.setattr(app_module, "_runtime_host", None)
+    monkeypatch.setattr(
+        app_module,
+        "_prepare_runtime",
+        lambda: (engine, data / "desktop.json", DesktopConfig()),
+    )
+    app_module.main()
+
+    page1 = _RenderPage()
+    await captured["app_main"](page1)
+    host1 = app_module._runtime_host
+    assert host1 is not None
+    assert session_id in host1._entries
+
+    page2 = _RenderPage()
+    await captured["app_main"](page2)
+    host2 = app_module._runtime_host
+    assert host2 is not None
+    assert host2 is not host1
+    assert page2.rendered_hosts == [host2]
+    assert session_id in host2._entries
+    assert not any("already started" in warning for warning in host2._startup_warnings)
+    assert app_module._runtime_engine is host2.engine
+    await host2.shutdown()
+    app_module._runtime_host = None
 
 
 async def test_remove_active_project_lands_on_unassociated_new_conversation(

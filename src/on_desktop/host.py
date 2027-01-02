@@ -259,6 +259,7 @@ class DesktopHost:
         self.page = page
         self.engine = engine
         self._registry = SessionRegistry()
+        self._active_waiters: list[asyncio.Future[None]] = []
         self._next_created_seq = 1
         for seq, item in enumerate(reversed(restored), start=1):
             # Restored items arrive newest-created first; assign higher seq to newer ones.
@@ -273,17 +274,6 @@ class DesktopHost:
             )
         self.desktop_config = desktop_config
         self.desktop_path = desktop_path
-        # Seed legacy desktop_config.workspace into Engine if projects.json is empty
-        # and callers constructed DesktopHost directly without app.py migration.
-        if desktop_config.workspace:
-            try:
-                existing_keys = {p.path for p in self.engine.projects()}
-                if desktop_config.workspace not in existing_keys and Path(
-                    desktop_config.workspace
-                ).expanduser().is_dir():
-                    self.engine.add_project(desktop_config.workspace)
-            except (OSError, ValueError):
-                pass
         self.composer_input: ft.TextField | None = None
         self._persist = bool(persist)
         self._startup_warnings: list[str] = [warning for warning in startup_warnings if warning]
@@ -307,7 +297,10 @@ class DesktopHost:
         self._picker: ft.FilePicker | None = None
         # Serialize window-level modal dialogs (confirm_tool / ask_user) so
         # concurrent sessions cannot stack modals and pop the wrong dialog.
+        # Session-bound dialogs only show for the active session; switching is
+        # blocked while any modal dialog is open.
         self._modal_lock = asyncio.Lock()
+        self._open_modal_count = 0
         self._memory_cache_dirty = True
         self._cached_memories: tuple[MemoryRow, ...] = ()
         self._cached_memory_projects: tuple[str, ...] = ()
@@ -345,7 +338,56 @@ class DesktopHost:
 
     @_active_id.setter
     def _active_id(self, value: str) -> None:
+        previous = self._registry.active_id
         self._registry.set_active_id(value)
+        if previous != value:
+            self._notify_active_change()
+
+    def _notify_active_change(self) -> None:
+        """Wake session-bound modal requests waiting for their turn to show."""
+        waiters = self._active_waiters
+        if not waiters:
+            return
+        self._active_waiters = []
+        for waiter in waiters:
+            if not waiter.done():
+                waiter.set_result(None)
+
+    async def _wait_for_active_session(self, entry: SessionEntry) -> bool:
+        """Block until ``entry`` is the active session, or it is closing."""
+        loop = asyncio.get_running_loop()
+        while not self._closing and not entry.closing:
+            if entry.session.session_id == self._active_id:
+                return True
+            waiter: asyncio.Future[None] = loop.create_future()
+            self._active_waiters.append(waiter)
+            try:
+                await waiter
+            finally:
+                try:
+                    self._active_waiters.remove(waiter)
+                except ValueError:
+                    pass
+        return False
+
+    def _new_dialog_slot(self) -> DialogSlot:
+        """Create a tracked modal slot; navigation is blocked while it is open."""
+
+        def changed(opened: bool) -> None:
+            self._open_modal_count = max(0, self._open_modal_count + (1 if opened else -1))
+
+        return DialogSlot(self.page, on_state_change=changed)
+
+    def _modal_dialog_open(self) -> bool:
+        """Whether any page-level modal dialog is currently visible."""
+        if self._open_modal_count > 0:
+            return True
+        # Tool-detail dialogs are mounted by transcript_view directly; inspect
+        # Flet's dialog stack defensively so shortcuts cannot switch sessions
+        # behind them.
+        dialogs = getattr(self.page, "_dialogs", None)
+        controls = getattr(dialogs, "controls", ())
+        return any(bool(getattr(control, "open", False)) for control in controls)
 
     @property
     def _closing(self) -> bool:
@@ -492,35 +534,6 @@ class DesktopHost:
             font_size=normalize_font_size(self.desktop_config.font_size),
         )
 
-    def _save_active_workspace(
-        self,
-        workspace: str | None,
-        *,
-        entry: SessionEntry | None = None,
-    ) -> bool:
-        """Persist only the last focused workspace tab in ``desktop.json``.
-
-        Project registry ownership lives in ``on_core`` (``projects.json``).
-        Mutates ``self.desktop_config`` only after the atomic write succeeds.
-        """
-        updated = replace(self.desktop_config, workspace=workspace)
-        try:
-            save_desktop_config(self.desktop_path, updated)
-        except OSError as exc:
-            logger.warning("Could not save desktop config %s: %s", self.desktop_path, exc)
-            target_entry = entry if entry is not None else self._entries.get(self._active_id)
-            if target_entry is not None and not target_entry.closing:
-                self._event(
-                    target_entry,
-                    add_note,
-                    f"Could not save desktop settings: {exc}",
-                )
-            return False
-        self.desktop_config = updated
-        if self._set_desktop is not None:
-            self._set_desktop(self.desktop_config)
-        return True
-
     def _snapshot(self) -> UiState:
         entry = self._entries.get(self._active_id)
         view = entry.session.snapshot() if entry is not None else None
@@ -551,14 +564,18 @@ class DesktopHost:
             )
             tabs.append(tab)
             sessions_by_key.setdefault(item_key, []).append(tab)
-        core_projects = self.engine.projects()
-        exists_by_key = {p.path: p.exists for p in core_projects}
-        ordered_keys: list[str] = [p.path for p in core_projects]
-        for key in sessions_by_key:
-            if key not in ordered_keys:
-                ordered_keys.append(key)
         projects: list[ProjectItem] = []
-        for key in ordered_keys:
+        project_entries: list[tuple[str, bool]] = [
+            (project.path, project.exists) for project in self.engine.projects()
+        ]
+        known_project_keys = {key for key, _exists in project_entries}
+        # Keep live conversations visible even when their project could not be
+        # registered in the store (for example a corrupt project manifest).
+        for key in sessions_by_key:
+            if key not in known_project_keys:
+                project_entries.append((key, Path(key).is_dir()))
+                known_project_keys.add(key)
+        for key, exists in project_entries:
             ws_path = Path(key)
             proj_tabs = tuple(
                 sorted(
@@ -575,7 +592,7 @@ class DesktopHost:
                         any(t.active for t in proj_tabs)
                         or (bool(active_ws_key) and key == active_ws_key)
                     ),
-                    exists=exists_by_key.get(key, ws_path.is_dir()),
+                    exists=exists,
                     sessions=proj_tabs,
                 )
             )
@@ -771,27 +788,20 @@ class DesktopHost:
             return ActivitySnapshot(
                 elapsed_seconds=entry.activity_last_seconds,
                 tool_calls=entry.activity_tool_calls,
-                agent_calls=entry.activity_agent_calls,
                 model_calls=entry.activity_model_calls,
             )
         elapsed = max(0, int(time.monotonic() - entry.activity_started))
         work_seconds = (
             entry.work_finished_seconds if entry.work_finished_seconds is not None else elapsed
         )
-        running = [
-            item
-            for item in entry.activity_running_tools.values()
-            if item[0] != contracts.ToolName.SUBAGENT
-        ]
+        running = tuple(entry.activity_running_tools.values())
         return ActivitySnapshot(
             active=True,
             elapsed_seconds=elapsed,
             phase=entry.activity_phase,
             phase_detail=entry.activity_phase_detail,
             waiting=entry.activity_waiting,
-            agents_running=len(entry.activity_agents),
             tool_calls=entry.activity_tool_calls,
-            agent_calls=entry.activity_agent_calls,
             model_calls=entry.activity_model_calls,
             work_seconds=work_seconds,
             stream_tool=entry.activity_stream_tool,
@@ -873,7 +883,6 @@ class DesktopHost:
                 entry,
                 request.tool_name,
                 request.args,
-                path_args=request.path_args,
             ),
             on_ask_user=lambda request: self.ask_user(entry, request),
             on_local_command=lambda text: self._handle_local_command(entry, text),
@@ -978,21 +987,13 @@ class DesktopHost:
             entry.activity_stream_path = ""
             entry.activity_stream_chars = 0
             key = correlation_id or tool_call_id or name
-            if name == contracts.ToolName.SUBAGENT:
-                entry.activity_agent_calls += 1
-                entry.activity_agents.add(key)
-            else:
-                entry.activity_running_tools[key] = (
-                    name,
-                    tool_target(name, args),
-                )
+            entry.activity_running_tools[key] = (
+                name,
+                tool_target(name, args),
+            )
         self._update_activity(
             entry,
-            phase=(
-                ActivityPhase.RUNNING_AGENTS
-                if name == contracts.ToolName.SUBAGENT
-                else ActivityPhase.RUNNING_TOOLS
-            ),
+            phase=ActivityPhase.RUNNING_TOOLS,
             waiting=False,
         )
 
@@ -1023,18 +1024,10 @@ class DesktopHost:
         entry.activity_stream_path = ""
         entry.activity_stream_chars = 0
         key = correlation_id or tool_call_id or name
-        if name == contracts.ToolName.SUBAGENT:
-            entry.activity_agents.discard(key)
-        else:
-            entry.activity_running_tools.pop(key, None)
-        remaining = len(entry.activity_agents)
+        entry.activity_running_tools.pop(key, None)
         self._update_activity(
             entry,
-            phase=(
-                ActivityPhase.RUNNING_AGENTS
-                if remaining
-                else ActivityPhase.THINKING
-            ),
+            phase=ActivityPhase.THINKING,
             waiting=False,
         )
     # -- lifecycle -------------------------------------------------------
@@ -1131,17 +1124,10 @@ class DesktopHost:
     ) -> None:
         if entry.closing:
             return
-        session = entry.session
         # Sending the first message promotes a blank draft into a real session
         # so it immediately appears in the sidebar and persists at turn end.
-        # Project registration is owned by on_core (projects.json), so turn
-        # callbacks no longer write desktop.json (#41).
+        # Project registration belongs to workspace activation / core save.
         entry.promote()
-        try:
-            self.engine.add_project(session.snapshot().workspace)
-        except (OSError, ValueError) as exc:
-            logger.warning("Could not register project: %s", exc)
-            self._event(entry, add_note, f"Could not save project list: {exc}")
         for text in user_messages:
             self._event(entry, add_user, text)
         if entry.title is None and user_messages:
@@ -1268,7 +1254,6 @@ class DesktopHost:
         entry.last_active_at = time.time()
         entry.activity_last_seconds = None
         entry.activity_tool_calls = 0
-        entry.activity_agent_calls = 0
         entry.activity_model_calls = 0
         entry.activity_phase = ActivityPhase.THINKING
         entry.activity_phase_detail = ""
@@ -1315,7 +1300,7 @@ class DesktopHost:
                 self._refresh()
 
     async def new_chat(self, workspace: str | Path | None = None) -> None:
-        if self._closing:
+        if self._closing or self._modal_dialog_open():
             return
         if workspace is None:
             if not self.engine.projects():
@@ -1348,16 +1333,13 @@ class DesktopHost:
             return
         if opened:
             try:
-                key = self.engine.add_project(target).path
-            except (OSError, ValueError) as exc:
+                self.engine.add_project(target)
+            except Exception as exc:  # noqa: BLE001 - store errors must not skip refresh
                 logger.warning("Could not register project %s: %s", target, exc)
-                key = str(target.resolve()) if target.exists() else str(target)
-            if self.desktop_config.workspace != key:
-                self._save_active_workspace(key)
         self._refresh()
 
     async def _activate_workspace(self, workspace: Path) -> None:
-        """Open a fresh draft session in ``workspace`` and remember it."""
+        """Open a fresh draft session in ``workspace``."""
         if self._closing:
             return
         if self._page != Page.CHAT:
@@ -1367,11 +1349,9 @@ class DesktopHost:
             return
         if opened:
             try:
-                key = self.engine.add_project(workspace).path
-            except (OSError, ValueError) as exc:
+                self.engine.add_project(workspace)
+            except Exception as exc:  # noqa: BLE001 - store errors must not skip refresh
                 logger.warning("Could not register project %s: %s", workspace, exc)
-                key = str(workspace.resolve()) if workspace.exists() else str(workspace)
-            self._save_active_workspace(key)
         self._refresh()
 
     def open_project_folder(self, path: str | Path) -> None:
@@ -1387,29 +1367,22 @@ class DesktopHost:
         target = url.strip()
         if not target:
             return
-        closed = False
-
-        def mark_closed() -> None:
-            nonlocal closed
-            closed = True
+        slot = self._new_dialog_slot()
 
         def close_dialog() -> None:
-            if closed:
-                return
-            mark_closed()
-            self.page.pop_dialog()
+            slot.close()
 
         def confirm() -> None:
             close_dialog()
             self._open_link(target)
 
-        self.page.show_dialog(
+        slot.show(
             build_link_confirm_dialog(
                 self._palette(),
                 url=target,
                 on_cancel=close_dialog,
                 on_confirm=confirm,
-                on_dismiss=mark_closed,
+                on_dismiss=slot.dismissed,
             )
         )
 
@@ -1462,7 +1435,7 @@ class DesktopHost:
             return
 
         name = Path(target).name or target
-        slot = DialogSlot(self.page)
+        slot = self._new_dialog_slot()
 
         def confirm() -> None:
             slot.close()
@@ -1494,7 +1467,6 @@ class DesktopHost:
         if any(item.has_live_work() for _, item in matching):
             return
 
-        remaining = [p.path for p in self.engine.projects() if p.path != target]
         matching_ids = {sid for sid, _ in matching}
         # Claim every entry before awaiting cleanup so a concurrent delete or
         # newly submitted prompt cannot interleave with project removal.
@@ -1502,6 +1474,8 @@ class DesktopHost:
         for sid, item in matching:
             if item.begin_close():
                 claimed.append((sid, item))
+        if claimed:
+            self._notify_active_change()
 
         if self._active_id in matching_ids:
             # Removing the active project's last view must not jump into another
@@ -1517,19 +1491,10 @@ class DesktopHost:
                 return
             self._registry.detach_closing(sid, item)
         try:
-            self.engine.remove_project(target, delete_sessions=self._persist)
+            self.engine.remove_project(target)
         except Exception as exc:  # noqa: BLE001 - report store failure without crashing UI
             self._note_active_failure("Could not remove project", exc)
 
-        saved_ws = self.desktop_config.workspace
-        next_saved_ws = (
-            remaining[0]
-            if remaining
-            else None
-            if saved_ws is None or self._project_key(saved_ws) == target
-            else saved_ws
-        )
-        self._save_active_workspace(next_saved_ws)
         self._refresh()
 
     async def _confirm_workspace_access(self, workspace: Path) -> bool:
@@ -1539,7 +1504,7 @@ class DesktopHost:
                 return False
             loop = asyncio.get_running_loop()
             confirmed: asyncio.Future[bool] = loop.create_future()
-            slot = DialogSlot(self.page)
+            slot = self._new_dialog_slot()
 
             def finish(allow: bool, *, close: bool) -> None:
                 if confirmed.done():
@@ -1564,7 +1529,7 @@ class DesktopHost:
                 slot.close()
 
     async def pick_workspace(self) -> None:
-        if self._closing or self._picker is None:
+        if self._closing or self._modal_dialog_open() or self._picker is None:
             return
         active_entry = self._entries.get(self._active_id)
         initial_dir = (
@@ -1617,7 +1582,7 @@ class DesktopHost:
             )
         else:
             parent_dir = Path.home()
-        slot = DialogSlot(self.page)
+        slot = self._new_dialog_slot()
 
         async def browse_parent() -> None:
             nonlocal parent_dir
@@ -1733,8 +1698,12 @@ class DesktopHost:
                 await self._focus_composer()
 
     def switch_session(self, session_id: str) -> None:
-        """Activate an existing conversation; running turns keep going."""
-        if self._closing:
+        """Activate an existing conversation; running turns keep going.
+
+        Session switching is blocked while a modal dialog is open so a dialog
+        always belongs to the visible session.
+        """
+        if self._closing or self._modal_dialog_open():
             return
         entry = self._entries.get(session_id)
         if entry is None or entry.closing:
@@ -1789,6 +1758,7 @@ class DesktopHost:
         """
         if self._closing or not entry.begin_close():
             return
+        self._notify_active_change()
         was_active = session_id == self._active_id
         # Always land on a fresh blank draft when deleting the active session
         # instead of jumping unexpectedly into another saved conversation.
@@ -1936,19 +1906,38 @@ class DesktopHost:
         context_window: int | None = None,
     ) -> None:
         """Switch the active conversation's connection, model, and context window."""
-        if self._closing or self._active_id not in self._entries:
+        self._set_entry_connection(
+            self._entries.get(self._active_id),
+            name,
+            model=model,
+            context_window=context_window,
+        )
+
+    def _set_entry_connection(
+        self,
+        entry: SessionEntry | None,
+        name: str,
+        *,
+        model: str | None = None,
+        context_window: int | None = None,
+    ) -> None:
+        """Apply a connection choice to one captured session entry."""
+        if self._closing or entry is None or entry.closing:
+            return
+        if self._entries.get(entry.id) is not entry:
             return
         try:
-            self.session.set_connection(name, model=model, context_window=context_window)
+            entry.session.set_connection(name, model=model, context_window=context_window)
         except (RuntimeError, ValueError) as exc:
             self._event(
-                self.active,
+                entry,
                 add_note,
                 f"Could not switch model: {exc}",
             )
             return
-        self._save_setting_change(self.active)
-        self._refresh()
+        self._save_setting_change(entry)
+        if entry.id == self._active_id:
+            self._refresh()
 
     def open_model_picker(self) -> None:
         """Open the modal model picker dialog for the active conversation."""
@@ -1957,9 +1946,10 @@ class DesktopHost:
         connections = self.engine.connections()
         if not connections:
             return
+        target_entry = self.active
         snap = self.session.snapshot()
         ctx_window = self.session.context_usage().context_window
-        slot = DialogSlot(self.page)
+        slot = self._new_dialog_slot()
 
         def open_connections() -> None:
             self.open_settings(panel="connection")
@@ -1970,7 +1960,13 @@ class DesktopHost:
             window: int | None,
         ) -> None:
             # Session-only: defaults for new sessions are managed in Settings -> Connections.
-            self.set_session_connection(conn_name, model=model_id, context_window=window)
+            # Apply to the session that opened the picker, never whichever is active later.
+            self._set_entry_connection(
+                target_entry,
+                conn_name,
+                model=model_id,
+                context_window=window,
+            )
             slot.close()
 
         dialog = build_model_picker_dialog(
@@ -1987,6 +1983,7 @@ class DesktopHost:
             on_open_connections=open_connections,
             on_apply=apply_selection,
             on_close=lambda: slot.close(),
+            on_dismiss=lambda: slot.dismissed(),
         )
         slot.show(dialog)
 
@@ -2000,7 +1997,7 @@ class DesktopHost:
         )
         if conn is None:
             return
-        slot = DialogSlot(self.page)
+        slot = self._new_dialog_slot()
 
         def apply_default(
             conn_name: str,
@@ -2031,6 +2028,7 @@ class DesktopHost:
             on_list_models=lambda name, force: self.engine.list_models(name, force=force),
             on_apply=apply_default,
             on_close=lambda: slot.close(),
+            on_dismiss=lambda: slot.dismissed(),
             title=f"Default model · {conn.name}",
             confirm_label="Set default",
             show_tabs=False,
@@ -2151,6 +2149,8 @@ class DesktopHost:
 
     def _on_keyboard(self, e: KeyboardEvent) -> None:
         """Global shortcuts plus autocomplete highlight movement."""
+        if self._modal_dialog_open():
+            return
         command = getattr(e, "meta", False) or getattr(e, "ctrl", False)
         if command and e.key.lower() == "b":
             self.toggle_sidebar()
@@ -2227,129 +2227,153 @@ class DesktopHost:
         entry: SessionEntry,
         name: str,
         args: dict[str, object],
-        *,
-        path_args: tuple[str, ...] = (),
     ) -> str:
-        """Ask the user to approve a tool call (deny or allow_once)."""
-        async with self._modal_lock:
-            previous_phase = entry.activity_phase
-            previous_detail = entry.activity_phase_detail
-            self._update_activity(
-                entry,
-                phase=ActivityPhase.AWAITING_CONFIRM,
-                phase_detail=name,
-                waiting=True,
-            )
-            palette = self._palette()
-            loop = asyncio.get_running_loop()
-            decision: asyncio.Future[str] = loop.create_future()
-            slot = DialogSlot(self.page)
+        """Ask the active session's user to approve a tool call (deny or allow_once).
 
-            def dismiss_dialog() -> None:
-                if decision.done():
-                    return
-                # Flet already removed the dismissed dialog from the stack.
-                slot.dismissed()
-                decision.set_result(contracts.ConfirmDecision.DENY)
-
-            def resolve(choice: str) -> None:
-                if decision.done():
-                    return
-                decision.set_result(choice)
-                slot.close()
-
-            try:
-                view = entry.session.snapshot()
-                dialog = build_approval_dialog(
-                    palette,
-                    name=name,
-                    args=args,
-                    workspace=Path(view.workspace),
-                    on_decision=resolve,
-                    path_args=path_args,
-                    on_dismiss=dismiss_dialog,
-                )
-                slot.show(dialog)
-                return await decision
-            finally:
-                # Stop (or a shutdown) cancels this await. Without closing here the
-                # modal dialog would stay on screen and block the whole window.
-                slot.close()
+        A background session's request waits until that session is activated;
+        a dialog is never shown over a different session.
+        """
+        while True:
+            if not await self._wait_for_active_session(entry):
+                return contracts.ConfirmDecision.DENY
+            async with self._modal_lock:
+                if self._closing or entry.closing:
+                    return contracts.ConfirmDecision.DENY
+                if entry.session.session_id != self._active_id:
+                    # Active session changed while waiting for the modal lock.
+                    continue
+                previous_phase = entry.activity_phase
+                previous_detail = entry.activity_phase_detail
                 self._update_activity(
                     entry,
-                    phase=previous_phase,
-                    phase_detail=previous_detail,
-                    waiting=False,
+                    phase=ActivityPhase.AWAITING_CONFIRM,
+                    phase_detail=name,
+                    waiting=True,
                 )
+                palette = self._palette()
+                loop = asyncio.get_running_loop()
+                decision: asyncio.Future[str] = loop.create_future()
+                slot = self._new_dialog_slot()
+
+                def dismiss_dialog() -> None:
+                    if decision.done():
+                        return
+                    # Flet already removed the dismissed dialog from the stack.
+                    slot.dismissed()
+                    decision.set_result(contracts.ConfirmDecision.DENY)
+
+                def resolve(choice: str) -> None:
+                    if decision.done():
+                        return
+                    decision.set_result(choice)
+                    slot.close()
+
+                try:
+                    view = entry.session.snapshot()
+                    dialog = build_approval_dialog(
+                        palette,
+                        name=name,
+                        args=args,
+                        workspace=Path(view.workspace),
+                        on_decision=resolve,
+                        on_dismiss=dismiss_dialog,
+                    )
+                    slot.show(dialog)
+                    return await decision
+                finally:
+                    # Stop (or a shutdown) cancels this await. Without closing here
+                    # the modal dialog would stay on screen and block the window.
+                    slot.close()
+                    self._update_activity(
+                        entry,
+                        phase=previous_phase,
+                        phase_detail=previous_detail,
+                        waiting=False,
+                    )
 
     async def ask_user(
         self,
         entry: SessionEntry,
         request: contracts.AskUserRequest,
     ) -> contracts.AskUserResponse:
-        """Show the ask_user modal and wait for the user's answer."""
-        async with self._modal_lock:
-            previous_phase = entry.activity_phase
-            previous_detail = entry.activity_phase_detail
-            self._update_activity(
-                entry,
-                phase=ActivityPhase.AWAITING_ANSWER,
-                waiting=True,
-            )
-            palette = self._palette()
-            loop = asyncio.get_running_loop()
-            response: asyncio.Future[contracts.AskUserResponse] = loop.create_future()
-            slot = DialogSlot(self.page)
-
-            def finish(result: dict[str, object], *, close: bool) -> None:
-                if response.done():
-                    return
-                if close:
-                    slot.close()
-                else:
-                    # Flet already removed the dismissed dialog from the stack.
-                    slot.dismissed()
-                selected = result.get("selected_option")
-                response.set_result(
-                    contracts.AskUserResponse(
-                        answer=str(result.get("answer") or ""),
-                        selected_option=str(selected) if isinstance(selected, str) else None,
-                        timed_out=result.get("timed_out") is True,
+        """Show the active session's ask_user modal and wait for its answer."""
+        while True:
+            if not await self._wait_for_active_session(entry):
+                return contracts.AskUserResponse(
+                    answer=request.default_if_no_answer,
+                    selected_option=None,
+                    timed_out=True,
+                )
+            async with self._modal_lock:
+                if self._closing or entry.closing:
+                    return contracts.AskUserResponse(
+                        answer=request.default_if_no_answer,
+                        selected_option=None,
+                        timed_out=True,
                     )
-                )
-
-            def resolve(result: dict[str, object]) -> None:
-                finish(result, close=True)
-
-            def dismiss_dialog(result: dict[str, object]) -> None:
-                finish(result, close=False)
-
-            try:
-                options = [
-                    {"label": option.label, "detail": option.detail}
-                    for option in request.options
-                ]
-                dialog = build_ask_user_dialog(
-                    palette,
-                    question=request.question,
-                    options=options,
-                    allow_free_text=request.allow_free_text,
-                    default_if_no_answer=request.default_if_no_answer,
-                    on_answer=resolve,
-                    on_dismiss=dismiss_dialog,
-                )
-                slot.show(dialog)
-                return await response
-            finally:
-                # Stop (or a shutdown/timeout) cancels this await. Without closing
-                # here the modal dialog would stay on screen and block the window.
-                slot.close()
+                if entry.session.session_id != self._active_id:
+                    continue
+                previous_phase = entry.activity_phase
+                previous_detail = entry.activity_phase_detail
                 self._update_activity(
                     entry,
-                    phase=previous_phase,
-                    phase_detail=previous_detail,
-                    waiting=False,
+                    phase=ActivityPhase.AWAITING_ANSWER,
+                    waiting=True,
                 )
+                palette = self._palette()
+                loop = asyncio.get_running_loop()
+                response: asyncio.Future[contracts.AskUserResponse] = loop.create_future()
+                slot = self._new_dialog_slot()
+
+                def finish(result: dict[str, object], *, close: bool) -> None:
+                    if response.done():
+                        return
+                    if close:
+                        slot.close()
+                    else:
+                        # Flet already removed the dismissed dialog from the stack.
+                        slot.dismissed()
+                    selected = result.get("selected_option")
+                    response.set_result(
+                        contracts.AskUserResponse(
+                            answer=str(result.get("answer") or ""),
+                            selected_option=str(selected) if isinstance(selected, str) else None,
+                            timed_out=result.get("timed_out") is True,
+                        )
+                    )
+
+                def resolve(result: dict[str, object]) -> None:
+                    finish(result, close=True)
+
+                def dismiss_dialog(result: dict[str, object]) -> None:
+                    finish(result, close=False)
+
+                try:
+                    options = [
+                        {"label": option.label, "detail": option.detail}
+                        for option in request.options
+                    ]
+                    dialog = build_ask_user_dialog(
+                        palette,
+                        question=request.question,
+                        options=options,
+                        allow_free_text=request.allow_free_text,
+                        default_if_no_answer=request.default_if_no_answer,
+                        on_answer=resolve,
+                        on_dismiss=dismiss_dialog,
+                    )
+                    slot.show(dialog)
+                    return await response
+                finally:
+                    # Stop (or shutdown/timeout) cancels this await. Without closing
+                    # here the modal would stay on screen and block the window.
+                    slot.close()
+                    self._update_activity(
+                        entry,
+                        phase=previous_phase,
+                        phase_detail=previous_detail,
+                        waiting=False,
+                    )
 
     # -- settings callbacks ---------------------------------------------
 
@@ -2410,7 +2434,7 @@ class DesktopHost:
                 memory_id=memory_id,
                 workspaces=self._memory_workspaces(),
             ),
-            success="Saved",
+            success="Memory saved",
             failure_prefix="Save failed",
         )
 
@@ -2421,7 +2445,7 @@ class DesktopHost:
                 memory_id,
                 workspaces=self._memory_workspaces(),
             ),
-            success="Deleted",
+            success="Memory deleted",
             failure_prefix="Delete failed",
         )
 
@@ -2429,7 +2453,7 @@ class DesktopHost:
         """Re-read memory records from disk and refresh the UI snapshot."""
         return self._run_settings_action(
             lambda: self.engine.reload_memories(workspaces=self._memory_workspaces()),
-            success="Refreshed",
+            success="Memories refreshed",
             failure_prefix="Refresh failed",
             returns_warnings=True,
         )
@@ -2447,7 +2471,7 @@ class DesktopHost:
                 existing_name=existing_name,
                 set_default=set_default,
             ),
-            success="Saved",
+            success="Connection saved",
             failure_prefix="Save failed",
         )
 
@@ -2463,7 +2487,7 @@ class DesktopHost:
         """Delete one saved connection; returns a (message, error) status."""
         return self._run_settings_action(
             lambda: self.engine.delete_connection(connection_name),
-            success="Deleted",
+            success="Connection deleted",
             failure_prefix="Delete failed",
         )
 
@@ -2471,7 +2495,7 @@ class DesktopHost:
         """Mark one saved connection as the default; returns a status tuple."""
         return self._run_settings_action(
             lambda: self.engine.set_default_connection(connection_name),
-            success="Saved",
+            success="Default connection updated",
             failure_prefix="Update failed",
         )
 
@@ -2506,7 +2530,7 @@ class DesktopHost:
         )
         return self._run_settings_action(
             lambda: self.engine.reload_skills(workspace),
-            success="Refreshed",
+            success="Skills refreshed",
             closed_message="Skills are not available",
             failure_prefix="Refresh failed",
             returns_warnings=True,
@@ -2541,23 +2565,23 @@ class DesktopHost:
     ) -> tuple[str, bool]:
         return await self._run_mcp_action(
             lambda: self.engine.save_mcp_server(server, existing_name=existing_name),
-            "Saved and connected",
+            "MCP server saved and connected",
         )
 
     async def set_mcp_server_enabled(self, server_name: str, enabled: bool) -> tuple[str, bool]:
         return await self._run_mcp_action(
             lambda: self.engine.set_mcp_server_enabled(server_name, enabled),
-            "Saved and connected",
+            "MCP server updated",
         )
 
     async def delete_mcp_server(self, server_name: str) -> tuple[str, bool]:
         return await self._run_mcp_action(
             lambda: self.engine.delete_mcp_server(server_name),
-            "Saved and connected",
+            "MCP server deleted",
         )
 
     async def reload_mcp(self) -> tuple[str, bool]:
-        return await self._run_mcp_action(self.engine.reload_mcp, "Reloaded")
+        return await self._run_mcp_action(self.engine.reload_mcp, "MCP servers reloaded")
 
     # -- permissions settings callbacks ----------------------------------
 
@@ -2567,21 +2591,21 @@ class DesktopHost:
     ) -> tuple[str, bool]:
         return self._run_settings_action(
             lambda: self.engine.save_permissions(shell_rules),
-            success="Saved",
+            success="Permissions saved",
             closed_message="Permissions are not available",
         )
 
     def reset_permissions(self) -> tuple[str, bool]:
         return self._run_settings_action(
             self.engine.reset_permissions,
-            success="Reset to defaults",
+            success="Defaults restored",
             closed_message="Permissions are not available",
         )
 
     def reload_permissions(self) -> tuple[str, bool]:
         return self._run_settings_action(
             self.engine.reload_permissions,
-            success="Reloaded",
+            success="Permissions reloaded",
             closed_message="Permissions are not available",
             returns_warnings=True,
         )
@@ -2623,9 +2647,7 @@ class DesktopHost:
             entry.activity_phase = phase
             entry.activity_phase_detail = ""
             entry.activity_waiting = False
-            entry.activity_agents.clear()
             entry.activity_tool_calls = 0
-            entry.activity_agent_calls = 0
             entry.activity_model_calls = 0
             entry.activity_stream_tool = ""
             entry.activity_stream_path = ""
@@ -2690,6 +2712,10 @@ class DesktopHost:
 
     def quit(self) -> None:
         self._begin_shutdown()
+
+    async def shutdown(self) -> None:
+        """Close sessions, save stable state, release the engine, and destroy the window."""
+        await self._shutdown()
 
     def _on_window_event(self, event: ft.WindowEvent) -> None:
         if event.type == ft.WindowEventType.ENTER_FULL_SCREEN:

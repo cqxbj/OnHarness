@@ -1,7 +1,7 @@
 """Harness loop layer.
 
 Owns session orchestration, turn queuing, turn execution, tool dispatch,
-subagents, the session bridge, and session archive/store persistence.
+the session bridge, and session archive/store persistence.
 """
 
 from .session_environment import SessionEnvironment, SessionOverrides

@@ -6,13 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..primitives.confined_fs import read_confined_bytes
-from ..state.constants import DEFAULT_MAX_STEPS, SUBAGENT_MAX_STEPS
-from ..state.types import DEFAULT_SUBAGENT_DESCRIPTIONS, ApprovalMode
-from .prompt import (
-    AGENTS_FILENAME,
-    EXPLORE_SUBAGENT_SYSTEM_PROMPT,
-    SYSTEM_PROMPT,
-)
+from ..state.constants import DEFAULT_MAX_STEPS
+from ..state.types import ApprovalMode
+from .prompt import AGENTS_FILENAME, SYSTEM_PROMPT
 
 
 @dataclass(frozen=True)
@@ -58,31 +54,12 @@ def default_agent_profiles(
     }
 
 
-def default_subagent_profiles(
-    prompt_template: str,
-    max_steps: int,
-) -> dict[str, AgentProfile]:
-    """Build the built-in subagent roster from caller-supplied inputs."""
-    return {
-        name: AgentProfile(
-            prompt_template=prompt_template,
-            max_steps=max_steps,
-            approval=ApprovalMode.PLAN,
-            description=description,
-        )
-        for name, description in DEFAULT_SUBAGENT_DESCRIPTIONS.items()
-    }
-
-
 AGENTS_MAX_CHARS = 32_000
 # Enough UTF-8 bytes for AGENTS_MAX_CHARS characters (4 bytes each) plus slack.
 AGENTS_MAX_BYTES = 256 * 1024
 
 DEFAULT_AGENT_PROFILES: dict[str, AgentProfile] = default_agent_profiles(
     SYSTEM_PROMPT, DEFAULT_MAX_STEPS
-)
-DEFAULT_SUBAGENT_PROFILES: dict[str, AgentProfile] = default_subagent_profiles(
-    EXPLORE_SUBAGENT_SYSTEM_PROMPT, SUBAGENT_MAX_STEPS
 )
 
 

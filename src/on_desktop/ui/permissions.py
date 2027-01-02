@@ -20,6 +20,7 @@ from .settings_kit import (
     panel_header,
     status_line,
     subtle_tag,
+    use_status,
     well_bg,
 )
 from .theme import (
@@ -31,7 +32,6 @@ from .theme import (
 )
 from .widgets import (
     action_button,
-    empty_status,
     icon_action_button,
     pill_tabs,
 )
@@ -96,8 +96,8 @@ def _status_badge(palette: Palette, *, is_default: bool, dirty: bool) -> ft.Cont
         bg = ft.Colors.with_opacity(0.12, palette.yellow)
         label = "Unsaved draft"
     elif is_default:
-        fg = palette.green
-        bg = ft.Colors.with_opacity(0.12, palette.green)
+        fg = palette.text_secondary
+        bg = palette.surface_raised
         label = "Defaults active"
     else:
         fg = palette.accent
@@ -270,8 +270,8 @@ def _sandbox_card(
 
     if available:
         badge = backend or "Active"
-        badge_fg = palette.green
-        badge_bg = ft.Colors.with_opacity(0.12, palette.green)
+        badge_fg = palette.accent
+        badge_bg = palette.accent_soft
         subtitle = ""
     else:
         badge = "Not installed" if installable else "Unavailable"
@@ -388,7 +388,7 @@ def PermissionsPanel(
     add_nonce, set_add_nonce = ft.use_state(0)
     sync_nonce, set_sync_nonce = ft.use_state(0)
     probe_cmd, set_probe_cmd = ft.use_state("")
-    status, set_status = ft.use_state(empty_status)
+    status, set_status, clear_status = use_status()
 
     last_saved_ref = ft.use_ref(saved_commands)
     force_sync_ref = ft.use_ref(False)
@@ -443,7 +443,7 @@ def PermissionsPanel(
         updated[bucket] = (*current_list, pattern)
         set_draft(updated)
         set_add_nonce(lambda n: n + 1)
-        set_status(empty_status())
+        clear_status()
 
     add_submit_ref.current = handle_add
 
@@ -455,11 +455,11 @@ def PermissionsPanel(
         updated = dict(draft)
         updated[target_bucket] = tuple(items)
         set_draft(updated)
-        set_status(empty_status())
+        clear_status()
 
     def handle_discard(_e: object = None) -> None:
         set_draft(_copy_commands(saved_commands))
-        set_status(("Changes discarded", False))
+        set_status(("Unsaved edits discarded", False))
 
     def handle_save(_e: object = None) -> None:
         if on_save is None or not dirty:
@@ -477,7 +477,7 @@ def PermissionsPanel(
             set_status(("Already matching built-in defaults", False))
             return
         set_draft(_copy_commands(default_commands))
-        set_status(("Defaults loaded into draft — click Save to apply", False))
+        set_status(("Defaults loaded into the draft — click Save to apply", False))
 
     def handle_reload(_e: object = None) -> None:
         if on_reload is None:
@@ -595,8 +595,9 @@ def PermissionsPanel(
         )
 
     header_actions: list[ft.Control] = []
+    utility_actions: list[ft.Control] = []
     if on_open_config_folder is not None:
-        header_actions.append(
+        utility_actions.append(
             icon_action_button(
                 palette,
                 ft.Icons.FOLDER_OPEN_OUTLINED,
@@ -605,7 +606,7 @@ def PermissionsPanel(
             )
         )
     if on_reload is not None:
-        header_actions.append(
+        utility_actions.append(
             icon_action_button(
                 palette,
                 ft.Icons.REFRESH_ROUNDED,
@@ -613,10 +614,15 @@ def PermissionsPanel(
                 on_click=handle_reload,
             )
         )
-    if default_commands is not None:
-        header_actions.append(action_button(palette, "Reset", on_click=handle_reset))
+    header_actions.extend(utility_actions)
+    if utility_actions:
+        header_actions.append(
+            ft.Container(width=1, height=18, bgcolor=palette.border)
+        )
     if dirty:
-        header_actions.append(action_button(palette, "Discard", on_click=handle_discard))
+        header_actions.append(
+            action_button(palette, "Discard changes", on_click=handle_discard)
+        )
     header_actions.append(
         action_button(
             palette,
@@ -700,6 +706,41 @@ def PermissionsPanel(
     rules_body: list[ft.Control] = []
     if load_warnings:
         rules_body.append(status_line(palette, " · ".join(load_warnings), error=True))
+    if status_text:
+        rules_body.append(status_line(palette, status_text, error=status_error))
+    if default_commands is not None:
+        rules_body.append(
+            ft.Container(
+                data="perm-reset-row",
+                bgcolor=well_bg(palette),
+                border_radius=8,
+                padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+                content=ft.Row(
+                    [
+                        ft.Icon(
+                            ft.Icons.RESTART_ALT_ROUNDED,
+                            size=15,
+                            color=palette.text_tertiary,
+                        ),
+                        ft.Text(
+                            "Built-in default rules",
+                            size=palette.fs(12),
+                            weight=ft.FontWeight.W_500,
+                            color=palette.text_secondary,
+                            expand=True,
+                        ),
+                        action_button(
+                            palette,
+                            "Reset to defaults",
+                            disabled=draft == default_commands,
+                            on_click=handle_reset,
+                        ),
+                    ],
+                    spacing=8,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            )
+        )
     rules_body.extend(
         [
             ft.Column(
@@ -730,8 +771,6 @@ def PermissionsPanel(
             *preview_controls,
         ]
     )
-    if status_text:
-        rules_body.append(status_line(palette, status_text, error=status_error))
 
     return ft.Column(
         [

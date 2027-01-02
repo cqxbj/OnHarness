@@ -16,11 +16,9 @@ from ...events import (
     TurnStartedSessionEvent,
     _make_checklist_updated,
     _make_tasks_updated,
-    _make_usage_updated,
 )
 from ..actions.tools import (
     PRIMARY_TOOLS,
-    SUBAGENT_TOOLS,
     SessionToolView,
     Tool,
 )
@@ -33,7 +31,6 @@ from ..guards.permissions import ShellRule
 from ..input import prompt_memory, prompt_skill
 from ..input.agent import (
     DEFAULT_AGENT_PROFILES,
-    DEFAULT_SUBAGENT_PROFILES,
     AgentProfile,
     load_project_instructions,
 )
@@ -57,12 +54,10 @@ from ..input.prompt_task import format_task_result_prompt, short_task_label
 from ..input.tool_schemas import (
     PRIMARY_TOOL_SCHEMA_TOKENS,
     PRIMARY_TOOL_SCHEMAS,
-    SUBAGENT_TOOL_SCHEMA_TOKENS,
-    SUBAGENT_TOOL_SCHEMAS,
 )
 from ..model.llm import LLMClient
-from ..primitives import persistence as _persistence
 from ..primitives.confined_fs import RootRef, pin_directory
+from ..primitives.persistence import normalize_project_path
 from ..primitives.sandbox import sandbox_status
 from ..primitives.shell_env import shell_environment
 from ..primitives.tasks import TaskRegistry, TaskResult, TaskSnapshot
@@ -85,13 +80,12 @@ from ..state.constants import (
     WINDOW_DEFAULT,
 )
 from ..state.skills import SkillInternal
-from ..state.types import ApprovalMode, MessageRole
+from ..state.types import ApprovalMode
 from . import session_store as store
 from .queue import QueuedInput, TurnQueue
 from .session_bridge import SessionBridge, silent_bridge
 from .session_environment import SessionEnvironment, SessionOverrides
 from .session_models import SessionArchive, encode_archive
-from .subagent import run_subagent_session
 from .turn import compact_messages, run_turn
 
 __all__ = [
@@ -124,25 +118,6 @@ _NO_MODEL_CONNECTION_MESSAGE = "No model connection is configured; add a connect
 _BRIDGE_NOT_BOUND_MESSAGE = (
     "SessionOrchestrator session bridge is not bound; call bind_bridge() first"
 )
-
-
-def _noop() -> None:
-    """Release hook for sessions that hold no config subscription."""
-
-
-def _resolve_outputs_dir(
-    session_id: str,
-    *,
-    is_child: bool,
-    paths: _persistence.DataPaths,
-) -> Path:
-    """Return the per-session scratch directory derived from Engine paths."""
-    raw = (
-        _persistence.outputs_dir(session_id, subagent=True)
-        if is_child
-        else paths.outputs_dir(session_id)
-    )
-    return raw.expanduser().resolve()
 
 
 class SessionOrchestrator:
@@ -183,72 +158,52 @@ class SessionOrchestrator:
         state: SessionArchive,
         *,
         overrides: SessionOverrides | None = None,
-        parent: SessionOrchestrator | None = None,
     ) -> None:
         self._env = env
-        self._init_identity(state, parent=parent)
+        self._init_identity(state)
         self._init_selection(
             state,
             overrides=overrides or SessionOverrides(),
-            parent=parent,
         )
-        self._init_context(state, parent=parent)
+        self._init_context(state)
         self._init_runtime()
         self._init_tool_view()
 
     # -- construction phases ---------------------------------------------
 
-    def _init_identity(
-        self,
-        state: SessionArchive,
-        *,
-        parent: SessionOrchestrator | None,
-    ) -> None:
+    def _init_identity(self, state: SessionArchive) -> None:
         """Bind identity, derived session paths, and shared env references."""
         self.session_id = state.session_id
-        self.parent_id = parent.session_id if parent is not None else None
-        self.workspace = Path(state.workspace).resolve()
-        self._workspace_root: RootRef = pin_directory(self.workspace) or self.workspace
-        self.outputs_dir = _resolve_outputs_dir(
-            self.session_id,
-            is_child=parent is not None,
-            paths=self._env.paths,
+        # Canonicalize like the project store so session snapshots, project
+        # metadata, and remove/delete matching agree on case-insensitive hosts.
+        self.workspace = Path(
+            normalize_project_path(Path(state.workspace).expanduser().resolve())
         )
+        self._workspace_root: RootRef = pin_directory(self.workspace) or self.workspace
+        self.outputs_dir = store.outputs_dir(
+            self._env.paths.projects_dir,
+            self.workspace,
+            self.session_id,
+        ).expanduser().resolve()
         self._user_skills_dir = self._env.paths.skills_dir
-        self._memory_dir = self._env.paths.memories_dir if parent is None else None
+        self._memory_dir = self._env.paths.memories_dir
 
     def _init_selection(
         self,
         state: SessionArchive,
         *,
         overrides: SessionOverrides,
-        parent: SessionOrchestrator | None,
     ) -> None:
         """Establish this session's connection/model/window selection.
 
-        Primary sessions pin their own saved (or initial default) selection so
-        changing global defaults in another session never mutates them. Child
-        sessions snapshot the parent's live connection, model, and context
-        window into an isolated LLMClient; they never subscribe to config
-        changes or rebind the parent's client.
+        Sessions pin their own saved (or initial default) selection so changing
+        global defaults in another session never mutates them.
         """
         self._observed_config = self._env.config_store.config
-        self._ephemeral_connection: ConnectionInternal | None = (
-            overrides.ephemeral_connection if parent is None else None
-        )
+        self._ephemeral_connection: ConnectionInternal | None = overrides.ephemeral_connection
         model = overrides.model
         context_window = overrides.context_window
-        self._snapshot_connection: ConnectionInternal | None = None
-        if parent is not None:
-            self._snapshot_connection = parent.llm_client.connection
-            self._pinned_connection_name = (
-                self._snapshot_connection.name
-                if self._snapshot_connection is not None
-                else ""
-            )
-            self._pinned_model = parent.llm_client.model
-            self._pinned_context_window = parent._messages.context_window
-        elif self._ephemeral_connection is not None:
+        if self._ephemeral_connection is not None:
             self._pinned_connection_name = ""
             self._pinned_model = (
                 model.strip() if model is not None else self._ephemeral_connection.default_model
@@ -294,61 +249,28 @@ class SessionOrchestrator:
         # its exit so a live LLM client is never swapped mid-request.
         self._pending_config_sync = False
         self._pending_connection_switch = False
-        if parent is not None:
-            self.llm_client = parent._build_child_client(
-                self._snapshot_connection,
-                self._pinned_model,
-            )
-        else:
-            self.llm_client = LLMClient(
-                self._resolved_connection(),
-                model=self._resolved_model(),
-            )
-
-    def _build_toolset(
-        self,
-    ) -> tuple[dict[str, Tool], tuple[dict[str, object], ...], int]:
-        """Compose the static primary or subagent tool roster."""
-        if self.parent_id is None:
-            return (
-                {tool.name: tool for tool in PRIMARY_TOOLS},
-                PRIMARY_TOOL_SCHEMAS,
-                PRIMARY_TOOL_SCHEMA_TOKENS,
-            )
-        return (
-            {tool.name: tool for tool in SUBAGENT_TOOLS},
-            SUBAGENT_TOOL_SCHEMAS,
-            SUBAGENT_TOOL_SCHEMA_TOKENS,
+        self.llm_client = LLMClient(
+            self._resolved_connection(),
+            model=self._resolved_model(),
         )
 
-    def _init_context(
-        self,
-        state: SessionArchive,
-        *,
-        parent: SessionOrchestrator | None,
-    ) -> None:
+    def _init_context(self, state: SessionArchive) -> None:
         """Build messages, tools, agent profiles, and prompt context."""
         requested_agent = state.agent
         restored_messages = state.messages
         restored_usage = state.usage
         self._checklist: tuple[ChecklistItemInternal, ...] = tuple(state.checklist)
         self._checklist_revision: int = 0
+        self._agent_profiles = dict(DEFAULT_AGENT_PROFILES)
+        self.startup_skill_index = prompt_skill.render_index(
+            self._workspace_root,
+            directory=self._user_skills_dir,
+        )
+        self.project_instructions = load_project_instructions(self.workspace)
 
-        if parent is None:
-            self._agent_profiles = dict(DEFAULT_AGENT_PROFILES)
-            self.subagent_profiles = dict(DEFAULT_SUBAGENT_PROFILES)
-            self.startup_skill_index = prompt_skill.render_index(
-                self._workspace_root,
-                directory=self._user_skills_dir,
-            )
-            self.project_instructions = load_project_instructions(self.workspace)
-        else:
-            self._agent_profiles = dict(parent.subagent_profiles)
-            self.subagent_profiles = {}
-            self.startup_skill_index = parent.startup_skill_index
-            self.project_instructions = parent.project_instructions
-
-        self.tools, self._tool_schemas, tool_schema_tokens = self._build_toolset()
+        self.tools: dict[str, Tool] = {tool.name: tool for tool in PRIMARY_TOOLS}
+        self._tool_schemas = PRIMARY_TOOL_SCHEMAS
+        tool_schema_tokens = PRIMARY_TOOL_SCHEMA_TOKENS
 
         self.reasoning_effort = EFFORT_DEFAULT
         self.web_search_enabled = WEB_SEARCH_DEFAULT_ENABLED
@@ -394,12 +316,11 @@ class SessionOrchestrator:
             outputs_dir=self.outputs_dir,
             apply_checklist=self.apply_checklist,
             ask_user=self.ask_user,
-            run_subagent=self.run_subagent,
-            mcp_manager=self._env.mcp_manager if self.parent_id is None else None,
+            mcp_manager=self._env.mcp_manager,
             memory_dir=self._memory_dir,
             user_skills_dir=self._user_skills_dir,
             tasks=self._tasks,
-            on_task_claimed=self._on_task_claimed if self._tasks is not None else None,
+            on_task_claimed=self._on_task_claimed,
             render_memory_entry=prompt_memory.format_memory_entry,
             render_skill_listing=prompt_skill.format_skill_listing,
             render_skill_result=prompt_skill.format_skill_result,
@@ -413,14 +334,10 @@ class SessionOrchestrator:
         self._operation_depth = 0
         # Serialize confirmation dialogs within a session.
         self.confirm_lock = asyncio.Lock()
-        self._tasks: TaskRegistry | None = (
-            TaskRegistry(
-                max_running=BACKGROUND_TASK_MAX_RUNNING,
-                on_change=self._on_tasks_changed,
-                on_complete=self._on_task_complete,
-            )
-            if self.parent_id is None
-            else None
+        self._tasks = TaskRegistry(
+            max_running=BACKGROUND_TASK_MAX_RUNNING,
+            on_change=self._on_tasks_changed,
+            on_complete=self._on_task_complete,
         )
         self._turn_queue = TurnQueue(
             execute_batch=self._run_queued_batch,
@@ -429,20 +346,12 @@ class SessionOrchestrator:
             local_command=lambda: self._bridge.on_local_command,
             notice=self._emit_notice,
         )
-        self._input_interpreter = (
-            build_input_interpreter(
-                self.workspace,
-                self,
-                agent_profiles=self._agent_profiles,
-            )
-            if self.parent_id is None
-            else None
+        self._input_interpreter = build_input_interpreter(
+            self.workspace,
+            self,
+            agent_profiles=self._agent_profiles,
         )
-        self._unsubscribe_config = (
-            self._env.config_store.subscribe(self._on_config_changed)
-            if self.parent_id is None
-            else _noop
-        )
+        self._unsubscribe_config = self._env.config_store.subscribe(self._on_config_changed)
 
     # ------------------------------------------------------------------
     # Runtime: lifecycle
@@ -488,7 +397,6 @@ class SessionOrchestrator:
             SessionStartHookEvent(
                 self.session_id,
                 str(self.workspace),
-                parent_session_id=self.parent_id,
             ),
         )
         if self._lifecycle_state == SessionState.CLOSED:
@@ -503,8 +411,7 @@ class SessionOrchestrator:
         self._lifecycle_state = SessionState.CLOSED
         try:
             await self._turn_queue.close()
-            if self._tasks is not None:
-                await self._tasks.cancel_all()
+            await self._tasks.cancel_all()
             if was_started:
                 # --------------------------------------------------
                 # Hook: session_stop
@@ -513,16 +420,12 @@ class SessionOrchestrator:
                     SessionStopHookEvent(
                         self.session_id,
                         "shutdown",
-                        parent_session_id=self.parent_id,
                     )
                 )
         finally:
             self._unsubscribe_config()
             try:
-                if self.parent_id is not None:
-                    store.clear_outputs(self.outputs_dir)
-                # Every session owns its LLMClient: primary sessions close
-                # their live client, children their snapshot client.
+                # Every session owns its LLMClient.
                 await self.llm_client.close()
             finally:
                 self.unbind_bridge()
@@ -562,13 +465,10 @@ class SessionOrchestrator:
     def export_archive(self) -> dict[str, object]:
         """Return an opaque archive of this session's stable state.
 
-        Only a primary session can be exported, and only while idle: a host
-        must wait until ``submit()``/``run_prompt()``/``compact()`` returns.
-        The returned mapping is a deep copy; mutating it cannot affect the
-        live context.
+        Export is allowed only while idle: a host must wait until
+        ``submit()``/``run_prompt()``/``compact()`` returns. The returned
+        mapping is a deep copy; mutating it cannot affect the live context.
         """
-        if self.parent_id is not None:
-            raise RuntimeError("child sessions cannot be exported")
         if self.busy:
             raise RuntimeError("session is busy; export after the current operation completes")
         return encode_archive(self._archive_state())
@@ -589,7 +489,7 @@ class SessionOrchestrator:
     # All user input enters through submit() (synchronous enqueue + Future):
     #   submit() -> TurnQueue -> _run_queued_batch()
     #            -> run_prompts() -> turn.run_turn() -> LLMClient.chat()
-    # run_prompt() is an internal single-prompt helper for tests/subagents;
+    # run_prompt() is an internal single-prompt helper for tests;
     # it converges on the same run_prompts() model-request entry.
 
     @property
@@ -609,7 +509,7 @@ class SessionOrchestrator:
         """Run prompts as one turn, bypassing the input queue.
 
         ``submit()`` is the queued entry used by frontends; this direct entry
-        serves queued batches, slash-command prompts, tests, and child sessions.
+        serves queued batches, slash-command prompts, and tests.
         """
         self._require_bridge_bound()
         user_inputs = tuple(texts)
@@ -835,24 +735,6 @@ class SessionOrchestrator:
             finally:
                 self._input_interpreter.invalidate_files()
 
-    def cache_usage_totals(self) -> tuple[int, int]:
-        """Return cumulative ``(cached_tokens, cache_prompt_tokens)``."""
-        return (
-            self._messages.total_cached_tokens,
-            self._messages.total_cache_prompt_tokens,
-        )
-
-    def latest_assistant_text(self, limit: int = 2_000) -> str:
-        """Return the latest non-empty assistant text produced so far."""
-        for message in reversed(self._messages.messages):
-            if message.get("role") != MessageRole.ASSISTANT:
-                continue
-            content = message.get("content")
-            if isinstance(content, str) and content.strip():
-                text = content.strip()
-                return text if len(text) <= limit else text[:limit] + "…"
-        return ""
-
     @contextmanager
     def _operation_scope(self) -> Iterator[None]:
         """Enter a busy operation scope (reentrant).
@@ -879,14 +761,12 @@ class SessionOrchestrator:
     async def cancel_background_tasks(self) -> None:
         """Cancel all running background tasks, drop queued deliveries, and await cleanup."""
         self._turn_queue.discard_background()
-        if self._tasks is not None:
-            await self._tasks.cancel_all()
+        await self._tasks.cancel_all()
 
     def clear_conversation(self) -> None:
         """Clear history, checklist, background tasks, and session scratch outputs."""
         self._turn_queue.discard_background()
-        if self._tasks is not None:
-            self._tasks.cancel_all_nowait()
+        self._tasks.cancel_all_nowait()
         clear_messages(self._messages)
         store.clear_outputs(self.outputs_dir)
         self._set_checklist(())
@@ -905,7 +785,6 @@ class SessionOrchestrator:
                 self.llm_client,
                 hooks=self._env.hooks,
                 session_id=self.session_id,
-                parent_session_id=self.parent_id,
                 compaction_prompt=COMPACTION_PROMPT,
             )
             note = format_compaction_result(result) or "Nothing to compact"
@@ -1013,8 +892,6 @@ class SessionOrchestrator:
         self._apply_pending_changes()
 
     def _resolved_connection(self) -> ConnectionInternal | None:
-        if self.parent_id is not None:
-            return self._snapshot_connection
         if self._ephemeral_connection is not None:
             return self._ephemeral_connection
         return self._observed_config.resolve_connection(self._pinned_connection_name)
@@ -1033,10 +910,6 @@ class SessionOrchestrator:
 
     def _apply_selection(self) -> None:
         """Bind the resolved selection to the live client and context limits."""
-        if self.parent_id is not None:
-            # A child keeps its spawn-time client snapshot for its whole run;
-            # it never rebinds from config updates.
-            return
         connection = self._resolved_connection()
         model = self._resolved_model()
         if self.llm_client.connection != connection or self.llm_client.model != model:
@@ -1058,9 +931,8 @@ class SessionOrchestrator:
 
         Busy sessions keep their active LLM client and context limits until
         the current operation finishes, then converge once at operation exit.
-        Child sessions never subscribe and keep their client snapshot.
         """
-        if self.parent_id is not None or core_config == self._observed_config:
+        if core_config == self._observed_config:
             return
 
         self._observed_config = core_config
@@ -1116,7 +988,7 @@ class SessionOrchestrator:
             web_search_enabled=self.web_search_enabled,
             connection_name=connection_name,
             checklist=self._checklist,
-            tasks=self._tasks.running() if self._tasks is not None else (),
+            tasks=self._tasks.running(),
         )
 
     def context_usage(self) -> UsageSnapshot:
@@ -1162,10 +1034,9 @@ class SessionOrchestrator:
 
     def _render_system_prompt(self) -> str:
         """Compose the active profile with project context and memories."""
-        memories = (
-            prompt_memory.prompt_block(self._env.paths.memories_dir, self._workspace_root)
-            if self.parent_id is None
-            else ""
+        memories = prompt_memory.prompt_block(
+            self._env.paths.memories_dir,
+            self._workspace_root,
         )
         return render_system_prompt(
             self._agent.prompt_template,
@@ -1184,7 +1055,7 @@ class SessionOrchestrator:
             checklist=self._checklist,
             messages=self._messages,
             sandbox=sandbox_status(),
-            tasks=self._tasks.active() if self._tasks is not None else (),
+            tasks=self._tasks.active(),
         )
 
     # ------------------------------------------------------------------
@@ -1251,12 +1122,12 @@ class SessionOrchestrator:
             return None
 
     # ------------------------------------------------------------------
-    # Child session coordination
+    # Background task coordination
     # ------------------------------------------------------------------
 
     @property
-    def tasks(self) -> TaskRegistry | None:
-        """Background task registry for primary sessions (None in children)."""
+    def tasks(self) -> TaskRegistry:
+        """Background task registry owned by this session."""
         return self._tasks
 
     def _on_tasks_changed(self, tasks: tuple[TaskSnapshot, ...]) -> None:
@@ -1275,66 +1146,3 @@ class SessionOrchestrator:
 
     def _on_task_claimed(self, task_id: str) -> None:
         self._turn_queue.discard_background(task_id)
-
-    async def run_subagent(
-        self,
-        *,
-        agent: str | None,
-        prompt: str,
-        description: str = "",
-        background: bool = False,
-    ) -> str:
-        """Run one isolated child session inline or as a background task."""
-        self._require_workspace_available()
-        return await run_subagent_session(
-            self,
-            agent=agent,
-            description=description,
-            prompt=prompt,
-            background=background,
-        )
-
-    def _build_child_client(
-        self,
-        connection: ConnectionInternal | None,
-        model: str,
-    ) -> LLMClient:
-        """Build the isolated client snapshot handed to a child session."""
-        return LLMClient(connection, model=model)
-
-    @classmethod
-    def child(
-        cls,
-        parent: SessionOrchestrator,
-        archive: SessionArchive,
-    ) -> SessionOrchestrator:
-        """Build a child runtime that snapshots this session's live resources."""
-        return cls(parent._env.for_child(), archive, parent=parent)
-
-    def spawn_child(self, archive: SessionArchive) -> SessionOrchestrator:
-        """Compatibility wrapper around :meth:`child`."""
-        return SessionOrchestrator.child(self, archive)
-
-    def add_cache_usage(
-        self,
-        cached_tokens: int,
-        cache_prompt_tokens: int,
-    ) -> None:
-        """Roll a finished child's cache counters into this session."""
-        if cache_prompt_tokens <= 0:
-            return
-        self._messages.total_cached_tokens += cached_tokens
-        self._messages.total_cache_prompt_tokens += cache_prompt_tokens
-        snap = usage(self._messages)
-        self._bridge.emit(
-            _make_usage_updated(
-                last_prompt_tokens=snap.prompt_tokens,
-                last_completion_tokens=snap.completion_tokens,
-                total_cached_tokens=snap.cached_tokens,
-                cache_hit_ratio=snap.cache_hit_ratio,
-                context_tokens=snap.context_tokens,
-                context_window=snap.window,
-                context_ratio=snap.ratio,
-                estimated=snap.estimated,
-            )
-        )

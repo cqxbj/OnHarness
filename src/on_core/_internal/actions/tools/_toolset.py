@@ -1,4 +1,4 @@
-"""Static primary and subagent tool rosters."""
+"""Static tool roster."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ from ._base import Tool
 from .agent.ask_user import ASK_USER_TOOL
 from .agent.checklist import CHECKLIST_TOOL
 from .agent.manage_tasks import MANAGE_TASKS_TOOL
-from .agent.subagent import SUBAGENT_TOOL
 from .context.memory_search import MEMORY_SEARCH_TOOL
 from .context.memory_write import MEMORY_WRITE_TOOL
 from .context.skill import SKILL_TOOL
@@ -42,11 +41,5 @@ PRIMARY_TOOLS: tuple[Tool, ...] = (
     # agent/
     ASK_USER_TOOL,
     CHECKLIST_TOOL,
-    SUBAGENT_TOOL,
     MANAGE_TASKS_TOOL,
-)
-
-# Tools exposed to a child subagent session (derived from Tool.allow_in_subagent).
-SUBAGENT_TOOLS: tuple[Tool, ...] = tuple(
-    tool for tool in PRIMARY_TOOLS if tool.allow_in_subagent
 )

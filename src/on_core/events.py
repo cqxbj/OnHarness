@@ -192,7 +192,6 @@ SessionEvent = (
 class SessionStartHookEvent:
     session_id: str
     workspace: str
-    parent_session_id: str | None = None
     EVENT_NAME: ClassVar[str] = "session_start"
 
 
@@ -200,7 +199,6 @@ class SessionStartHookEvent:
 class SessionStopHookEvent:
     session_id: str
     reason: str
-    parent_session_id: str | None = None
     EVENT_NAME: ClassVar[str] = "session_stop"
 
 
@@ -210,7 +208,6 @@ class PreToolUseHookEvent:
     name: str
     args: dict[str, object]
     tool_call_id: str | None
-    parent_session_id: str | None = None
     EVENT_NAME: ClassVar[str] = "pre_tool_use"
 
 
@@ -222,14 +219,12 @@ class PostToolUseHookEvent:
     tool_call_id: str | None
     result: str
     executed: bool
-    parent_session_id: str | None = None
     EVENT_NAME: ClassVar[str] = "post_tool_use"
 
 
 @dataclass(frozen=True, slots=True)
 class PreCompactHookEvent:
     session_id: str
-    parent_session_id: str | None = None
     EVENT_NAME: ClassVar[str] = "pre_compact"
 
 
@@ -239,7 +234,6 @@ class StopHookEvent:
     steps: int
     answer: str | None
     error: str | None
-    parent_session_id: str | None = None
     EVENT_NAME: ClassVar[str] = "stop"
 
 

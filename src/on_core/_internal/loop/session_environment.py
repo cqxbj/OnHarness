@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from ..actions.mcp import McpManager
 from ..guards.hooks import HookDispatcher
@@ -34,15 +34,8 @@ class SessionEnvironment:
     # App-global hook registry. Sessions only emit; Engine registers handlers.
     hooks: HookDispatcher
 
-    # Shared live MCP runtime (connections and lifecycle). Main sessions get
-    # the Engine instance; child (subagent) sessions get None via
-    # ``for_child()`` and expose no MCP tools.
-    mcp_manager: McpManager | None = None
-
-    def for_child(self) -> SessionEnvironment:
-        """Derive the child-session environment: share paths/config/hooks,
-        but withhold the MCP runtime from subagents."""
-        return replace(self, mcp_manager=None)
+    # Shared live MCP runtime (connections and lifecycle).
+    mcp_manager: McpManager
 
 
 @dataclass(frozen=True, slots=True)

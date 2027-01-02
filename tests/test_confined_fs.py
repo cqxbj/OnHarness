@@ -173,23 +173,7 @@ def test_confined_fs_typed_errors_replace_message_matching(tmp_path: Path) -> No
     except OSError:
         pytest.skip("symlinks unavailable on this platform")
     with pytest.raises(SymlinkPathError):
-        skills.delete_skill("demo", scope="user", directory=user_skills)
-
-    # A non-symlink SKILL.md that triggers OS PermissionError (EACCES) must NOT
-    # be misclassified as SymlinkPathError — delete_skill still removes it.
-    unreadable_dir = user_skills / "unreadable"
-    unreadable_dir.mkdir(parents=True)
-    unreadable_md = unreadable_dir / "SKILL.md"
-    unreadable_md.write_text("---\nname: unreadable\ndescription: d\n---\nbody\n", encoding="utf-8")
-    if os.name != "nt" and os.geteuid() != 0:
-        unreadable_md.chmod(0o000)
-        try:
-            deleted = skills.delete_skill("unreadable", scope="user", directory=user_skills)
-            assert deleted.name == "unreadable"
-            assert not unreadable_dir.exists()
-        finally:
-            if unreadable_md.exists():
-                unreadable_md.chmod(0o600)
+        skills.load_skill("demo", directory=user_skills)
 
 
 def test_relative_to_root_and_workspace_writes_respect_volume_case_sensitivity(

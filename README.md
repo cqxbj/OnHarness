@@ -36,11 +36,11 @@ Desktop AI agent harness built from scratch in Python. Bring your own model and 
 
 | Area | Highlights |
 | :--- | :--- |
-| Agent loop & tools | Streaming loop with built-in file, shell, web, MCP, memory, skill, and subagent tools |
+| Agent loop & tools | Streaming loop with built-in file, shell, web, MCP, memory, and skill tools |
 | Sandboxed permissions | Read-only `plan` mode and workspace-scoped `build` mode backed by OS sandboxes (Seatbelt / Bubblewrap / MXC) and shell `deny` / `confirm` rules |
 | MCP & web search | External MCP servers plus opt-in web search and page fetch |
 | Memory & skills | User & project long-term memory, project instructions, and on-demand skills |
-| Subagents & hooks | Read-only `explore` subagent and app-level lifecycle hooks |
+| Hooks | App-level lifecycle hooks |
 | Desktop app | Multi-conversation Flet UI with streaming transcripts and local session persistence |
 
 ---
@@ -98,7 +98,7 @@ Or launch directly with `python start.py`.
 
 | Scope | Path | Contents |
 | :--- | :--- | :--- |
-| App data | `<repo>/.on-harness/` *(dev)* / platform user data dir *(packaged)* | `config.json`, `desktop.json`, `mcp.json`, `permissions.json`, `memories/`, `skills/`, `sessions/`, `bin/wxc-exec.exe` *(Windows)* |
+| App data | `<repo>/.on-harness/` *(dev)* / platform user data dir *(packaged)* | `config.json`, `desktop.json`, `mcp.json`, `permissions.json`, `memories/`, `skills/`, `projects/`, `bin/wxc-exec.exe` *(Windows)* |
 | Project data | `<project>/.on-harness/` | `memories/`, `skills/` |
 
 </details>
@@ -137,7 +137,7 @@ Or launch directly with `python start.py`.
 |                            |                             |
 |                            v                             |
 |  LLM · Messages · Schemas · Memory · Tools · Permissions |
-|  Skills · MCP · Hooks · Subagent · Queue · Persistence   |
+|  Skills · MCP · Hooks · Queue · Persistence              |
 +----------------------------------------------------------+
 ```
 

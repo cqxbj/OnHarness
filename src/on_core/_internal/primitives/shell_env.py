@@ -102,7 +102,7 @@ _DISABLE_ENV = "ON_HARNESS_SHELL_ENV"
 _FALLBACK_SHELLS = ("/bin/zsh", "/bin/bash", "/bin/sh")
 
 # The probe runs once per process. The task is created on the running event
-# loop and shared by every session and subagent.
+# loop and shared by every session.
 _environment_task: asyncio.Task[dict[str, str]] | None = None
 
 

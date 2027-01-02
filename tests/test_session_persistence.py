@@ -39,18 +39,36 @@ def test_session_archive_round_trip_and_validation(tmp_path: Path) -> None:
     encoded["messages"][1]["content"] = "mutated"  # type: ignore[index]
     assert archive.messages[1]["content"] == "hi"
 
-    restored = decode_archive(encode_archive(archive))
+    restored = decode_archive(
+        encode_archive(archive),
+        session_id=archive.session_id,
+        workspace=archive.workspace,
+    )
     assert restored.session_id == archive.session_id
     assert restored.checklist == archive.checklist
     assert restored.usage["last_prompt_tokens"] == 12
+    encoded = encode_archive(archive)
+    assert "session_id" not in encoded
+    assert "workspace" not in encoded
 
     # Legacy archives using "todos" still decode into checklist cleanly.
     legacy_payload = encode_archive(archive)
     legacy_payload["todos"] = legacy_payload.pop("checklist")
-    assert decode_archive(legacy_payload).checklist == archive.checklist
+    assert (
+        decode_archive(
+            legacy_payload,
+            session_id=archive.session_id,
+            workspace=archive.workspace,
+        ).checklist
+        == archive.checklist
+    )
 
     with pytest.raises(SessionArchiveError):
-        decode_archive({"version": 999})
+        decode_archive(
+            {"archive_version": 999},
+            session_id=archive.session_id,
+            workspace=archive.workspace,
+        )
 
 
 async def test_session_persistence_order_restore_dedup_and_missing_workspace(
@@ -67,18 +85,28 @@ async def test_session_persistence_order_restore_dedup_and_missing_workspace(
         engine.save_session(s1, metadata={"title": "First"})
         engine.save_session(s2, metadata={"title": "Second"})
         id1, id2 = s1.session_id, s2.session_id
+        projects_root = _persistence.projects_dir()
 
-        # Set deterministic created_at values so s2 sorts before s1
-        # (most recently created first), even after s1 is updated later.
-        sessions_root = _persistence.sessions_dir()
-        for sid, ts in ((id1, 1_000.0), (id2, 2_000.0)):
-            rec_path = _store.record_path(sessions_root, sid)
-            rec = json.loads(rec_path.read_text(encoding="utf-8"))
-            rec["created_at"] = ts
-            rec_path.write_text(json.dumps(rec), encoding="utf-8")
+        # Set deterministic created_at values in each project's metadata so s2
+        # sorts before s1 (most recently created first), even after s1 updates.
+        for workspace, sid, ts in ((ws_a, id1, 1_000.0), (ws_b, id2, 2_000.0)):
+            meta_path = _store.project_meta_path(projects_root, workspace)
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            for entry in meta["sessions"]:
+                if entry["id"] == sid:
+                    entry["created_at"] = ts
+            meta_path.write_text(json.dumps(meta), encoding="utf-8")
         engine.save_session(s1, metadata={"title": "First (updated)"})
-        s1_saved = json.loads(_store.record_path(sessions_root, id1).read_text(encoding="utf-8"))
-        assert s1_saved["created_at"] == 1_000.0
+        s1_meta = json.loads(
+            _store.project_meta_path(projects_root, ws_a).read_text(encoding="utf-8")
+        )
+        assert s1_meta["sessions"][0]["created_at"] == 1_000.0
+        s1_payload = json.loads(
+            _store.record_path(projects_root, ws_a, id1).read_text(encoding="utf-8")
+        )
+        assert s1_payload["session_id"] == id1
+        assert set(s1_payload) == {"version", "session_id", "archive", "extra"}
+        assert "workspace" not in s1_payload["archive"]
 
         # Restoring while live reuses the existing handles instead of duplicating.
         result = engine.restore_sessions()
@@ -86,15 +114,15 @@ async def test_session_persistence_order_restore_dedup_and_missing_workspace(
         assert result.warnings == ()
         assert [item.session for item in result.sessions] == [s2, s1]
 
-    # Inject a corrupt record and a legacy/newer-version index.json; restore
-    # skips the bad record with a warning and leaves index.json untouched.
+    projects_root = _persistence.projects_dir()
     bad_id = "f" * 32
-    bad_path = _store.record_path(sessions_root, bad_id)
+    bad_path = _store.record_path(projects_root, ws_a, bad_id)
     bad_path.parent.mkdir(parents=True, exist_ok=True)
     bad_path.write_text("{not valid json", encoding="utf-8")
-    idx_path = sessions_root / "index.json"
-    legacy_index = json.dumps({"version": 999, "order": ["future"]})
-    idx_path.write_text(legacy_index, encoding="utf-8")
+    meta_path = _store.project_meta_path(projects_root, ws_a)
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["sessions"].append({"id": bad_id, "created_at": 500.0})
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
 
     # Remove ws_b so missing-workspace restoration is exercised (no fallback substitution).
     ws_b.rmdir()
@@ -110,14 +138,80 @@ async def test_session_persistence_order_restore_dedup_and_missing_workspace(
         assert any(id2 in w and "read-only archive" in w for w in result.warnings)
         assert any(bad_id in w for w in result.warnings)
 
-        # Saving and deleting never create, overwrite, or depend on index.json.
         s3 = reopened.create_session(ws_a)
         reopened.save_session(s3, metadata={"title": "Third"})
-        assert idx_path.read_text(encoding="utf-8") == legacy_index
+        assert _store.record_path(projects_root, ws_a, s3.session_id).exists()
 
         reopened.delete_session(id1)
-        assert not _store.record_path(sessions_root, id1).exists()
-        assert idx_path.read_text(encoding="utf-8") == legacy_index
+        assert not _store.record_path(projects_root, ws_a, id1).exists()
+        meta_after = json.loads(meta_path.read_text(encoding="utf-8"))
+        assert id1 not in [entry["id"] for entry in meta_after["sessions"]]
+
+
+async def test_session_save_rolls_back_payload_when_project_commit_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    async with Engine(data) as engine:
+        session = engine.create_session(ws)
+        projects_root = data / "projects"
+        original_write_project = _store._write_project
+
+        def fail_project_write(_base: Path, _record: object) -> None:
+            raise _store.SessionStoreError("disk full")
+
+        monkeypatch.setattr(_store, "_write_project", fail_project_write)
+        with pytest.raises(_store.SessionStoreError, match="disk full"):
+            engine.save_session(session, metadata={"title": "First"})
+        assert not _store.record_path(projects_root, ws, session.session_id).exists()
+        assert not _store.project_meta_path(projects_root, ws).exists()
+
+        monkeypatch.setattr(_store, "_write_project", original_write_project)
+        engine.save_session(session, metadata={"title": "First"})
+        project_meta = _store.project_meta_path(projects_root, ws)
+        assert project_meta.is_file()
+        created_before = json.loads(project_meta.read_text(encoding="utf-8"))["created_at"]
+
+        # Updating an already registered session rewrites only its payload.
+        def unexpected_project_write(_base: Path, _record: object) -> None:
+            raise AssertionError("existing session save must not rewrite project metadata")
+
+        monkeypatch.setattr(_store, "_write_project", unexpected_project_write)
+        engine.save_session(session, metadata={"title": "Updated"})
+        assert json.loads(project_meta.read_text(encoding="utf-8"))["created_at"] == created_before
+        record = json.loads(
+            _store.record_path(projects_root, ws, session.session_id).read_text(encoding="utf-8")
+        )
+        assert record["extra"]["title"] == "Updated"
+        await session.close()
+
+
+async def test_remove_project_hides_project_before_payload_cleanup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+    async with Engine(data) as engine:
+        session = engine.create_session(ws)
+        engine.save_session(session, metadata={"title": "Keep me?"})
+        session_id = session.session_id
+        await session.close()
+
+        def fail_cleanup(_path: Path) -> None:
+            raise OSError("cleanup blocked")
+
+        monkeypatch.setattr(_store.shutil, "rmtree", fail_cleanup)
+        engine.remove_project(ws)
+        assert engine.projects() == ()
+        assert engine.restore_sessions().sessions == ()
+        assert not _store.project_meta_path(data / "projects", ws).exists()
+        visible = [p.name for p in (data / "projects").iterdir() if not p.name.startswith(".")]
+        assert session_id not in visible
 
 
 async def test_turn_queue_cancelling_local_command_resolves_future() -> None:

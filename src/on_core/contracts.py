@@ -128,7 +128,6 @@ class ToolName(StrEnum):
     MEMORY_WRITE = "memory_write"
     ASK_USER = "ask_user"
     CHECKLIST = "checklist"
-    SUBAGENT = "subagent"
     MANAGE_TASKS = "manage_tasks"
 
 
@@ -235,7 +234,6 @@ class SettingsCapabilitiesOutput:
     runtime_config: bool
     connections: bool
     permissions: bool
-    skills: bool
     mcp_servers: bool
     memories: bool
 
@@ -499,16 +497,6 @@ class MemoryUpdateInput:
 
 
 @dataclass(frozen=True, slots=True)
-class SkillInput:
-    """Input specification for saving one ``SKILL.md`` document."""
-
-    name: str
-    description: str
-    body: str
-    scope: SkillScope | str = SkillScope.USER
-
-
-@dataclass(frozen=True, slots=True)
 class McpServerInput:
     """Input specification for creating or updating one MCP server."""
 
@@ -560,4 +548,3 @@ class ConfirmRequest:
     reason: str = ""
     stage: str = ""
     rule_id: str = ""
-    path_args: tuple[str, ...] = ()

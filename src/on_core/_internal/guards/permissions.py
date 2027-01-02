@@ -2,24 +2,22 @@
 
 This is a cooperative guardrail for an educational harness — NOT a shell sandbox.
 Shell rules match command text only (bypassable via scripts, quoting, or other
-tools) and are meant to catch accidental destructive commands.
+tools) and are meant to catch accidental destructive commands. Path containment
+is owned by each tool implementation, not by the permission decision engine.
 
 Modes (``ApprovalMode``):
 - ``plan``: read-only; only ``READ`` tools are allowed (``WRITE`` and ``EXEC``
             tools are denied).
-- ``build``: requires an active OS shell sandbox; ``READ``, ``WRITE`` (file
-            writes remain restricted to the workspace; ``memory_write`` writes
-            only to its fixed project/user memory directories), enabled MCP
-            servers (``mcp_call``), and ``shell`` run automatically unless a
-            static ``permissions.json`` shell ``deny`` / ``confirm`` rule hits.
+- ``build``: requires an active OS shell sandbox; ``READ``, ``WRITE``, enabled
+            MCP servers (``mcp_call``), and ``shell`` run automatically unless
+            a static ``permissions.json`` shell ``deny`` / ``confirm`` rule hits.
 
 Decision pipeline (``decide_permission``):
 1. Feature gate   — ``requires_web`` tools denied when ``web_search_enabled`` is off.
 2. Read allow     — ``READ`` tools run freely in both modes.
 3. Mode gate      — ``plan`` denies all non-``READ`` tools.
 4. Sandbox gate   — without an active sandbox, non-``READ`` tools are denied.
-5. Workspace gate — file ``WRITE`` tools denied outside the workspace.
-6. Rules/default  — shell ``deny``/``confirm`` rules apply; otherwise allow
+5. Rules/default  — shell ``deny``/``confirm`` rules apply; otherwise allow
                     (unknown ``EXEC`` tools fail closed with ``confirm``).
 """
 
@@ -29,7 +27,6 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 
 from on_core.contracts import ToolName
 
@@ -92,7 +89,12 @@ class PermissionDecision:
 
 
 def default_permissions_config() -> dict[str, object]:
-    """Return the initial ``permissions.json`` payload seeded for new users."""
+    """Return the initial ``permissions.json`` payload seeded for new users.
+
+    For dev/demo: deliberately minimal asking — all ``git``/``gh`` commands
+    confirm, while ordinary local file operations rely on the shell sandbox's
+    workspace/temp write boundary instead of repeated prompts.
+    """
     return {
         "shell": {
             "deny": [
@@ -108,38 +110,21 @@ def default_permissions_config() -> dict[str, object]:
                 ":(){ :|:& };:",
             ],
             "confirm": [
-                # Unix / shell
-                "rm",
+                # Privilege escalation and remote script execution
                 "sudo",
                 "doas",
-                "chmod -R",
-                "chmod --recursive",
-                "chown -R",
-                "chown --recursive",
                 "curl * | sh",
                 "curl * | bash",
                 "curl * | zsh",
                 "wget * | sh",
                 "wget * | bash",
                 "wget * | zsh",
-                # Windows (cmd / PowerShell)
-                "rmdir /s",
-                "rd /s",
-                "del /s",
-                "Remove-Item * -Recurse*",
-                "diskpart",
                 "iwr * | iex",
                 "irm * | iex",
-                # Dev tools (all OSes)
-                "git reset --hard",
-                "git push * --force*",
-                "git push * -f",
-                "git clean * --force",
-                "git clean * -f",
-                "npm publish",
-                "cargo publish",
-                "terraform destroy",
-                "kubectl delete",
+                # System disk utility and VCS/GitHub operations
+                "diskpart",
+                "git",
+                "gh",
             ],
         }
     }
@@ -368,70 +353,8 @@ def default_shell_rules() -> tuple[ShellRule, ...]:
 
 
 # ---------------------------------------------------------------------------
-# Path and session-allow helpers
+# Session-allow helpers
 # ---------------------------------------------------------------------------
-
-
-def _resolve_absolute_path(raw: object) -> Path | None:
-    """Resolve one absolute path argument, returning ``None`` when invalid."""
-    if not isinstance(raw, str) or not raw or "\x00" in raw:
-        return None
-    try:
-        candidate = Path(raw)
-        if not candidate.is_absolute():
-            return None
-        return candidate.resolve()
-    except (OSError, RuntimeError, ValueError):
-        return None
-
-
-def _resolve_workspace_root(workspace: Path, *, resolved: bool) -> Path | None:
-    """Resolve the workspace root safely, returning ``None`` on OS/path error."""
-    if resolved:
-        return workspace
-    try:
-        return workspace.resolve()
-    except (OSError, RuntimeError, ValueError):
-        return None
-
-
-def _is_within_workspace(path: Path, workspace_root: Path) -> bool:
-    """Return True when resolved ``path`` lies inside ``workspace_root`` on disk.
-
-    Kept pure-``Path`` here because ``guards/permissions.py`` is forbidden from
-    importing ``primitives`` or ``os`` (enforced by ``test_architecture.py``).
-    """
-    if path.is_relative_to(workspace_root):
-        return True
-    try:
-        root_stat = workspace_root.stat()
-    except OSError:
-        return False
-    if not root_stat.st_ino:
-        return False
-    root_id = (root_stat.st_dev, root_stat.st_ino)
-    for candidate in (path, *path.parents):
-        try:
-            cand_stat = candidate.lstat()
-        except OSError:
-            continue
-        if (cand_stat.st_dev, cand_stat.st_ino) == root_id:
-            return True
-    return False
-
-
-def _tool_file_paths(
-    tool,
-    args: Mapping[str, object],
-) -> tuple[tuple[Path, ...] | None, str | None]:
-    """Resolve every declared ``tool.path_args`` entry; return ``(None, bad_arg)`` on failure."""
-    resolved: list[Path] = []
-    for arg_name in tool.path_args:
-        path = _resolve_absolute_path(args.get(arg_name))
-        if path is None:
-            return None, arg_name
-        resolved.append(path)
-    return tuple(resolved), None
 
 
 def _match_shell_rule(
@@ -451,7 +374,7 @@ def _match_shell_rule(
 
 
 # ---------------------------------------------------------------------------
-# 6-step decision engine
+# 5-step decision engine
 # ---------------------------------------------------------------------------
 
 
@@ -459,11 +382,9 @@ def decide_permission(
     tool,
     args: Mapping[str, object],
     *,
-    workspace: Path,
     mode: ApprovalMode,
     shell_rules: Sequence[ShellRule] = (),
     web_search_enabled: bool = True,
-    workspace_is_resolved: bool = False,
     sandbox_active: bool = True,
     sandbox_reason: str = "",
 ) -> PermissionDecision:
@@ -508,36 +429,7 @@ def decide_permission(
             stage=PermissionStage.SANDBOX_GATE,
         )
 
-    # Step 5: file write tools are workspace-only.
-    if tool.capability is ToolCapability.WRITE and tool.path_args:
-        file_paths, invalid_arg = _tool_file_paths(tool, args)
-        if file_paths is None:
-            return PermissionDecision(
-                ToolPermission.DENY,
-                f"target path '{invalid_arg}' is missing or invalid",
-                "workspace.invalid_target",
-                stage=PermissionStage.WORKSPACE_GATE,
-            )
-        workspace_root = _resolve_workspace_root(workspace, resolved=workspace_is_resolved)
-        if workspace_root is None:
-            return PermissionDecision(
-                ToolPermission.DENY,
-                "workspace path is invalid or unavailable",
-                "workspace.invalid_target",
-                stage=PermissionStage.WORKSPACE_GATE,
-            )
-        if not all(_is_within_workspace(path, workspace_root) for path in file_paths):
-            return PermissionDecision(
-                ToolPermission.DENY,
-                (
-                    f"tool '{tool.name}' may only write inside the workspace "
-                    f"({workspace_root}). Use shell if you must modify files outside."
-                ),
-                "workspace.outside",
-                stage=PermissionStage.WORKSPACE_GATE,
-            )
-
-    # Step 6: shell rules & build defaults.
+    # Step 5: shell rules & build defaults.
     if tool.name == ToolName.SHELL:
         raw_cmd = args.get("command")
         if not isinstance(raw_cmd, str) or not raw_cmd.strip():

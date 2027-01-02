@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 
-from ..actions.tools import PRIMARY_TOOLS, SUBAGENT_TOOLS, Tool
+from ..actions.tools import PRIMARY_TOOLS, Tool
 from .messages import estimate_tokens
 
 
@@ -47,9 +47,5 @@ def estimate_tool_schema_tokens(
 PRIMARY_TOOL_SCHEMAS: tuple[dict[str, object], ...] = tuple(
     build_tool_schemas(PRIMARY_TOOLS)
 )
-SUBAGENT_TOOL_SCHEMAS: tuple[dict[str, object], ...] = tuple(
-    build_tool_schemas(SUBAGENT_TOOLS)
-)
 
 PRIMARY_TOOL_SCHEMA_TOKENS: int = estimate_tool_schema_tokens(PRIMARY_TOOL_SCHEMAS)
-SUBAGENT_TOOL_SCHEMA_TOKENS: int = estimate_tool_schema_tokens(SUBAGENT_TOOL_SCHEMAS)

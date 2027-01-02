@@ -27,12 +27,11 @@ from .memory import MemoryPanel
 from .permissions import PermissionsPanel
 from .settings_kit import (
     band_bg,
-    form_field,
     panel_header,
     section_card,
     status_line,
     switch_row,
-    text_field,
+    use_status,
 )
 from .skills import SkillsPanel
 from .theme import (
@@ -49,7 +48,6 @@ from .theme import (
     segmented_button_style,
 )
 from .widgets import action_button
-from .widgets import empty_status as _no_status
 
 _NAV_GROUPS: tuple[
     tuple[str, tuple[tuple[SettingsPanel, str, ft.IconData], ...]], ...
@@ -287,10 +285,12 @@ def SettingsView(
     ft.use_effect(_sync_initial_panel, [initial_panel])
     show_work, set_show_work = ft.use_state(desktop.show_work)
     markdown, set_markdown = ft.use_state(desktop.markdown)
-    chat_status, set_chat_status = ft.use_state(_no_status)
-    context_status, set_context_status = ft.use_state(_no_status)
-    config_status, set_config_status = ft.use_state(_no_status)
-    skills_status, set_skills_status = ft.use_state(_no_status)
+    # Latest toggle values, updated synchronously so back-to-back switch events
+    # cannot persist a stale render-time value for the other option.
+    chat_options_ref = ft.use_ref({"show_work": show_work, "markdown": markdown})
+    context_status, set_context_status, _clear_context_status = use_status(reset_key=panel)
+    config_status, set_config_status, _clear_config_status = use_status(reset_key=panel)
+    skills_status, set_skills_status, _clear_skills_status = use_status(reset_key=panel)
 
     compact_max = max(1, int(compact_at_percent_max))
     initial_compact = min(
@@ -306,33 +306,31 @@ def SettingsView(
     field_map = fields.current or {}
     fields.current = field_map
 
-    preview_field = text_field(
-        palette,
-        "preview",
-        str(desktop.tool_result_preview_chars),
-        hint="500",
-        mono=True,
-    )
-    field_map.update(preview=preview_field)
-
-    def save_chat() -> None:
-        try:
-            preview = int((field_map["preview"].value or "").strip())
-        except ValueError:
-            set_chat_status(("Preview must be an integer", True))
-            return
-        if preview < 1:
-            set_chat_status(("Preview must be at least 1", True))
-            return
+    def set_show_work_option(value: bool) -> None:
+        options = dict(chat_options_ref.current or {})
+        options["show_work"] = value
+        chat_options_ref.current = options
+        set_show_work(value)
         on_chat_options(
             replace(
                 desktop,
-                show_work=show_work,
-                markdown=markdown,
-                tool_result_preview_chars=preview,
+                show_work=bool(options["show_work"]),
+                markdown=bool(options["markdown"]),
             )
         )
-        set_chat_status(("Saved", False))
+
+    def set_markdown_option(value: bool) -> None:
+        options = dict(chat_options_ref.current or {})
+        options["markdown"] = value
+        chat_options_ref.current = options
+        set_markdown(value)
+        on_chat_options(
+            replace(
+                desktop,
+                show_work=bool(options["show_work"]),
+                markdown=bool(options["markdown"]),
+            )
+        )
 
     def save_context() -> None:
         if not 1 <= compact_percent <= compact_max:
@@ -348,7 +346,7 @@ def SettingsView(
         except Exception as exc:  # noqa: BLE001 - surface persistence errors
             set_context_status((f"Save failed: {exc}", True))
             return
-        set_context_status(("Saved", False))
+        set_context_status(("Runtime settings saved", False))
 
     def compact_slider_changed(event: object) -> None:
         control = getattr(event, "control", None)
@@ -427,9 +425,6 @@ def SettingsView(
             on_click=lambda _e, v=value: set_compact_percent(v),
         )
 
-    def _chat_status_control() -> list[ft.Control]:
-        return [_status_text(palette, chat_status)] if chat_status[0] else []
-
     def _context_status_control() -> list[ft.Control]:
         return [_status_text(palette, context_status)] if context_status[0] else []
 
@@ -478,7 +473,7 @@ def SettingsView(
                 title="Expand internal work by default",
                 description="Show reasoning and tool activity.",
                 value=show_work,
-                on_change=lambda e: set_show_work(bool(e.control.value)),
+                on_change=lambda e: set_show_work_option(bool(e.control.value)),
             ),
             ft.Divider(height=1, thickness=1, color=palette.border),
             switch_row(
@@ -486,24 +481,7 @@ def SettingsView(
                 title="Render Markdown answers",
                 description="Format with headings, lists, and code.",
                 value=markdown,
-                on_change=lambda e: set_markdown(bool(e.control.value)),
-            ),
-            ft.Divider(height=1, thickness=1, color=palette.border),
-            form_field(
-                palette,
-                "Tool result preview",
-                ft.Row([ft.Container(width=150, content=preview_field)]),
-                hint="characters",
-                helper="Max characters shown per tool result.",
-            ),
-            ft.Row(
-                [
-                    ft.Container(expand=True),
-                    *_chat_status_control(),
-                    save_button("Save", save_chat),
-                ],
-                spacing=10,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                on_change=lambda e: set_markdown_option(bool(e.control.value)),
             ),
         ],
     )
@@ -534,15 +512,7 @@ def SettingsView(
                         expand=True,
                     ),
                     *(
-                        [
-                            ft.Text(
-                                config_status[0],
-                                size=palette.fs(11.5),
-                                weight=ft.FontWeight.W_500,
-                                color=palette.red if config_status[1] else palette.green,
-                                no_wrap=True,
-                            )
-                        ]
+                        [_status_text(palette, config_status)]
                         if config_status[0]
                         else []
                     ),

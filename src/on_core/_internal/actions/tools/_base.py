@@ -65,14 +65,13 @@ class SessionToolView:
     outputs_dir: Path
     apply_checklist: Callable[..., None]
     ask_user: Callable[[dict[str, object]], Awaitable[object]]
-    run_subagent: Callable[..., Awaitable[str]]
     session_id: str = ""
     mcp_manager: McpClientView | None = None
     memory_dir: Path | None = None
     # User-level skills dir: Path to include, or None to disable user skills
     # (project skills only).
     user_skills_dir: Path | None = None
-    # Session-owned background task registry (None in child subagent sessions).
+    # Session-owned background task registry.
     tasks: TaskRegistry | None = None
     # Optional hook invoked when a tool claims/cancels a task by id so any
     # queued automatic completion notification can be discarded immediately.
@@ -101,14 +100,10 @@ class Tool:
     requires_web: bool = False
     # Model-facing output cap applied by tool dispatch.
     max_output_chars: int = MAX_OUTPUT_CHARS
-    # Argument names that must be absolute paths (checked by validation & policy).
-    path_args: tuple[str, ...] = ()
     # Allowed execution modes (first element is the default). A single entry
     # fixes the mode without exposing a ``mode`` argument; multiple entries let
     # the model pass ``mode`` and are validated centrally by tool dispatch.
     modes: tuple[ToolMode, ...] = (ToolMode.SERIAL,)
-    # Whether child subagent sessions receive this tool automatically.
-    allow_in_subagent: bool = False
     # Optional extra validator called after generic schema checks and before
     # hooks/authorization; returns an error message or None.
     validate_args: Callable[[Mapping[str, object]], str | None] | None = None
@@ -126,15 +121,15 @@ def spill_file_path(outputs_dir: Path, token: str | None = None) -> Path:
 
 
 def absolute_path(path: str) -> Path:
-    """Return an absolute path; tools never join paths against a root.
+    """Validate and return an absolute path; tools never resolve against process cwd.
 
-    The session's pre_tool_use path policy validates declared path arguments
-    as-is before the tool runs. A relative value here means that step did not
-    run, so fail loudly instead of resolving against the process working
-    directory.
+    Path validation and containment belong to each tool implementation, so this
+    helper rejects non-string, NUL-containing, and relative inputs up front.
     """
     if not isinstance(path, str):
         raise ValueError("path must be a string")
+    if "\x00" in path:
+        raise ValueError("tool path must not contain null characters")
     target = Path(path)
     if not target.is_absolute():
         raise ValueError("tool path must be absolute")

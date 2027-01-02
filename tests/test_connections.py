@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from on_core import Engine, contracts
-from on_core._internal.loop.session_models import new_session_archive
 from on_core._internal.primitives import persistence as _persistence
 
 
@@ -77,7 +76,7 @@ async def test_connection_crud_duplicate_rejection_and_blank_key_preservation() 
         assert engine.config.default_connection == "renamed"
 
 
-async def test_session_connection_and_model_decoupling_busy_deferral_and_subagents(
+async def test_session_connection_and_model_decoupling_busy_deferral(
     tmp_path: Path,
 ) -> None:
     ws = tmp_path / "ws"
@@ -130,24 +129,13 @@ async def test_session_connection_and_model_decoupling_busy_deferral_and_subagen
         assert trial.snapshot().model == "eph-model-1b"
         assert trial.context_usage().context_window == 600_000
 
-        # Child subagents own an isolated snapshot of the active client binding.
-        child = trial._session_orchestrator.spawn_child(new_session_archive(ws))
-        try:
-            assert child.llm_client is not trial._session_orchestrator.llm_client
-            assert (
-                child.llm_client.connection
-                is trial._session_orchestrator.llm_client.connection
-            )
-            assert child.llm_client.name == "ephemeral-1"
-            assert child.llm_client.model == "eph-model-1b"
-            assert child.context_usage().window == 600_000
-        finally:
-            await child.close()
-        assert trial._session_orchestrator.llm_client.configured is True
-
         # Persisting session never leaks ephemeral secrets.
         engine.save_session(trial, metadata={"title": "Trial"})
-        session_file = _persistence.sessions_dir() / trial.session_id / "session.json"
+        from on_core._internal.loop import session_store as _store
+
+        session_file = _store.record_path(
+            _persistence.projects_dir(), ws, trial.session_id
+        )
         assert "eph-secret-1" not in session_file.read_text(encoding="utf-8")
 
         # Switching while busy updates snapshot immediately and rebinds after exit.
@@ -205,109 +193,6 @@ async def test_session_connection_and_model_decoupling_busy_deferral_and_subagen
         assert trial.snapshot().model == "override-m"
         assert trial.context_usage().context_window == 200_000
         await trial.close()
-
-
-async def test_child_session_isolated_from_config_changes_and_owns_client(
-    tmp_path: Path,
-) -> None:
-    ws = tmp_path / "ws"
-    ws.mkdir()
-
-    async with Engine() as engine:
-        engine.save_connection(
-            contracts.ConnectionInput(name="a", api_key="k-a", default_model="ma")
-        )
-        engine.save_connection(
-            contracts.ConnectionInput(name="b", api_key="k-b", default_model="mb")
-        )
-        engine.set_default_connection("b")
-
-        session = engine.create_session(ws)
-        session.set_connection("a")
-        runtime = session._session_orchestrator
-        child = runtime.spawn_child(new_session_archive(ws))
-        try:
-            assert runtime.llm_client.name == "a"
-            assert runtime.llm_client.model == "ma"
-            assert child.llm_client is not runtime.llm_client
-            assert child.llm_client.connection is runtime.llm_client.connection
-            assert child.llm_client.name == "a"
-            assert child.llm_client.model == "ma"
-
-            # An unrelated runtime setting change must not rebind either client.
-            engine.update_runtime_config(compact_at_percent=55)
-            assert runtime.llm_client.name == "a"
-            assert runtime.llm_client.model == "ma"
-            assert runtime.llm_client.configured is True
-            assert session.snapshot().connection_name == "a"
-            assert session.snapshot().model == "ma"
-            assert child.llm_client.name == "a"
-            assert child.llm_client.model == "ma"
-
-            # Connection edits/defaults never leak into the parent or child clients.
-            engine.save_connection(
-                contracts.ConnectionInput(name="c", api_key="k-c", default_model="mc")
-            )
-            engine.set_default_connection("b")
-            assert runtime.llm_client.name == "a"
-            assert runtime.llm_client.model == "ma"
-            assert child.llm_client.name == "a"
-            assert child.llm_client.model == "ma"
-
-            # Deleting the parent's pinned connection falls back only the parent;
-            # the child keeps its spawn-time snapshot until it closes.
-            engine.delete_connection("a")
-            assert runtime.llm_client.name == "b"
-            assert runtime.llm_client.model == "mb"
-            assert session.snapshot().connection_name == "b"
-            assert child.llm_client.name == "a"
-            assert child.llm_client.model == "ma"
-            assert child.llm_client.configured is True
-        finally:
-            await child.close()
-        # Closing the child closes only its own client.
-        assert runtime.llm_client.configured is True
-        assert runtime.llm_client.name == "b"
-        await session.close()
-
-
-async def test_child_session_does_not_disable_ephemeral_parent_on_config_change(
-    tmp_path: Path,
-) -> None:
-    ws = tmp_path / "ws"
-    ws.mkdir()
-
-    async with Engine() as engine:
-        session = engine.create_session(
-            ws,
-            connection=contracts.ConnectionInput(
-                name="ephemeral-1",
-                api_key="eph-secret",
-                default_model="ephemeral-model",
-            ),
-            model="override-model",
-        )
-        runtime = session._session_orchestrator
-        child = runtime.spawn_child(new_session_archive(ws))
-        try:
-            assert runtime.llm_client.name == "ephemeral-1"
-            assert runtime.llm_client.model == "override-model"
-            assert child.llm_client is not runtime.llm_client
-            assert child.llm_client.name == "ephemeral-1"
-            assert child.llm_client.model == "override-model"
-
-            engine.update_runtime_config(compact_at_percent=60)
-            assert runtime.llm_client.name == "ephemeral-1"
-            assert runtime.llm_client.model == "override-model"
-            assert runtime.model_configured is True
-            assert session.snapshot().connection_name == "ephemeral-1"
-            assert session.snapshot().model == "override-model"
-            assert child.llm_client.name == "ephemeral-1"
-            assert child.llm_client.model == "override-model"
-        finally:
-            await child.close()
-        assert runtime.model_configured is True
-        await session.close()
 
 
 async def test_session_persists_own_model_and_context_and_falls_back_on_delete(
@@ -644,7 +529,10 @@ def test_config_json_bom_corrupt_and_unparsed_entries_preserved(tmp_path: Path) 
         persistence.write_json(tmp_path / "strict.json", {"x": "\ud800"}, strict_utf8=True)
     proj = tmp_path / "proj"
     proj.mkdir()
-    assert persistence.normalize_project_path(f"  {proj}/  ") == str(proj.resolve())
+    normalized = persistence.normalize_project_path(f"  {proj}/  ")
+    assert normalized == str(proj.resolve())
+    assert persistence.normalize_project_path(normalized) == normalized
+    assert persistence.normalize_project_path(Path(f"  {proj}/  ")) == str(proj.resolve())
     with pytest.raises(ValueError, match="absolute"):
         persistence.normalize_project_path("relative/path")
 

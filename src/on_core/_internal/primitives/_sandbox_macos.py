@@ -20,16 +20,17 @@ _PROBE_TIMEOUT_S = 3.0
 _FIXED_SANDBOX_EXEC = Path("/usr/bin/sandbox-exec")
 _FIXED_TRUE = Path("/usr/bin/true")
 
-# Issue #158: ``(allow default)`` alone leaves IPC paths that let a sandboxed
-# process delegate work to unsandboxed host services. Deny the ones that turn
-# into writes or code execution outside the workspace:
-# - lsopen: LaunchServices ``open`` of an app bundle runs it unsandboxed.
+# Issue #158 IPC hardening, scoped to host services that normal development
+# does not need and that let a sandboxed process act outside the workspace:
+# - lsopen: LaunchServices ``open`` (URLs, files, app bundles) is denied so a
+#   sandboxed process cannot launch an app outside the sandbox.
 # - appleevent-send: scripting other apps (e.g. Terminal ``do script``).
 # - user-preference-write: cfprefsd writes ~/Library/Preferences on our behalf.
 # - job-creation: launchd job submission (launchd already refuses sandboxed
 #   callers; kept as defense in depth).
 # - signal: only processes in this same sandbox (the command and its children)
-#   may be signalled, so job control and ``terminate()`` keep working.
+#   may be signalled, so job control and ``terminate()`` keep working while
+#   host processes and other sandbox instances stay protected.
 _IPC_HARDENING: tuple[str, ...] = (
     "(deny lsopen)",
     "(deny appleevent-send)",

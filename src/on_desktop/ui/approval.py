@@ -8,14 +8,13 @@ makes the actual change readable without prefixes or a unified-diff hunk format.
 from __future__ import annotations
 
 import difflib
-from collections.abc import Sequence
 from pathlib import Path
 
 import flet as ft
 
 from on_core import contracts
 
-from ..formatting import format_tool_args, format_workspace
+from ..formatting import format_tool_args
 from ..state.transcript import CONTENT_TOOLS
 from .theme import MONO_FONT, Palette, mono_style
 
@@ -79,13 +78,6 @@ def _description(name: str, args: dict[str, object]) -> str:
     return f"Uses the {name} tool."
 
 
-def _resolve_workspace(workspace: Path) -> Path | None:
-    try:
-        return workspace.resolve()
-    except (OSError, RuntimeError, ValueError):
-        return None
-
-
 def _resolve(value: object, workspace: Path) -> Path | None:
     try:
         raw = str(value)
@@ -97,38 +89,6 @@ def _resolve(value: object, workspace: Path) -> Path | None:
         return path.resolve()
     except (OSError, RuntimeError, ValueError):
         return None
-
-
-def _path_warnings(
-    args: dict[str, object],
-    workspace: Path,
-    path_args: Sequence[str],
-) -> list[str]:
-    values = [value for key in path_args if (value := args.get(key))]
-    if not values:
-        return []
-    resolved_workspace = _resolve_workspace(workspace)
-    warnings: list[str] = []
-    for value in values:
-        resolved_path = (
-            _resolve(value, resolved_workspace)
-            if resolved_workspace is not None
-            else None
-        )
-        if resolved_workspace is None or resolved_path is None:
-            warning = (
-                "Could not verify whether target path is inside the workspace: "
-                f"{format_workspace(str(value))}"
-            )
-        elif not resolved_path.is_relative_to(resolved_workspace):
-            warning = (
-                f"Targets a path outside the workspace: {format_workspace(resolved_path)}"
-            )
-        else:
-            continue
-        if warning not in warnings:
-            warnings.append(warning)
-    return warnings
 
 
 def _exists_or_unreadable(path: Path | None) -> bool:
@@ -604,13 +564,9 @@ def approval_content(
     name: str,
     args: dict[str, object],
     workspace: Path,
-    *,
-    path_args: Sequence[str] = (),
 ) -> ft.Control:
     sections: list[ft.Control] = [_header(palette, name, args)]
 
-    for warning in _path_warnings(args, workspace, path_args):
-        sections.append(_warning(warning, palette.yellow, palette))
     if name == contracts.ToolName.MCP_CALL:
         sections.append(
             _warning(

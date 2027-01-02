@@ -452,116 +452,6 @@ async def test_mcp_form_rejects_invalid_json_structured_fields() -> None:
         assert saved == []
 
 
-def test_approval_content_handles_unresolvable_workspace_and_paths(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from on_desktop.ui.approval import approval_content
-    from on_desktop.ui.theme import build_palette
-
-    palette = build_palette("light")
-    ws = tmp_path / "ws"
-    ws.mkdir()
-    outside = tmp_path / "outside.txt"
-
-    # Normal path inside vs outside workspace.
-    inside_texts = _texts(
-        approval_content(
-            palette, "read", {"path": "inside.txt"}, ws, path_args=("path",)
-        )
-    )
-    assert not any("outside the workspace" in t for t in inside_texts)
-    assert not any("Could not verify" in t for t in inside_texts)
-
-    outside_texts = _texts(
-        approval_content(
-            palette, "read", {"path": str(outside)}, ws, path_args=("path",)
-        )
-    )
-    assert any("Targets a path outside the workspace:" in t for t in outside_texts)
-
-    # Arbitrary tool with custom path_args works without hardcoding tool names.
-    multi_texts = _texts(
-        approval_content(
-            palette,
-            "custom_copy",
-            {"src": "inside.txt", "dst": str(outside)},
-            ws,
-            path_args=("src", "dst"),
-        )
-    )
-    assert any("Targets a path outside the workspace:" in t for t in multi_texts)
-
-    # Target path fails resolution (NUL byte or OSError like symlink loop) -> fail-closed warning.
-    bad_target_texts = _texts(
-        approval_content(
-            palette,
-            "write",
-            {"path": "bad\x00path", "content": "hi"},
-            ws,
-            path_args=("path",),
-        )
-    )
-    assert any(
-        "Could not verify whether target path is inside the workspace:" in t
-        for t in bad_target_texts
-    )
-
-    real_resolve = Path.resolve
-
-    def target_oserror_resolve(self: Path, strict: bool = False) -> Path:
-        if self.name == "eloop.txt":
-            raise OSError("symlink loop")
-        return real_resolve(self, strict=strict)
-
-    monkeypatch.setattr(Path, "resolve", target_oserror_resolve)
-    eloop_texts = _texts(
-        approval_content(
-            palette,
-            "read",
-            {"path": "eloop.txt"},
-            ws,
-            path_args=("path",),
-        )
-    )
-    assert any(
-        "Could not verify whether target path is inside the workspace:" in t
-        for t in eloop_texts
-    )
-
-    # Workspace resolve() raises OSError (unmounted volume / revoked parent perm).
-    def broken_resolve(self: Path, strict: bool = False) -> Path:
-        if self == ws or str(self).startswith(str(ws)):
-            raise OSError("workspace unavailable")
-        return real_resolve(self, strict=strict)
-
-    monkeypatch.setattr(Path, "resolve", broken_resolve)
-
-    for tool_name, tool_args in (
-        ("read", {"path": "notes.txt"}),
-        ("write", {"path": "notes.txt", "content": "hello"}),
-        ("edit", {"path": "notes.txt", "oldString": "a", "newString": "b"}),
-        ("glob", {"path": ".", "pattern": "*.py"}),
-        ("grep", {"path": ".", "pattern": "foo"}),
-    ):
-        texts = _texts(
-            approval_content(
-                palette, tool_name, tool_args, ws, path_args=("path",)
-            )
-        )
-        assert any(
-            "Could not verify whether target path is inside the workspace:" in t
-            for t in texts
-        ), f"expected unverified warning for {tool_name}"
-
-    # Non-path tools (e.g. shell) should also build cleanly without bogus path warnings.
-    shell_texts = _texts(
-        approval_content(palette, "shell", {"command": "ls"}, ws)
-    )
-    assert any("sandboxed shell" in t for t in shell_texts)
-    assert not any("Could not verify" in t for t in shell_texts)
-
-
 def test_approval_write_diff_handles_exists_oserror(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -644,6 +534,21 @@ def test_markdown_links_never_auto_follow_and_route_to_callback() -> None:
     no_callback = _markdown_control("[docs](https://example.com)", palette)
     assert no_callback.auto_follow_links is False
     assert no_callback.on_tap_link is None
+
+
+def test_flet_theme_uses_palette_text_color_for_desktop_markdown() -> None:
+    """Desktop Markdown code blocks inherit this default text color."""
+    from on_desktop.ui.theme import build_flet_theme, build_palette
+
+    for brightness in ("light", "dark"):
+        palette = build_palette(brightness)
+        theme = build_flet_theme(palette)
+        assert theme.text_theme is not None
+        assert theme.text_theme.body_medium is not None
+        assert theme.text_theme.body_medium.color == palette.text
+        assert theme.primary_text_theme is not None
+        assert theme.primary_text_theme.body_medium is not None
+        assert theme.primary_text_theme.body_medium.color == palette.text
 
 
 def test_workspace_confirm_dialog_renders_modify_warning_and_actions() -> None:

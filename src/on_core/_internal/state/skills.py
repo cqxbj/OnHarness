@@ -5,8 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
-import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,14 +19,12 @@ from ..primitives.confined_fs import (
     FileTooLargeError,
     PinnedRoot,
     RootInput,
-    RootRef,
     SymlinkPathError,
     is_symlink_or_reparse,
     read_confined_bytes,
     resolve_confined_dir,
     verify_pinned_root,
 )
-from ..primitives.persistence import write_text as _write_text
 
 SKILL_FILENAME = "SKILL.md"
 SKILL_SCOPE_USER = SkillScope.USER
@@ -163,20 +160,6 @@ def _check_skill_name(name: str) -> None:
         )
     if name.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES:
         raise ValueError(f"skill name '{name}' is a reserved device name on Windows")
-
-
-def validate_skill_name(value: object) -> str:
-    """Validate a skill identifier and return its stripped string form."""
-    if not isinstance(value, str):
-        raise ValueError("skill name must be a string")
-    name = value.strip()
-    if not name:
-        raise ValueError(
-            "skill name must be 1-64 characters using letters, numbers, '.', '_' or '-'"
-            " and must not end with '.'"
-        )
-    _check_skill_name(name)
-    return name
 
 
 def validate_skill_fields(fields: dict[str, str], body: str, directory: Path) -> None:
@@ -356,10 +339,6 @@ def read_bundled_file(
 logger = logging.getLogger(__name__)
 
 
-_SAVE_FIELDS = frozenset({"name", "description", "body", "scope"})
-_SCOPES = (SKILL_SCOPE_USER, SKILL_SCOPE_PROJECT)
-
-
 def _normalize_workspace(workspace: object, *, require_absolute: bool = True) -> Path | None:
     if workspace is None:
         return None
@@ -383,31 +362,6 @@ def _normalize_workspace(workspace: object, *, require_absolute: bool = True) ->
         return path.resolve()
     except OSError:
         return path
-
-
-def _parse_scope(value: object) -> SkillScope:
-    if not isinstance(value, str):
-        raise ValueError("scope must be 'user' or 'project'")
-    scope = value.strip().lower()
-    if scope not in _SCOPES:
-        raise ValueError("scope must be 'user' or 'project'")
-    return SkillScope(scope)
-
-
-def _required_text(value: object, field: str) -> str:
-    if not isinstance(value, str):
-        raise ValueError(f"{field} must be a string")
-    if field == "description":
-        text = " ".join(value.split())
-        if any(ord(char) < 32 or ord(char) == 127 for char in text):
-            raise ValueError(f"{field} must not contain control characters")
-    else:
-        text = value.strip()
-        if any((ord(char) < 32 and char not in "\n\r\t") or ord(char) == 127 for char in text):
-            raise ValueError(f"{field} must not contain control characters")
-    if not text:
-        raise ValueError(f"{field} must not be empty")
-    return text
 
 
 def _resolve_directory(directory: Path | None | object) -> Path | None:
@@ -473,11 +427,6 @@ def _filesystem_entry_name(entries: Sequence[Path], candidate: Path) -> str:
         if os.path.samestat(entry_stat, candidate_stat):
             return entry.name
     return ""
-
-
-def _collision_error(name: str, existing: str) -> ValueError:
-    detail = f"existing skill '{existing}'" if existing else "an existing entry"
-    return ValueError(f"skill name '{name}' collides with {detail} on this filesystem")
 
 
 def entries(
@@ -583,61 +532,6 @@ def reload_skills(
     return tuple(warnings)
 
 
-def save_skill(
-    spec: Mapping[str, object],
-    *,
-    workspace: RootInput | None = None,
-    directory: Path | None | object = DEFAULT_USER_SKILLS_DIR,
-) -> SkillInternal:
-    """Create or update one skill's SKILL.md in the chosen scope."""
-    if not isinstance(spec, Mapping):
-        raise ValueError("skill spec must be a mapping")
-    unsupported = sorted({str(key) for key in spec if key not in _SAVE_FIELDS})
-    if unsupported:
-        raise ValueError("unsupported skill field(s): " + ", ".join(unsupported))
-    if "name" not in spec:
-        raise ValueError("skill name is required")
-    name = validate_skill_name(spec["name"])
-    if "description" not in spec:
-        raise ValueError("description is required")
-    description = _required_text(spec["description"], "description")
-    if "body" not in spec:
-        raise ValueError("body is required")
-    body = _required_text(spec["body"], "body")
-    scope = _parse_scope(spec.get("scope", SKILL_SCOPE_USER))
-    workspace_path = _normalize_workspace(workspace)
-    root = _skill_root_for(scope, workspace_path, directory=directory)
-    skill_dir, collision = _find_skill_directory(root, name)
-    if collision is not None:
-        raise _collision_error(name, collision)
-    if skill_dir is None:
-        skill_dir = root / name
-    if is_symlink_or_reparse(skill_dir):
-        raise SymlinkPathError("skill directory must not be a symlink")
-    if skill_dir.exists() and not skill_dir.is_dir():
-        raise ValueError(f"skill path is not a directory: {name}")
-    skill_file = skill_dir / SKILL_FILENAME
-    if is_symlink_or_reparse(skill_file):
-        raise SymlinkPathError("SKILL.md must not be a symlink")
-    frontmatter = yaml.safe_dump(
-        {"name": name, "description": description}, allow_unicode=True, sort_keys=False
-    ).strip()
-    document = f"---\n{frontmatter}\n---\n\n{body}\n"
-    skill_body_from_markdown(document, skill_dir)
-    if scope == SKILL_SCOPE_PROJECT and workspace_path is not None:
-        confined_root: RootRef = (
-            workspace if isinstance(workspace, PinnedRoot) else workspace_path
-        )
-    else:
-        root.mkdir(parents=True, exist_ok=True)
-        confined_root = root
-    try:
-        _write_text(skill_file, document, confined_root=confined_root)
-    except PermissionError as exc:
-        raise ValueError(str(exc)) from exc
-    return SkillInternal(name, description, scope)
-
-
 def _read_skill_md(root: Path, skill_file: Path) -> str | None:
     """Read ``SKILL.md`` strictly inside ``root``; return ``None`` if absent.
 
@@ -658,75 +552,3 @@ def _read_skill_md(root: Path, skill_file: Path) -> str | None:
     except PermissionError as exc:
         raise ValueError(str(exc)) from exc
     return data.decode("utf-8")
-
-
-def delete_skill(
-    name: str,
-    *,
-    scope: str = SKILL_SCOPE_USER,
-    workspace: RootInput | None = None,
-    directory: Path | None | object = DEFAULT_USER_SKILLS_DIR,
-) -> SkillInternal:
-    """Delete one skill directory and return its best-effort metadata."""
-    normalized_name = validate_skill_name(name)
-    normalized_scope = _parse_scope(scope)
-    workspace_path = _normalize_workspace(workspace)
-    root = _skill_root_for(normalized_scope, workspace_path, directory=directory)
-    skill_dir, collision = _find_skill_directory(root, normalized_name)
-    if collision is not None:
-        raise _collision_error(normalized_name, collision)
-    if (
-        skill_dir is None
-        or is_symlink_or_reparse(skill_dir)
-        or not skill_dir.is_dir()
-    ):
-        raise ValueError(f"unknown skill '{normalized_name}'")
-    skill_file = skill_dir / SKILL_FILENAME
-    if is_symlink_or_reparse(skill_file):
-        raise SymlinkPathError("SKILL.md must not be a symlink")
-    if not skill_file.is_file():
-        raise ValueError(f"unknown skill '{normalized_name}'")
-    description = ""
-    try:
-        text = _read_skill_md(root, skill_file)
-        if text is not None:
-            fields, _body, _line = split_frontmatter(text)
-            description = " ".join(fields.get("description", "").split())
-    except SymlinkPathError:
-        raise
-    except (OSError, UnicodeError, ValueError):
-        pass
-    try:
-        shutil.rmtree(skill_dir)
-    except OSError as exc:
-        raise ValueError(f"could not delete skill '{normalized_name}': {exc}") from exc
-    return SkillInternal(normalized_name, description, normalized_scope)
-
-
-def _skill_root_for(
-    scope: str,
-    workspace: RootInput | None,
-    *,
-    directory: Path | None | object = DEFAULT_USER_SKILLS_DIR,
-) -> Path:
-    resolved_dir = _resolve_directory(directory)
-    if scope == SKILL_SCOPE_USER:
-        if resolved_dir is None:
-            raise RuntimeError("User skills directory is not configured")
-        user_root = resolved_dir.expanduser()
-        if is_symlink_or_reparse(user_root):
-            raise SymlinkPathError("user skills directory must not be a symlink")
-        return user_root
-    workspace_path = _normalize_workspace(workspace)
-    if workspace_path is None:
-        raise ValueError("workspace is required for project skills")
-    project_root = resolve_confined_dir(
-        workspace_path,
-        PROJECT_SKILLS_PATH,
-        allow_internal_symlinks=False,
-    )
-    if project_root is not None:
-        return project_root
-    raise SymlinkPathError(
-        "project skills directory must stay inside the workspace and must not contain symlinks"
-    )

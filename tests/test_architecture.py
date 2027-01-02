@@ -46,7 +46,6 @@ def test_required_layers_and_single_file_modules_exist() -> None:
         "state/constants.py",
         "state/config.py",
         "state/memory.py",
-        "state/projects.py",
         "state/skills.py",
         "state/checklist.py",
         "actions/mcp.py",
@@ -70,7 +69,6 @@ def test_required_layers_and_single_file_modules_exist() -> None:
         "loop/queue.py",
         "loop/turn.py",
         "loop/tool_dispatch.py",
-        "loop/subagent.py",
         "loop/session_models.py",
         "loop/session_store.py",
         "loop/session_bridge.py",
@@ -231,11 +229,3 @@ def test_tool_packages_and_exec_allowlist() -> None:
 
     exec_tools = {tool.name for tool in PRIMARY_TOOLS if tool.capability is ToolCapability.EXEC}
     assert exec_tools == {"shell", "mcp_call"}
-
-
-def test_subagent_tools_are_read_only() -> None:
-    from on_core._internal.actions.tools import SUBAGENT_TOOLS
-    from on_core._internal.state.types import ToolCapability
-
-    for tool in SUBAGENT_TOOLS:
-        assert tool.capability is ToolCapability.READ, f"subagent tool {tool.name} must be READ"

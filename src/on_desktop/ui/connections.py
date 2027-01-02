@@ -27,6 +27,7 @@ from .settings_kit import (
     panel_header,
     subtle_tag,
     text_field,
+    use_status,
 )
 from .theme import (
     DISPLAY_FONT,
@@ -37,7 +38,6 @@ from .theme import (
 )
 from .widgets import (
     action_button,
-    empty_status,
     icon_action_button,
     pill_tabs,
     provider_badge,
@@ -449,7 +449,7 @@ def ConnectionsPanel(
     if default_provider not in preset_by_provider:
         default_provider = first_provider
 
-    status, set_status = ft.use_state(empty_status)
+    status, set_status, clear_status = use_status()
 
     if not preset_list:
         return ft.Container(

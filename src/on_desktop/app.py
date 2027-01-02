@@ -13,14 +13,13 @@ from pathlib import Path
 
 import flet as ft
 
-from on_core import Engine
+from on_core import Engine, contracts
 
 from .config import (
     DESKTOP_CONFIG_NAME,
+    TOOL_RESULT_PREVIEW_CHARS,
     DesktopConfig,
-    extract_legacy_projects,
     load_desktop_config,
-    save_desktop_config,
 )
 from .host import DesktopHost, configure_window
 from .restore import load_restored
@@ -242,7 +241,7 @@ def App(host: DesktopHost):
             key=f"transcript-{ui.active_session_id}",  # pyright: ignore[reportCallIssue]
             content_width=content_width,
             markdown=desktop.markdown,
-            preview_chars=desktop.tool_result_preview_chars,
+            preview_chars=TOOL_RESULT_PREVIEW_CHARS,
             workspace_name=ui.workspace_name,
             has_projects=bool(ui.projects),
             on_prompt=host.fill_composer,
@@ -407,8 +406,54 @@ def App(host: DesktopHost):
     )
 
 
+# App-level singleton: one Engine per running desktop process. Engine is
+# terminal after shutdown(), so a later page/startup gets a fresh instance.
+_runtime_engine: Engine | None = None
+_runtime_host: DesktopHost | None = None
+
+
+def _get_runtime_engine() -> Engine:
+    global _runtime_engine
+    if (
+        _runtime_engine is None
+        or _runtime_engine.status().state == contracts.EngineState.TERMINATED
+    ):
+        _runtime_engine = Engine()
+    return _runtime_engine
+
+
+async def _restart_runtime_engine(engine: Engine) -> Engine:
+    """Release a previous page's host and return a clean engine for a new page.
+
+    A live session is bound to the handlers of the page that started it, so a
+    second page registration (for example a client reconnect) cannot reuse the
+    previous engine's started sessions. Shut the old host down so sessions are
+    saved, then build a fresh engine over the same data directory; the new page
+    restores sessions from disk.
+    """
+    global _runtime_engine, _runtime_host
+    previous_host = _runtime_host
+    _runtime_host = None
+    if previous_host is not None:
+        try:
+            await previous_host.shutdown()
+        except BaseException:  # noqa: BLE001 - the new page must still start
+            pass
+    state = engine.status().state
+    if state != contracts.EngineState.RUNNING and previous_host is None:
+        return engine
+    if state == contracts.EngineState.RUNNING:
+        try:
+            await engine.shutdown()
+        except BaseException:  # noqa: BLE001 - best-effort release
+            pass
+    replacement = Engine(engine.config_dir)
+    _runtime_engine = replacement
+    return replacement
+
+
 def _prepare_runtime() -> tuple[Engine, Path, DesktopConfig]:
-    engine = Engine()
+    engine = _get_runtime_engine()
     desktop_path = Path(engine.config_dir) / DESKTOP_CONFIG_NAME
     desktop_config = load_desktop_config(desktop_path)
     return engine, desktop_path, desktop_config
@@ -421,6 +466,7 @@ async def _startup(
     desktop_config: DesktopConfig,
 ) -> None:
     """Start the engine, restore stable sessions, and mount/render the host."""
+    global _runtime_host
     # Restore the last stable sessions on startup (and on a page
     # reconnect); the host opens a fresh conversation when nothing is
     # restorable. Restore policy lives in .restore, lifecycle in .host.
@@ -430,20 +476,6 @@ async def _startup(
     # so the home directory never becomes a silent Build-mode workspace.
     startup_warnings = list(await engine.start(include_sandbox_warning=False))
     restored, warnings = await load_restored(engine)
-    legacy_projects = extract_legacy_projects(desktop_path)
-    if legacy_projects is not None:
-        migrated_ok = True
-        for legacy_path in legacy_projects:
-            try:
-                engine.add_project(legacy_path)
-            except (OSError, ValueError) as exc:
-                migrated_ok = False
-                warnings.append(f"Could not migrate project {legacy_path}: {exc}")
-        if migrated_ok:
-            try:
-                save_desktop_config(desktop_path, desktop_config)
-            except OSError as exc:
-                warnings.append(f"Could not update desktop settings after migration: {exc}")
     warnings = [*startup_warnings, *warnings]
     host = DesktopHost(
         page,
@@ -455,6 +487,7 @@ async def _startup(
     )
     await host.mount()
     page.render(App, host=host)
+    _runtime_host = host
 
 
 async def _shutdown_failed_startup(page: ft.Page, engine: Engine) -> None:
@@ -484,6 +517,10 @@ def main() -> None:
 
     async def app_main(page: ft.Page) -> None:
         engine, desktop_path, desktop_config = boot_state.pop(id(page), None) or _prepare_runtime()
+        had_host = _runtime_host is not None
+        engine = await _restart_runtime_engine(engine)
+        if had_host:
+            desktop_config = load_desktop_config(desktop_path)
         try:
             await _startup(page, engine, desktop_path, desktop_config)
         except BaseException:
