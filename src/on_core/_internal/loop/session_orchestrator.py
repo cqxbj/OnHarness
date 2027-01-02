@@ -57,6 +57,7 @@ from ..input.tool_schemas import (
 )
 from ..model.llm import LLMClient
 from ..primitives.confined_fs import RootRef, pin_directory
+from ..primitives.persistence import normalize_project_path
 from ..primitives.sandbox import sandbox_status
 from ..primitives.shell_env import shell_environment
 from ..primitives.tasks import TaskRegistry, TaskResult, TaskSnapshot
@@ -173,7 +174,11 @@ class SessionOrchestrator:
     def _init_identity(self, state: SessionArchive) -> None:
         """Bind identity, derived session paths, and shared env references."""
         self.session_id = state.session_id
-        self.workspace = Path(state.workspace).resolve()
+        # Canonicalize like the project store so session snapshots, project
+        # metadata, and remove/delete matching agree on case-insensitive hosts.
+        self.workspace = Path(
+            normalize_project_path(Path(state.workspace).expanduser().resolve())
+        )
         self._workspace_root: RootRef = pin_directory(self.workspace) or self.workspace
         self.outputs_dir = store.outputs_dir(
             self._env.paths.projects_dir,

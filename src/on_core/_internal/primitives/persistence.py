@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -151,8 +152,63 @@ class DataPaths:
 _SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
 
 
+def _fold_component(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _canonical_existing_components(path: Path) -> Path:
+    """Replace existing path components with their on-disk names.
+
+    On case-insensitive filesystems (macOS/Windows) differently-cased spellings
+    reach the same directory; matching against directory entries (verified with
+    ``os.path.samefile``) maps every spelling to one canonical path. On
+    case-sensitive filesystems a differently-cased name that does not exist is
+    never rewritten, so distinct directories stay distinct.
+    """
+    parts = path.parts
+    if not parts:
+        return path
+    canonical = Path(parts[0])
+    index = 1
+    while index < len(parts):
+        part = parts[index]
+        target = _fold_component(part)
+        actual: str | None = None
+        folded: list[str] = []
+        try:
+            with os.scandir(canonical) as iterator:
+                for entry in iterator:
+                    if entry.name == part:
+                        actual = entry.name
+                        break
+                    if _fold_component(entry.name) == target:
+                        folded.append(entry.name)
+        except OSError:
+            break
+        if actual is None:
+            for candidate in folded:
+                try:
+                    if os.path.samefile(canonical / part, canonical / candidate):
+                        actual = candidate
+                        break
+                except OSError:
+                    continue
+        if actual is None:
+            break
+        canonical = canonical / actual
+        index += 1
+    if index < len(parts):
+        canonical = canonical.joinpath(*parts[index:])
+    return canonical
+
+
 def normalize_project_path(value: object) -> str:
-    """Return a canonical absolute project path string; reject empty/relative values."""
+    """Return a canonical absolute project path string; reject empty/relative values.
+
+    Existing path components are canonicalized to their on-disk spelling so
+    case-insensitive filesystem aliases (for example ``MyApp`` and ``myapp``)
+    produce one project id and one stored path.
+    """
     if isinstance(value, Path):
         raw = str(value)
     elif isinstance(value, str):
@@ -166,9 +222,13 @@ def normalize_project_path(value: object) -> str:
     if not path.is_absolute():
         raise ValueError("project must be an absolute path")
     try:
-        return str(path.resolve())
+        resolved = path.resolve()
     except OSError:
         return str(path)
+    try:
+        return str(_canonical_existing_components(resolved))
+    except OSError:
+        return str(resolved)
 
 
 def sanitize_utf8_text(text: str) -> str:

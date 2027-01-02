@@ -529,7 +529,9 @@ def test_config_json_bom_corrupt_and_unparsed_entries_preserved(tmp_path: Path) 
         persistence.write_json(tmp_path / "strict.json", {"x": "\ud800"}, strict_utf8=True)
     proj = tmp_path / "proj"
     proj.mkdir()
-    assert persistence.normalize_project_path(f"  {proj}/  ") == str(proj.resolve())
+    normalized = persistence.normalize_project_path(f"  {proj}/  ")
+    assert normalized == str(proj.resolve())
+    assert persistence.normalize_project_path(normalized) == normalized
     assert persistence.normalize_project_path(Path(f"  {proj}/  ")) == str(proj.resolve())
     with pytest.raises(ValueError, match="absolute"):
         persistence.normalize_project_path("relative/path")

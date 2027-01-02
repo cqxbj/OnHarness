@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from on_core import Engine
 from on_core._internal.loop import session_store as store
+from on_core._internal.primitives import persistence as persistence_mod
 
 
 def _archive(token: str = "hello") -> dict[str, object]:
@@ -94,6 +97,232 @@ def test_project_id_matches_equivalent_workspace_paths(tmp_path: Path) -> None:
     assert store.project_id(ws) == store.project_id(f"{ws}/")
     assert store.project_id(sub / "..") == store.project_id(canonical)
     assert store.project_id(f"{sub}/../") == store.project_id(canonical)
+
+
+def _case_alias(path: Path) -> Path:
+    swapped = path.name.swapcase()
+    assert swapped != path.name
+    return path.with_name(swapped)
+
+
+def _same_directory(left: Path, right: Path) -> bool:
+    try:
+        return os.path.samefile(left, right)
+    except OSError:
+        return False
+
+
+def _case_insensitive_os() -> SimpleNamespace:
+    return SimpleNamespace(
+        path=SimpleNamespace(samefile=lambda _left, _right: True),
+        scandir=os.scandir,
+    )
+
+
+def test_normalize_project_path_canonicalizes_on_disk_case(tmp_path: Path) -> None:
+    mixed = tmp_path / "MyApp"
+    mixed.mkdir()
+    sub = mixed / "SubDir"
+    sub.mkdir()
+    alias = _case_alias(mixed)
+    canonical = str(mixed.resolve())
+    normalized = persistence_mod.normalize_project_path(mixed)
+    assert normalized == canonical
+    assert persistence_mod.normalize_project_path(normalized) == normalized
+
+    if _same_directory(mixed, alias):
+        assert persistence_mod.normalize_project_path(alias) == canonical
+        assert persistence_mod.normalize_project_path(alias / "subdir") == str(sub.resolve())
+        assert persistence_mod.normalize_project_path(alias / "NewDir") == str(
+            mixed.resolve() / "NewDir"
+        )
+    else:
+        assert persistence_mod.normalize_project_path(alias) == str(alias.resolve())
+        assert persistence_mod.normalize_project_path(alias / "NewDir") == str(
+            alias.resolve() / "NewDir"
+        )
+
+
+def test_normalize_project_path_simulates_case_insensitive_fs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise the folded-name + samefile branch on Linux/any filesystem."""
+    mixed = tmp_path / "MyApp"
+    mixed.mkdir()
+    sub = mixed / "SubDir"
+    sub.mkdir()
+    monkeypatch.setattr(persistence_mod, "os", _case_insensitive_os())
+
+    alias = tmp_path / "myapp"
+    assert persistence_mod.normalize_project_path(alias) == str(mixed.resolve())
+    assert persistence_mod.normalize_project_path(alias / "subdir") == str(sub.resolve())
+    assert persistence_mod.normalize_project_path(alias / "NewDir") == str(
+        mixed.resolve() / "NewDir"
+    )
+
+
+def test_normalize_project_path_samefile_rejection_keeps_spelling(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mixed = tmp_path / "MyApp"
+    mixed.mkdir()
+    alias = _case_alias(mixed)
+
+    def reject(_left: object, _right: object) -> bool:
+        raise OSError("samefile unavailable")
+
+    fake_os = SimpleNamespace(
+        path=SimpleNamespace(samefile=reject),
+        scandir=os.scandir,
+    )
+    monkeypatch.setattr(persistence_mod, "os", fake_os)
+    assert persistence_mod.normalize_project_path(alias) == str(alias.resolve())
+
+
+def test_normalize_project_path_scandir_failure_falls_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mixed = tmp_path / "MyApp"
+    mixed.mkdir()
+
+    def deny(_path: object) -> object:
+        raise PermissionError("denied")
+
+    fake_os = SimpleNamespace(path=os.path, scandir=deny)
+    monkeypatch.setattr(persistence_mod, "os", fake_os)
+    assert persistence_mod.normalize_project_path(mixed) == str(mixed.resolve())
+
+
+def test_normalize_project_path_missing_and_surrogate_paths(tmp_path: Path) -> None:
+    missing = tmp_path / "MissingCase" / "Child"
+    normalized = persistence_mod.normalize_project_path(missing)
+    assert normalized == str(missing.resolve())
+    assert persistence_mod.normalize_project_path(normalized) == normalized
+
+    if sys.platform != "win32":
+        weird = str(tmp_path / "bad-\udcff-dir")
+        weird_normalized = persistence_mod.normalize_project_path(weird)
+        assert weird_normalized == str(Path(weird).resolve())
+        assert persistence_mod.normalize_project_path(weird_normalized) == weird_normalized
+
+
+def test_normalize_project_path_symlink_case_alias(tmp_path: Path) -> None:
+    mixed = tmp_path / "MyApp"
+    mixed.mkdir()
+    alias = _case_alias(mixed)
+    target = alias if _same_directory(mixed, alias) else mixed
+    link = tmp_path / "Link"
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable on this platform")
+    assert persistence_mod.normalize_project_path(link) == persistence_mod.normalize_project_path(
+        mixed
+    )
+
+
+def test_normalize_project_path_unicode_normalization_alias(tmp_path: Path) -> None:
+    composed = tmp_path / "Caf\u00e9"
+    decomposed = tmp_path / "Cafe\u0301"
+    composed.mkdir()
+    if _same_directory(composed, decomposed):
+        assert persistence_mod.normalize_project_path(
+            decomposed
+        ) == persistence_mod.normalize_project_path(composed)
+    else:
+        assert persistence_mod.normalize_project_path(decomposed) == str(decomposed.resolve())
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux filesystems are case-sensitive")
+def test_normalize_project_path_linux_keeps_distinct_case_dirs(tmp_path: Path) -> None:
+    upper = tmp_path / "App"
+    lower = tmp_path / "app"
+    upper.mkdir()
+    if _same_directory(upper, lower):
+        pytest.skip("filesystem is case-insensitive")
+    lower.mkdir()
+    assert store.project_id(upper) != store.project_id(lower)
+    assert persistence_mod.normalize_project_path(upper) == str(upper.resolve())
+    assert persistence_mod.normalize_project_path(lower) == str(lower.resolve())
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows path semantics")
+def test_normalize_project_path_windows_drive_and_case_alias(tmp_path: Path) -> None:
+    mixed = tmp_path / "MyApp"
+    mixed.mkdir()
+    assert Path(persistence_mod.normalize_project_path(mixed)).drive
+    alias = _case_alias(mixed)
+    resolved = str(mixed.resolve())
+    if _same_directory(mixed, alias):
+        assert persistence_mod.normalize_project_path(alias) == resolved
+        assert persistence_mod.normalize_project_path(alias / "NewDir") == str(
+            mixed.resolve() / "NewDir"
+        )
+    else:
+        assert persistence_mod.normalize_project_path(alias) == str(alias.resolve())
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS default APFS is case-insensitive")
+def test_normalize_project_path_macos_default_volume_case_alias(tmp_path: Path) -> None:
+    mixed = tmp_path / "MyApp"
+    mixed.mkdir()
+    alias = _case_alias(mixed)
+    if not _same_directory(mixed, alias):
+        pytest.skip("volume is case-sensitive")
+    assert store.project_id(alias) == store.project_id(mixed)
+    assert persistence_mod.normalize_project_path(alias / "Nested") == str(
+        mixed.resolve() / "Nested"
+    )
+
+
+def test_project_id_canonicalizes_on_disk_path_case(tmp_path: Path) -> None:
+    mixed = tmp_path / "MyApp"
+    mixed.mkdir()
+    alias = _case_alias(mixed)
+
+    if _same_directory(mixed, alias):
+        # Case-insensitive filesystem: every spelling maps to one project id,
+        # including not-yet-created children under an existing mixed-case dir.
+        assert store.project_id(alias) == store.project_id(mixed)
+        assert store.project_id(alias / "newdir") == store.project_id(mixed / "newdir")
+        root = tmp_path / "projects"
+        record = store.add_project(root, mixed)
+        assert store.add_project(root, alias) == record
+        store.save(root, "a" * 32, alias, _archive())
+        loaded = store.load_projects(root)
+        assert [item.path for item in loaded] == [record.path]
+        assert [entry.id for entry in loaded[0].sessions] == ["a" * 32]
+    else:
+        # Case-sensitive filesystem: differently-cased directories stay distinct.
+        alias.mkdir()
+        assert store.project_id(alias) != store.project_id(mixed)
+
+
+async def test_engine_canonicalizes_workspace_case_for_sessions_and_store(
+    tmp_path: Path,
+) -> None:
+    mixed = tmp_path / "MyApp"
+    mixed.mkdir()
+    alias = _case_alias(mixed)
+    if not _same_directory(mixed, alias):
+        pytest.skip("requires a case-insensitive filesystem")
+
+    data = tmp_path / "data"
+    canonical = str(mixed.resolve())
+    async with Engine(data) as engine:
+        engine.add_project(alias)
+        session = engine.create_session(alias)
+        assert session.snapshot().workspace == canonical
+        engine.save_session(session, metadata={"title": "Cased"})
+        restored = engine.restore_sessions()
+        assert [item.session for item in restored.sessions] == [session]
+        assert restored.sessions[0].session.snapshot().workspace == canonical
+        engine.remove_project(mixed)
+        assert engine.projects() == ()
+        await session.close()
 
 
 def test_project_ordering_sorting_and_tie_break(tmp_path: Path) -> None:
