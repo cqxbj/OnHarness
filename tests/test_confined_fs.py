@@ -479,3 +479,61 @@ def test_issue_202_oversized_workspace_reads_are_bounded(tmp_path: Path) -> None
     assert peak < 16 * 1024 * 1024
     with open(big, "rb") as handle:
         assert handle.read(6) == b"hello\n"
+
+
+def test_normalize_project_path_canonicalizes_below_unreadable_ancestor(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #236: PermissionError on an ancestor must not abort descendant canonicalization."""
+    from types import SimpleNamespace
+
+    parent = tmp_path / "LockedParent"
+    app = parent / "MyApp"
+    sub = app / "SubDir"
+    sub.mkdir(parents=True)
+
+    # 1. Cross-platform simulation: ancestor scandir raises PermissionError while
+    #    descendant directories remain listable on a case-insensitive filesystem.
+    locked_resolved = parent.resolve()
+    real_scandir = os.scandir
+
+    def selective_scandir(path: object) -> object:
+        if Path(str(path)) == locked_resolved:
+            raise PermissionError("traverse-only ancestor")
+        return real_scandir(path)  # type: ignore[arg-type]
+
+    fake_os = SimpleNamespace(
+        path=SimpleNamespace(
+            samefile=lambda _left, _right: True,
+            lexists=os.path.lexists,
+        ),
+        scandir=selective_scandir,
+    )
+    monkeypatch.setattr(persistence, "os", fake_os)
+    # Without F_GETPATH (fake_os lacks os.open), the traverse-only component
+    # keeps its spelling while readable descendants below it still canonicalize.
+    assert persistence.normalize_project_path(parent / "MyApp" / "subdir") == str(sub.resolve())
+    assert persistence.normalize_project_path(parent / "MyApp" / "subdir" / "NewDir") == str(
+        sub.resolve() / "NewDir"
+    )
+    monkeypatch.undo()
+
+    # 2. Real POSIX 0111 traverse-only ancestor on case-insensitive volumes (macOS APFS).
+    if sys.platform != "win32":
+        alias = parent / "myapp" / "subdir"
+        same_fs = False
+        try:
+            same_fs = os.path.samefile(sub, alias)
+        except OSError:
+            same_fs = False
+        if same_fs and sys.platform == "darwin":
+            os.chmod(parent, 0o111)
+            try:
+                assert persistence.normalize_project_path(alias) == str(sub.resolve())
+                assert persistence.normalize_project_path(alias / "NewDir") == str(
+                    sub.resolve() / "NewDir"
+                )
+            finally:
+                os.chmod(parent, 0o755)
+
