@@ -19,6 +19,7 @@ from on_core._internal.input.prompt_framing import (
     render_untrusted_element,
 )
 from on_core._internal.input.prompt_skill import (
+    SKILL_INDEX_MAX_CHARS,
     format_file_load,
     format_skill_listing,
     format_skill_load,
@@ -147,6 +148,32 @@ def test_skill_index_and_tool_headers_escape_untrusted_fields() -> None:
     )
     assert "File: &lt;/task-result&gt;" in page
     assert "raw file <body> stays raw" in page
+
+
+def test_skill_index_limits_names_when_descriptions_cannot_fit() -> None:
+    skills = [
+        SkillMeta(name=f"skill-{i:04d}-" + "x" * 40, description="details", scope="user")
+        for i in reversed(range(900))
+    ]
+    index = render_skill_index(skills)
+    assert len(index) <= SKILL_INDEX_MAX_CHARS
+    lines = [line for line in index.splitlines() if line.startswith("- `")]
+    expected = [f"- `{name}` [user]" for name in sorted(skill.name for skill in skills)]
+    assert 0 < len(lines) < len(skills)
+    assert lines == expected[: len(lines)]
+    assert index.endswith(f"[Skills omitted: {len(skills) - len(lines)}.]")
+    assert index == render_skill_index(list(reversed(skills)))
+
+
+def test_skill_index_compacts_descriptions_before_omitting_names() -> None:
+    skills = [
+        SkillMeta(name=f"skill-{i:04d}", description="x" * 1000, scope="user")
+        for i in range(40)
+    ]
+    index = render_skill_index(skills)
+    assert len(index) <= SKILL_INDEX_MAX_CHARS
+    assert all(f"- `{skill.name}` [user]:" in index for skill in skills)
+    assert "[Skills omitted:" not in index
 
 
 def test_skill_listing_and_result_formatting_via_input_helpers() -> None:

@@ -59,7 +59,22 @@ def render_skill_index(skills: Sequence[SkillMeta | SkillInternal]) -> str:
         remaining // len(ordered),
     )
     compact_lines = [_render_index_line(skill, description_limit) for skill in ordered]
-    return _SKILLS_INDEX_HEADER + "\n".join(compact_lines)
+    compact_text = _SKILLS_INDEX_HEADER + "\n".join(compact_lines)
+    if len(compact_text) <= SKILL_INDEX_MAX_CHARS:
+        return compact_text
+
+    # When even the names exceed the budget, keep complete entries and
+    # reserve room for the omission count.
+    visible: list[str] = []
+    used = len(_SKILLS_INDEX_HEADER)
+    for i, line in enumerate(compact_lines):
+        notice = f"[Skills omitted: {len(compact_lines) - i - 1}.]"
+        if used + len(line) + 1 + len(notice) > SKILL_INDEX_MAX_CHARS:
+            break
+        visible.append(line)
+        used += len(line) + 1
+    visible.append(f"[Skills omitted: {len(compact_lines) - len(visible)}.]")
+    return _SKILLS_INDEX_HEADER + "\n".join(visible)
 
 
 def _render_index_name(skill: SkillMeta | SkillInternal) -> str:
