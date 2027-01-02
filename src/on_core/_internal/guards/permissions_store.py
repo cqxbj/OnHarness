@@ -199,10 +199,17 @@ def read_permissions_shell(
     defaults = default_shell_patterns()
     raw_lists: dict[str, list[str]] = {a.value: [] for a in CONFIG_ACTIONS}
     warnings: list[str] = []
-    _parse_permissions_file(path, warnings, raw_patterns=raw_lists)
-    raw_rules = {key: tuple(values) for key, values in raw_lists.items()}
+    _rules, loaded_ok = _parse_permissions_file(path, warnings, raw_patterns=raw_lists)
     exists = path.exists()
-    is_default = (not exists) or (not warnings and raw_rules == defaults)
+    # When missing or invalid, active_shell_rules() enforces built-in defaults;
+    # report those active defaults instead of an empty ruleset so editing from
+    # this snapshot cannot silently wipe built-in protections (#233).
+    raw_rules = (
+        {key: tuple(values) for key, values in raw_lists.items()}
+        if loaded_ok
+        else dict(defaults)
+    )
+    is_default = (not exists) or (loaded_ok and not warnings and raw_rules == defaults)
     return exists, is_default, raw_rules, dict(defaults), tuple(warnings)
 
 
@@ -213,14 +220,23 @@ def save_permissions_shell(
     """Validate and atomically write shell rules to ``permissions.json``.
 
     Raises ``ValueError`` instead of replacing an existing file that cannot be
-    parsed, because merging would treat it as empty and drop its contents.
+    parsed or fails schema validation, because overwriting would silently wipe
+    existing custom rules and built-in defaults (#233).
     """
     normalized = _normalize_shell_rules_mapping(shell_rules)
-    if path.exists() and _persistence.read_json_object(path) is None:
-        raise ValueError(
-            f"permissions.json: could not save over {path}: "
-            "it is not a readable JSON object; fix or delete it first"
-        )
+    if path.exists():
+        parse_warnings: list[str] = []
+        _rules, loaded_ok = _parse_permissions_file(path, parse_warnings)
+        if not loaded_ok:
+            detail = (
+                parse_warnings[0]
+                if parse_warnings
+                else "it is not a readable JSON object"
+            )
+            raise ValueError(
+                f"permissions.json: could not save over {path}: "
+                f"{detail}; fix or delete it first"
+            )
     write_json(
         path,
         {"shell": normalized},

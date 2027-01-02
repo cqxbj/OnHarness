@@ -1088,3 +1088,59 @@ def test_wildcard_token_handles_escaped_backslash_before_star() -> None:
     rules_win_path = compile_shell_rules({"confirm": [r"rmdir /s C:\tmp\x"]})
     assert rules_win_path[0].matches(r"rmdir /s C:\tmp\x")
     assert not rules_win_path[0].matches("rmdir /s C:/tmp/x")
+
+
+def test_missing_and_schema_invalid_permissions_do_not_wipe_defaults_or_file(
+    tmp_path: Path,
+) -> None:
+    """Issue #233: missing/invalid permissions.json returns active defaults and blocks overwrite."""
+    # 1. Missing file returns active built-in defaults (not empty buckets).
+    missing = tmp_path / "missing_permissions.json"
+    exists, is_default, raw, defaults, warnings = read_permissions_shell(missing)
+    assert exists is False
+    assert is_default is True
+    assert warnings == ()
+    assert raw == defaults
+    assert "rm -rf /" in raw["deny"]
+    assert "git" in raw["confirm"]
+
+    # 2. Explicitly empty valid file still returns empty buckets.
+    empty = tmp_path / "empty_permissions.json"
+    empty.write_text(json.dumps({"shell": {"deny": [], "confirm": []}}), encoding="utf-8")
+    exists_e, is_default_e, raw_e, _defaults_e, warnings_e = read_permissions_shell(empty)
+    assert exists_e is True
+    assert is_default_e is False
+    assert warnings_e == ()
+    assert raw_e == {"deny": (), "confirm": ()}
+
+    # 3. Schema-invalid JSON object reports active fallback defaults + warnings and
+    #    refuses save_permissions_shell() without overwriting the file.
+    for idx, payload in enumerate(
+        (
+            {"shell": {"deni": ["my-custom-deny"], "confirm": ["my-ask"]}},
+            {"shell": {"deny": "rm -rf /"}},
+            {"shell": {"deny": ["*"]}},
+            {"custom_only": True},
+        )
+    ):
+        bad = tmp_path / f"schema_bad_{idx}.json"
+        original = json.dumps(payload)
+        bad.write_text(original, encoding="utf-8")
+
+        exists_b, is_default_b, raw_b, defaults_b, warnings_b = read_permissions_shell(bad)
+        assert exists_b is True
+        assert is_default_b is False
+        assert warnings_b
+        assert raw_b == defaults_b
+
+        with pytest.raises(ValueError, match="fix or delete it first"):
+            save_permissions_shell(bad, {"deny": [], "confirm": ["npm publish"]})
+        assert bad.read_text(encoding="utf-8") == original
+
+        # Explicit reset still works to recover a schema-invalid file.
+        reset_permissions_shell(bad)
+        _, is_default_r, raw_r, _, warnings_r = read_permissions_shell(bad)
+        assert is_default_r is True
+        assert warnings_r == ()
+        assert raw_r == defaults_b
+
