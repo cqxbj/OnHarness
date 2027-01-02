@@ -161,12 +161,24 @@ class Engine:
         if self._state != contracts.EngineState.RUNNING:
             raise RuntimeError("Engine is not running; await engine.start() first")
 
+    @staticmethod
+    def _session_has_live_work(session: Session, *, include_tasks: bool = True) -> bool:
+        """Whether a session has a running turn, queued inputs, or background tasks."""
+        if session.busy:
+            return True
+        if session._session_orchestrator.pending_inputs:
+            return True
+        return include_tasks and bool(session._session_orchestrator.tasks.running())
+
     def _mutation_scope_allows(self, scope: _MutationScope) -> bool:
         """Return whether one mutation scope is currently allowed."""
         if scope is _MutationScope.LIVE:
             return True
         if scope is _MutationScope.IDLE:
-            return not any(session.busy for session in list(self._sessions.values()))
+            return not any(
+                self._session_has_live_work(session, include_tasks=False)
+                for session in list(self._sessions.values())
+            )
         raise ValueError(f"unknown mutation scope: {scope!r}")
 
     def _ensure_mutation_allowed(self, scope: _MutationScope, action: str) -> None:
@@ -541,14 +553,15 @@ class Engine:
     def remove_project(self, path: str | Path) -> None:
         """Remove a project and its persisted sessions without touching project files.
 
-        Refuses if any live session for that project is busy. The project
-        metadata and all its session references are removed together by
-        deleting the project's storage directory.
+        Refuses if any live session for that project has a running turn, queued
+        inputs, or running background tasks. The project metadata and all its
+        session references are removed together by deleting the project's
+        storage directory.
         """
         self._require_running()
         target = _persistence.normalize_project_path(path)
         for live in self._sessions.values():
-            if not live.busy:
+            if not self._session_has_live_work(live):
                 continue
             try:
                 live_key = _persistence.normalize_project_path(
@@ -558,7 +571,8 @@ class Engine:
                 continue
             if live_key == target:
                 raise RuntimeError(
-                    "Stop running conversations in this project before removing it."
+                    "Stop running conversations or background tasks in this project "
+                    "before removing it."
                 )
         _session_store.remove_project(self._paths.projects_dir, target)
 
@@ -582,11 +596,13 @@ class Engine:
         )
 
     def delete_session(self, session_id: str) -> None:
-        """Delete a persisted session record unless its tracked live session is busy."""
+        """Delete a persisted session record unless its live session has active work."""
         self._require_running()
         live = self._sessions.get(session_id)
-        if live is not None and live.busy:
-            raise RuntimeError("Cannot delete a session while a turn is running")
+        if live is not None and self._session_has_live_work(live):
+            raise RuntimeError(
+                "Cannot delete a session while a turn or background task is running"
+            )
         _session_store.delete(self._paths.projects_dir, session_id)
 
     def _require_live_session(self, session: Session | str) -> Session:
