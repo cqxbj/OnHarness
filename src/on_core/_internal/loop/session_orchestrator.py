@@ -56,7 +56,14 @@ from ..input.tool_schemas import (
     PRIMARY_TOOL_SCHEMAS,
 )
 from ..model.llm import LLMClient
-from ..primitives.confined_fs import RootRef, pin_directory
+from ..primitives.confined_fs import (
+    PinnedRoot,
+    PinnedRootError,
+    RootRef,
+    is_symlink_or_reparse,
+    pin_directory,
+    verify_pinned_root,
+)
 from ..primitives.persistence import normalize_project_path
 from ..primitives.sandbox import sandbox_status
 from ..primitives.shell_env import shell_environment
@@ -179,7 +186,15 @@ class SessionOrchestrator:
         self.workspace = Path(
             normalize_project_path(Path(state.workspace).expanduser().resolve())
         )
-        self._workspace_root: RootRef = pin_directory(self.workspace) or self.workspace
+        # Missing-workspace sessions stay permanently read-only archives (#172,
+        # #234) and receive an impossible PinnedRoot sentinel so tools fail
+        # closed even if a directory or symlink later appears at that path.
+        self._workspace_missing_at_init = not self.workspace.is_dir()
+        self._workspace_root: RootRef = (
+            PinnedRoot(path=self.workspace, dev=-1, ino=-1)
+            if self._workspace_missing_at_init
+            else (pin_directory(self.workspace) or self.workspace)
+        )
         self.outputs_dir = store.outputs_dir(
             self._env.paths.projects_dir,
             self.workspace,
@@ -263,10 +278,12 @@ class SessionOrchestrator:
         self._checklist_revision: int = 0
         self._agent_profiles = dict(DEFAULT_AGENT_PROFILES)
         self.startup_skill_index = prompt_skill.render_index(
-            self._workspace_root,
+            None if self._workspace_missing_at_init else self._workspace_root,
             directory=self._user_skills_dir,
         )
-        self.project_instructions = load_project_instructions(self.workspace)
+        self.project_instructions = (
+            "" if self._workspace_missing_at_init else load_project_instructions(self.workspace)
+        )
 
         self.tools: dict[str, Tool] = {tool.name: tool for tool in PRIMARY_TOOLS}
         self._tool_schemas = PRIMARY_TOOL_SCHEMAS
@@ -295,7 +312,7 @@ class SessionOrchestrator:
 
     def _select_initial_agent(self, requested: str) -> str:
         """Pick startup agent, clamping build -> plan if sandbox or workspace is missing."""
-        can_build = sandbox_status().enabled and self.workspace.is_dir()
+        can_build = sandbox_status().enabled and self.workspace_available
         profiles = self._agent_profiles
         if requested in profiles:
             needs_build = profiles[requested].approval is ApprovalMode.BUILD
@@ -511,6 +528,7 @@ class SessionOrchestrator:
         ``submit()`` is the queued entry used by frontends; this direct entry
         serves queued batches, slash-command prompts, and tests.
         """
+        self._require_workspace_available()
         self._require_bridge_bound()
         user_inputs = tuple(texts)
         if not user_inputs:
@@ -554,8 +572,16 @@ class SessionOrchestrator:
 
     @property
     def workspace_available(self) -> bool:
-        """Whether the session's workspace directory currently exists on disk."""
-        return self.workspace.is_dir()
+        """Whether the session's pinned workspace directory is still intact on disk."""
+        if self._workspace_missing_at_init:
+            return False
+        if isinstance(self._workspace_root, PinnedRoot):
+            try:
+                verify_pinned_root(self._workspace_root)
+            except PinnedRootError:
+                return False
+            return True
+        return self.workspace.is_dir() and not is_symlink_or_reparse(self.workspace)
 
     def _require_workspace_available(self) -> None:
         if not self.workspace_available:
@@ -1018,7 +1044,8 @@ class SessionOrchestrator:
 
     def skills(self) -> tuple[SkillInternal, ...]:
         """Query current skill metadata directly from disk."""
-        return _skills.entries(self._workspace_root, directory=self._user_skills_dir)
+        workspace = self._workspace_root if self.workspace_available else None
+        return _skills.entries(workspace, directory=self._user_skills_dir)
 
     def shell_rules(self) -> tuple[ShellRule, ...]:
         """Return active compiled shell permission rules for this session's Engine."""
@@ -1034,9 +1061,13 @@ class SessionOrchestrator:
 
     def _render_system_prompt(self) -> str:
         """Compose the active profile with project context and memories."""
-        memories = prompt_memory.prompt_block(
-            self._env.paths.memories_dir,
-            self._workspace_root,
+        memories = (
+            prompt_memory.prompt_block(
+                self._env.paths.memories_dir,
+                self._workspace_root,
+            )
+            if self.workspace_available
+            else ""
         )
         return render_system_prompt(
             self._agent.prompt_template,
