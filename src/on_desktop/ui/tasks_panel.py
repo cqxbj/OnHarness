@@ -45,7 +45,7 @@ def TasksTrigger(
             color=palette.accent,
         ),
         ft.Text(
-            "Tasks",
+            "Background",
             size=palette.fs(12.5),
             weight=ft.FontWeight.W_600,
             color=palette.text,
@@ -99,7 +99,7 @@ def TasksTrigger(
         padding=ft.Padding.only(left=8, right=5, top=4.5, bottom=4.5),
         animate=HOVER_ANIM,
         ink=True,
-        tooltip="Collapse background tasks" if expanded else "Expand background tasks",
+        tooltip="Collapse background" if expanded else "Expand background",
         on_hover=hover,
         on_click=lambda _e: on_toggle(),
     )
@@ -194,7 +194,7 @@ def TasksPanel(
             color=palette.accent,
         ),
         ft.Text(
-            "Tasks",
+            "Background",
             size=palette.fs(12.5),
             weight=ft.FontWeight.W_600,
             color=palette.text,
@@ -219,7 +219,7 @@ def TasksPanel(
                 icon=ft.Icons.CLOSE_ROUNDED,
                 icon_size=14,
                 icon_color=palette.text_tertiary,
-                tooltip="Close background tasks",
+                tooltip="Close background",
                 style=ft.ButtonStyle(
                     padding=ft.Padding.all(2),
                     overlay_color=palette.surface_hover,
@@ -233,7 +233,7 @@ def TasksPanel(
     if not rows:
         rows.append(
             ft.Text(
-                "No background tasks running.",
+                "No background running.",
                 size=palette.fs(12),
                 color=palette.text_secondary,
                 style=ft.TextStyle(height=1.45),
