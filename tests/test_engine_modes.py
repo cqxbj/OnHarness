@@ -325,3 +325,64 @@ def test_user_dir_uses_platform_standard_paths_when_packaged(
     assert _persistence.user_dir() == fake_home / ".local" / "share" / "on-harness"
     monkeypatch.delenv("XDG_DATA_HOME")
     assert _persistence.user_dir() == fake_home / ".local" / "share" / "on-harness"
+
+
+async def test_engine_guards_background_tasks_and_pending_inputs(tmp_path: Path) -> None:
+    """Issue #235: remove_project, delete_session, and IDLE gate reject live work."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    data = tmp_path / "data"
+
+    async with Engine(data) as engine:
+        engine.save_connection(
+            contracts.ConnectionInput(name="c", api_key="k", default_model="m")
+        )
+        session = engine.create_session(ws)
+        await session.start()
+        engine.save_session(session, metadata={"title": "Live work"})
+
+        # 1. Running background task blocks remove_project and delete_session even when not busy.
+        gate = asyncio.Event()
+
+        async def slow_task() -> str:
+            await gate.wait()
+            return "done"
+
+        session._session_orchestrator.tasks.start(kind="shell", label="sleep", runner=slow_task)
+        assert session.busy is False
+        assert len(session.snapshot().tasks) == 1
+
+        with pytest.raises(RuntimeError, match="Stop running conversations"):
+            engine.remove_project(ws)
+        with pytest.raises(RuntimeError, match="Cannot delete a session while a turn"):
+            engine.delete_session(session.session_id)
+        assert len(engine.projects()) == 1
+
+        await session.cancel_background_tasks()
+        assert session.snapshot().tasks == ()
+
+        # 2. Queued pending input (before turn enters busy scope) blocks deletion and MCP IDLE gate.
+        fut = session.submit("/help")
+        assert session.busy is False
+        assert session.status().pending_inputs == ("/help",)
+        assert engine.settings_capabilities().mcp_servers is False
+
+        with pytest.raises(RuntimeError, match="Cannot change MCP servers"):
+            await engine.save_mcp_server(
+                contracts.McpServerInput(name="m", transport="stdio", command="echo", enabled=False)
+            )
+        with pytest.raises(RuntimeError, match="Stop running conversations"):
+            engine.remove_project(ws)
+        with pytest.raises(RuntimeError, match="Cannot delete a session while a turn"):
+            engine.delete_session(session.session_id)
+
+        await fut
+        await session.wait_until_idle()
+        assert engine.settings_capabilities().mcp_servers is True
+
+        # Once truly idle, deletion and removal succeed cleanly.
+        engine.delete_session(session.session_id)
+        engine.remove_project(ws)
+        assert engine.projects() == ()
+        await session.close()
+
