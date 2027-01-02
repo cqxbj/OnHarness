@@ -18,7 +18,6 @@ from ..theme import (
     DISPLAY_FONT,
     DISPLAY_FONT_FALLBACK,
     HOVER_ANIM,
-    MONO_FONT,
     RADIUS_CONTROL,
     SIDEBAR_WIDTH,
     Palette,
@@ -144,11 +143,11 @@ def SessionRow(
         )
         if show_close
         else ft.Text(
-            format_age(tab.last_active_at),
-            size=palette.fs(10),
-            font_family=MONO_FONT,
-            color=palette.text_tertiary,
+            format_age(tab.last_active_at, compact=True),
+            style=mono_style(palette, size=10, color=palette.text_tertiary),
             max_lines=1,
+            no_wrap=True,
+            text_align=ft.TextAlign.RIGHT,
         )
     )
     row_controls: list[ft.Control] = []

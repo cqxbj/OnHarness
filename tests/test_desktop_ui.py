@@ -898,3 +898,50 @@ def test_dialog_builders_route_dismiss_without_button_callbacks(tmp_path: Path) 
     new_dialog.actions[0].on_click(None)
     new_dialog.on_dismiss(None)
     assert calls == [("cancel",), ("new_dismiss",)]
+
+
+def test_sidebar_session_age_is_compact_and_right_aligned() -> None:
+    """Sidebar ages must not soft-wrap inside the fixed trailing slot."""
+    from on_desktop.formatting import format_age
+    from on_desktop.state.ui_state import SessionTab
+    from on_desktop.ui.shell.sidebar import SessionRow
+    from on_desktop.ui.theme import build_palette
+
+    now = 1_700_000_000.0
+    assert format_age(now - 10, now=now, compact=True) == "now"
+    assert format_age(now - 50, now=now, compact=True) == "1m"
+    assert format_age(now - 9 * 60, now=now, compact=True) == "9m"
+    assert format_age(now - 6 * 3600, now=now, compact=True) == "6h"
+    assert format_age(now - 3 * 86_400, now=now, compact=True) == "3d"
+    assert format_age(now - 9 * 60, now=now) == "9m ago"
+
+    palette = build_palette("light")
+    tab = SessionTab(
+        id="s1",
+        title="你好",
+        workspace_name="my-project",
+        workspace_path="/tmp/my-project",
+        active=False,
+        last_active_at=now - 9 * 60,
+    )
+    component = Renderer(None).render(
+        SessionRow,
+        tab,
+        palette,
+        lambda _sid: None,
+        lambda _sid: None,
+    )
+    component._state.mounted = True
+    body = Renderer(component).render(
+        component.fn, *component.args, **component.kwargs
+    )
+    row = body.content
+    assert isinstance(row, ft.Row)
+    trailing_slot = row.controls[-1]
+    assert isinstance(trailing_slot, ft.Container)
+    assert trailing_slot.alignment == ft.Alignment.CENTER_RIGHT
+    age_text = trailing_slot.content
+    assert isinstance(age_text, ft.Text)
+    assert age_text.no_wrap is True
+    assert age_text.text_align == ft.TextAlign.RIGHT
+    assert " " not in (age_text.value or "")
