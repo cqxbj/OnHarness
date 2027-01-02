@@ -156,6 +156,38 @@ def _fold_component(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
 
 
+def _darwin_canonical_basename(candidate: Path) -> str | None:
+    """Resolve one entry's on-disk basename on macOS via ``F_GETPATH`` without scandir."""
+    if sys.platform != "darwin":
+        return None
+    open_fn = getattr(os, "open", None)
+    close_fn = getattr(os, "close", None)
+    if not callable(open_fn) or not callable(close_fn):
+        return None
+    try:
+        import fcntl
+    except ImportError:
+        return None
+    f_getpath = int(getattr(fcntl, "F_GETPATH", 50))
+    flags = int(getattr(os, "O_RDONLY", 0)) | int(getattr(os, "O_CLOEXEC", 0))
+    if hasattr(os, "O_SYMLINK"):
+        flags |= int(getattr(os, "O_SYMLINK", 0))
+    try:
+        fd = open_fn(candidate, flags)
+    except OSError:
+        return None
+    if not isinstance(fd, int):
+        return None
+    try:
+        raw = fcntl.fcntl(fd, f_getpath, b"\0" * 1024)
+    except OSError:
+        return None
+    finally:
+        close_fn(fd)
+    resolved = os.fsdecode(raw.split(b"\0", 1)[0])
+    return Path(resolved).name or None if resolved else None
+
+
 def _canonical_existing_components(path: Path) -> Path:
     """Replace existing path components with their on-disk names.
 
@@ -183,6 +215,24 @@ def _canonical_existing_components(path: Path) -> Path:
                         break
                     if _fold_component(entry.name) == target:
                         folded.append(entry.name)
+        except PermissionError:
+            # Ancestor is traverse-only (e.g. 0711/0111): resolve this entry's
+            # on-disk name via macOS F_GETPATH when possible, otherwise keep
+            # the existing component and continue canonicalizing readable
+            # descendants instead of aborting the whole walk (#236).
+            candidate_path = canonical / part
+            actual = _darwin_canonical_basename(candidate_path)
+            if actual is None:
+                try:
+                    if os.path.lexists(candidate_path):
+                        actual = part
+                except OSError:
+                    actual = None
+            if actual is None:
+                break
+            canonical = canonical / actual
+            index += 1
+            continue
         except OSError:
             break
         if actual is None:
