@@ -25,26 +25,15 @@ env:
   FLET_CLI_NO_RICH_OUTPUT: "1"
 
 jobs:
-  build:
-    name: Build (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
-    if: ${{ inputs.target == 'all' || inputs.target == matrix.target }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: windows
-            os: windows-latest
-            artifact_name: OnHarness-windows-x64
-          - target: macos
-            os: macos-latest
-            artifact_name: OnHarness-macos-arm64
-
+  build-windows:
+    name: Build Windows
+    runs-on: windows-latest
+    if: ${{ inputs.target == 'all' || inputs.target == 'windows' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python ${{ env.PYTHON_VERSION }}
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -57,13 +46,14 @@ jobs:
 
       - name: Prepare build metadata and runtime requirements
         shell: bash
+        env:
+          INPUT_BUILD_VERSION: ${{ inputs.build_version }}
         run: |
           python - <<'PY'
           import os
           import re
           from pathlib import Path
 
-          # Resolve version from input or src/on_core/version.py
           override = os.environ.get("INPUT_BUILD_VERSION", "").strip()
           if override:
               version = override
@@ -87,28 +77,94 @@ jobs:
               fh.write(f"BUILD_VERSION={version}\n")
           print(f"Resolved BUILD_VERSION={version}")
           PY
-        env:
-          INPUT_BUILD_VERSION: ${{ inputs.build_version }}
 
-      - name: Build ${{ matrix.target }} package
+      - name: Build Windows package
         shell: bash
         run: |
-          flet build ${{ matrix.target }} \
+          flet build windows \
             --build-version "$BUILD_VERSION" \
-            --python-version "${{ env.PYTHON_VERSION }}" \
+            --python-version "$PYTHON_VERSION" \
             --yes \
             --verbose
 
       - name: Archive Windows build
-        if: matrix.target == 'windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Get-ChildItem -Force build/windows
-          Compress-Archive -Path build/windows/* -DestinationPath "dist/${{ matrix.artifact_name }}.zip" -Force
+          Compress-Archive -Path build/windows/* -DestinationPath dist/OnHarness-windows-x64.zip -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OnHarness-windows-x64
+          path: dist/OnHarness-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  build-macos:
+    name: Build macOS
+    runs-on: macos-latest
+    if: ${{ inputs.target == 'all' || inputs.target == 'macos' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install Flet CLI
+        run: |
+          python -m pip install --upgrade pip
+          pip install "flet[cli]>=1.2.0,<2"
+
+      - name: Prepare build metadata and runtime requirements
+        shell: bash
+        env:
+          INPUT_BUILD_VERSION: ${{ inputs.build_version }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          override = os.environ.get("INPUT_BUILD_VERSION", "").strip()
+          if override:
+              version = override
+          else:
+              ver_text = Path("src/on_core/version.py").read_text(encoding="utf-8")
+              match = re.search(r'^__version__\s*=\s*"([^"]+)"', ver_text, re.M)
+              if not match:
+                  raise SystemExit("Could not parse __version__ from src/on_core/version.py")
+              version = match.group(1)
+
+          # Strip the dev-only [desktop] extra in the ephemeral CI checkout so
+          # flet build does not bundle flet-desktop alongside the native binary.
+          for filename in ("requirements.txt", "pyproject.toml"):
+              path = Path(filename)
+              text = path.read_text(encoding="utf-8")
+              updated = text.replace("flet[desktop]", "flet")
+              if updated != text:
+                  path.write_text(updated, encoding="utf-8")
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
+              fh.write(f"BUILD_VERSION={version}\n")
+          print(f"Resolved BUILD_VERSION={version}")
+          PY
+
+      - name: Build macOS package
+        shell: bash
+        run: |
+          flet build macos \
+            --build-version "$BUILD_VERSION" \
+            --python-version "$PYTHON_VERSION" \
+            --yes \
+            --verbose
 
       - name: Archive macOS build
-        if: matrix.target == 'macos'
         shell: bash
         run: |
           mkdir -p dist
@@ -119,12 +175,12 @@ jobs:
             exit 1
           fi
           # Preserve macOS .app symlinks and executable permissions.
-          ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "dist/${{ matrix.artifact_name }}.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" dist/OnHarness-macos-arm64.zip
 
-      - name: Upload build artifact
+      - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact_name }}
-          path: dist/${{ matrix.artifact_name }}.zip
+          name: OnHarness-macos-arm64
+          path: dist/OnHarness-macos-arm64.zip
           if-no-files-found: error
           retention-days: 14
