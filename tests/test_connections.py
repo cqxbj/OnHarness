@@ -536,3 +536,85 @@ def test_config_json_bom_corrupt_and_unparsed_entries_preserved(tmp_path: Path) 
     with pytest.raises(ValueError, match="absolute"):
         persistence.normalize_project_path("relative/path")
 
+
+def test_save_core_config_preserves_non_list_and_duplicate_connections(
+    tmp_path: Path,
+) -> None:
+    """Issue #237: refuse to wipe non-list connections and keep duplicate-named entries."""
+    import json
+
+    from on_core._internal.state.config import ConfigStore, load_core_config
+
+    cfg_path = tmp_path / "config.json"
+
+    # 1. Non-list "connections" (e.g. JSON object with API keys, string, int) refuses overwrite.
+    for bad_connections in (
+        {"openai": {"api_key": "sk-secret", "base_url": "https://api.openai.com/v1"}},
+        "openai",
+        42,
+        True,
+    ):
+        raw_text = json.dumps({"connections": bad_connections, "compact_at_percent": 80})
+        cfg_path.write_text(raw_text, encoding="utf-8")
+        store = ConfigStore(cfg_path)
+        assert store.config.connections == ()
+        with pytest.raises(ValueError, match="connections"):
+            store.update(compact_at_percent=75)
+        with pytest.raises(ValueError, match="connections"):
+            store.save_connection({"name": "new", "provider": "openai", "api_key": "sk-new"})
+        assert cfg_path.read_text(encoding="utf-8") == raw_text
+
+    # 2. Explicit null or missing "connections" still saves cleanly.
+    cfg_path.write_text(
+        json.dumps({"connections": None, "compact_at_percent": 80}),
+        encoding="utf-8",
+    )
+    null_store = ConfigStore(cfg_path)
+    null_store.update(compact_at_percent=72)
+    assert json.loads(cfg_path.read_text(encoding="utf-8"))["compact_at_percent"] == 72
+
+    # 3. Duplicate-named connections (including whitespace variants and multiple dupes) stay intact.
+    dup_doc = {
+        "connections": [
+            {"name": "prod", "provider": "custom", "base_url": "", "api_key": "sk-broken"},
+            {"name": "prod", "provider": "openai", "api_key": "sk-first"},
+            {"name": " prod ", "provider": "openai", "api_key": "sk-second"},
+            {"name": "prod", "provider": "deepseek", "api_key": "sk-third"},
+        ],
+        "default_connection": "prod",
+        "compact_at_percent": 80,
+    }
+    cfg_path.write_text(json.dumps(dup_doc), encoding="utf-8")
+
+    dup_store = ConfigStore(cfg_path)
+    assert [(c.name, c.api_key) for c in dup_store.config.connections] == [("prod", "sk-first")]
+
+    # Repeated unrelated saves preserve the broken entry and all duplicate-named entries.
+    dup_store.update(compact_at_percent=70)
+    dup_store.update(compact_at_percent=65)
+    after = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert after["compact_at_percent"] == 65
+    assert [entry["api_key"] for entry in after["connections"]] == [
+        "sk-first",
+        "sk-broken",
+        "sk-second",
+        "sk-third",
+    ]
+    assert after["connections"][2]["name"] == " prod "
+
+    # Editing the active connection keeps shadowed duplicates intact while updating the active one.
+    dup_store.save_connection(
+        {"name": "prod", "provider": "openai", "api_key": "sk-first-updated"},
+        existing_name="prod",
+    )
+    after_edit = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert [entry["api_key"] for entry in after_edit["connections"]] == [
+        "sk-first-updated",
+        "sk-broken",
+        "sk-second",
+        "sk-third",
+    ]
+    reloaded = load_core_config(cfg_path)
+    assert [(c.name, c.api_key) for c in reloaded.connections] == [("prod", "sk-first-updated")]
+
+
