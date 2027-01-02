@@ -31,10 +31,10 @@ jobs:
     if: ${{ inputs.target == 'all' || inputs.target == 'windows' }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -95,7 +95,7 @@ jobs:
           Compress-Archive -Path build/windows/* -DestinationPath dist/OnHarness-windows-x64.zip -Force
 
       - name: Upload Windows artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: OnHarness-windows-x64
           path: dist/OnHarness-windows-x64.zip
@@ -108,10 +108,10 @@ jobs:
     if: ${{ inputs.target == 'all' || inputs.target == 'macos' }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -178,7 +178,7 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" dist/OnHarness-macos-arm64.zip
 
       - name: Upload macOS artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: OnHarness-macos-arm64
           path: dist/OnHarness-macos-arm64.zip
