@@ -17,8 +17,8 @@ from pathlib import Path
 import pytest
 
 from on_core import Engine, contracts
-from on_core._internal.primitives import _sandbox_linux, _sandbox_macos, _sandbox_windows
-from on_core._internal.primitives import sandbox as _sandbox
+from on_core._internal.guards import _sandbox_linux, _sandbox_macos, _sandbox_windows
+from on_core._internal.guards import sandbox as _sandbox
 
 
 @pytest.fixture(autouse=True)
@@ -2425,7 +2425,7 @@ def test_sandbox_wrappers_verify_pinned_root_without_reresolving(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Issue #200 follow-up: all sandbox backends reject swapped pins and avoid re-resolve."""
-    from on_core._internal.primitives import _sandbox_linux, _sandbox_macos, _sandbox_windows
+    from on_core._internal.guards import _sandbox_linux, _sandbox_macos, _sandbox_windows
     from on_core._internal.primitives.confined_fs import pin_directory
 
     ws = tmp_path / "ws"

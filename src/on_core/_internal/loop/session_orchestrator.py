@@ -28,6 +28,7 @@ from ..guards.hooks import (
     SessionStopHookEvent,
 )
 from ..guards.permissions import ShellRule
+from ..guards.sandbox import sandbox_status
 from ..input import prompt_memory, prompt_skill
 from ..input.agent import (
     DEFAULT_AGENT_PROFILES,
@@ -65,7 +66,6 @@ from ..primitives.confined_fs import (
     verify_pinned_root,
 )
 from ..primitives.persistence import normalize_project_path
-from ..primitives.sandbox import sandbox_status
 from ..primitives.shell_env import shell_environment
 from ..primitives.tasks import TaskRegistry, TaskResult, TaskSnapshot
 from ..state import skills as _skills

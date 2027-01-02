@@ -1256,7 +1256,7 @@ async def test_desktop_host_build_mode_gated_by_sandbox(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from on_core._internal.loop import session_orchestrator
-    from on_core._internal.primitives.sandbox import SandboxStatus
+    from on_core._internal.state.types import SandboxStatus
 
     ws = tmp_path / "ws"
     ws.mkdir()
@@ -1307,7 +1307,7 @@ async def test_desktop_host_build_mode_gated_by_sandbox(
 
 
 def test_mode_lock_hint_all_sandbox_states() -> None:
-    from on_core._internal.primitives.sandbox import SandboxStatus
+    from on_core._internal.state.types import SandboxStatus
     from on_desktop.ui.chat.composer import _describe_sandbox, _mode_lock_hint
     from on_desktop.ui.theme import build_palette
 
@@ -1337,7 +1337,7 @@ async def test_desktop_host_auto_installs_windows_sandbox_on_bind(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from on_core._internal.primitives import sandbox as _sandbox
+    from on_core._internal.guards import sandbox as _sandbox
 
     ws = tmp_path / "ws"
     ws.mkdir()
@@ -1380,7 +1380,7 @@ async def test_desktop_host_dedups_sandbox_startup_warning(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from on_core._internal.primitives import sandbox as _sandbox
+    from on_core._internal.guards import sandbox as _sandbox
 
     down = _sandbox.SandboxStatus(enabled=False, reason="missing", installable=False)
     monkeypatch.setattr(_sandbox, "sandbox_status", lambda: down)
@@ -1409,7 +1409,7 @@ async def test_desktop_host_install_sandbox_shutdown_and_retry_stress(
     import threading
     import time
 
-    from on_core._internal.primitives import sandbox as _sandbox
+    from on_core._internal.guards import sandbox as _sandbox
 
     ws = tmp_path / "ws"
     ws.mkdir()

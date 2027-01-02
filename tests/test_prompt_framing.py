@@ -26,7 +26,6 @@ from on_core._internal.input.prompt_skill import (
     render_skill_index,
 )
 from on_core._internal.input.prompt_task import format_task_result_prompt
-from on_core._internal.primitives.sandbox import SandboxStatus
 from on_core._internal.primitives.tasks import TaskResult, TaskStatus
 from on_core._internal.state.checklist import ChecklistItemInternal
 from on_core._internal.state.skills import (
@@ -36,6 +35,7 @@ from on_core._internal.state.skills import (
     SkillMeta,
     SkillStructure,
 )
+from on_core._internal.state.types import SandboxStatus
 from on_core.contracts import ChecklistStatus, SkillScope
 
 

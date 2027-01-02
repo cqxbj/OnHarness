@@ -32,8 +32,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
+from ....guards.sandbox import sandbox_shell_env, wrap_command, wrap_windows_shell
 from ....primitives.confined_fs import PinnedRoot, RootRef, verify_pinned_root
-from ....primitives.sandbox import sandbox_shell_env, wrap_command, wrap_windows_shell
 from ....primitives.shell_env import shell_environment
 
 # Bound taskkill cleanup so a wedged process tree cannot stall the turn.

@@ -1,13 +1,13 @@
-"""OS-level shell sandbox facade: dispatches to platform-specific backends.
+"""OS-level shell sandbox guardrail: dispatches to platform-specific backends.
 
-Pure stdlib, zero domain logic. Platform implementations live in dedicated
-sibling modules so macOS, Linux, and Windows logic never interleave:
+Platform implementations live in dedicated sibling modules so macOS, Linux,
+and Windows logic never interleave:
 
 - **macOS (`_sandbox_macos.py`)**: Seatbelt via ``/usr/bin/sandbox-exec``.
 - **Linux (`_sandbox_linux.py`)**: Bubblewrap via ``bwrap``.
 - **Windows (`_sandbox_windows.py`)**: MXC ProcessContainer via
   ``wxc-exec.exe --config-env``.
-- **Other OSes**: explicit ``enabled=False`` fallback; commands run unchanged.
+- **Other OSes**: explicit ``enabled=False`` fallback; commands fail closed.
 
 All enabled backends enforce the same contract: reads and network stay allowed,
 while shell writes are restricted to the session workspace and temp
@@ -25,17 +25,17 @@ import platform
 import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 
 from on_core.contracts import SandboxBackend
 
+from ..primitives.confined_fs import RootInput
+from ..state.types import SandboxStatus
 from . import _sandbox_linux as _linux
 from . import _sandbox_macos as _macos
 from . import _sandbox_windows as _windows
 from ._sandbox_linux import bwrap_args
 from ._sandbox_macos import seatbelt_profile
 from ._sandbox_windows import MXC_CONFIG_ENV_VAR, WXC_EXEC_ENV_VAR, mxc_request
-from .confined_fs import RootInput
 
 __all__ = [
     "MXC_CONFIG_ENV_VAR",
@@ -56,16 +56,6 @@ __all__ = [
 _CACHE_LOCK = threading.Lock()
 _INSTALL_LOCK = threading.Lock()
 _cached_probe: tuple[SandboxStatus, str | None] | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class SandboxStatus:
-    """Point-in-time availability and active backend of the shell sandbox."""
-
-    enabled: bool
-    backend: str = ""
-    reason: str = ""
-    installable: bool = False
 
 
 def _probe_platform() -> tuple[SandboxStatus, str | None]:

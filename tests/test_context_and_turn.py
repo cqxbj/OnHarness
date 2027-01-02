@@ -337,7 +337,7 @@ async def test_mutating_tools_stay_serial_when_emitted_together(
 
     from on_core._internal.actions.tools.files.edit import WRITE_TOOL
     from on_core._internal.loop import session_orchestrator, tool_dispatch
-    from on_core._internal.primitives.sandbox import SandboxStatus
+    from on_core._internal.state.types import SandboxStatus
 
     active_sb = lambda: SandboxStatus(enabled=True, backend="seatbelt")  # noqa: E731
     monkeypatch.setattr(session_orchestrator, "sandbox_status", active_sb)
@@ -421,7 +421,7 @@ async def test_shell_parallel_opt_in_runs_concurrently_and_default_stays_serial(
 
     from on_core._internal.actions.tools.shell.shell import SHELL_TOOL
     from on_core._internal.loop import session_orchestrator, tool_dispatch
-    from on_core._internal.primitives.sandbox import SandboxStatus
+    from on_core._internal.state.types import SandboxStatus
 
     active_sb = lambda: SandboxStatus(enabled=True, backend="seatbelt")  # noqa: E731
     monkeypatch.setattr(session_orchestrator, "sandbox_status", active_sb)
@@ -976,7 +976,7 @@ async def test_system_prompt_stays_frozen_after_start_and_agent_switch(
     import copy
 
     from on_core._internal.loop import session_orchestrator, tool_dispatch
-    from on_core._internal.primitives.sandbox import SandboxStatus
+    from on_core._internal.state.types import SandboxStatus
 
     active_sb = lambda: SandboxStatus(enabled=True, backend="seatbelt")  # noqa: E731
     monkeypatch.setattr(session_orchestrator, "sandbox_status", active_sb)
@@ -1081,7 +1081,7 @@ async def test_mid_turn_agent_switch_keeps_running_turn_approval_mode(
 
     from on_core._internal.actions.tools.shell.shell import SHELL_TOOL
     from on_core._internal.loop import session_orchestrator, tool_dispatch
-    from on_core._internal.primitives.sandbox import SandboxStatus
+    from on_core._internal.state.types import SandboxStatus
 
     active_sb = lambda: SandboxStatus(enabled=True, backend="seatbelt")  # noqa: E731
     monkeypatch.setattr(session_orchestrator, "sandbox_status", active_sb)
@@ -1264,7 +1264,7 @@ async def test_mid_turn_compaction_preserves_turn_agent_in_reinjected_status(
 ) -> None:
     """Mid-turn compaction re-injects the turn's snapshotted approval_mode, not the live switch."""
     from on_core._internal.loop import session_orchestrator, tool_dispatch
-    from on_core._internal.primitives.sandbox import SandboxStatus
+    from on_core._internal.state.types import SandboxStatus
 
     active_sb = lambda: SandboxStatus(enabled=True, backend="seatbelt")  # noqa: E731
     monkeypatch.setattr(session_orchestrator, "sandbox_status", active_sb)
@@ -1415,7 +1415,7 @@ async def test_mid_turn_sandbox_loss_denies_build_turn_shell_and_write(
 
     from on_core._internal.actions.tools.shell.shell import SHELL_TOOL
     from on_core._internal.loop import session_orchestrator, tool_dispatch
-    from on_core._internal.primitives.sandbox import SandboxStatus
+    from on_core._internal.state.types import SandboxStatus
 
     active_sb = lambda: SandboxStatus(enabled=True, backend="seatbelt")  # noqa: E731
     down_sb = lambda: SandboxStatus(enabled=False, reason="sandbox missing")  # noqa: E731
@@ -1714,7 +1714,7 @@ async def test_serial_tool_errors_preserve_history_pairing_and_restore(
 ) -> None:
     """Issues #18 & #128: serial failures always emit and record an Error tool result."""
     from on_core._internal.loop import session_orchestrator, tool_dispatch
-    from on_core._internal.primitives.sandbox import SandboxStatus
+    from on_core._internal.state.types import SandboxStatus
 
     active_sb = lambda: SandboxStatus(enabled=True, backend="seatbelt")  # noqa: E731
     monkeypatch.setattr(session_orchestrator, "sandbox_status", active_sb)

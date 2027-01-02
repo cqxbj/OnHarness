@@ -19,7 +19,7 @@ def test_engine_factory_validation() -> None:
 async def test_engine_lifecycle_is_idempotent_and_terminal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from on_core._internal.primitives import sandbox as _sandbox
+    from on_core._internal.guards import sandbox as _sandbox
 
     monkeypatch.setattr(
         _sandbox,
@@ -52,7 +52,7 @@ async def test_shutdown_during_start_cannot_be_overwritten_by_start(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Issue #26 Scenario A: shutdown during MCP startup stays terminated."""
-    from on_core._internal.primitives import sandbox as _sandbox
+    from on_core._internal.guards import sandbox as _sandbox
 
     monkeypatch.setattr(
         _sandbox,
@@ -99,7 +99,7 @@ async def test_engine_start_can_retry_after_mcp_start_failure(
 ) -> None:
     """Issue #120: a failed start rolls back MCP without making retry impossible."""
     from on_core._internal.actions import mcp as mcp_mod
-    from on_core._internal.primitives import sandbox as _sandbox
+    from on_core._internal.guards import sandbox as _sandbox
 
     monkeypatch.setattr(
         _sandbox,
@@ -133,7 +133,7 @@ async def test_cancelled_shutdown_completes_cleanup_on_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Issue #26 Scenario B: retrying shutdown after cancel finishes cleanup."""
-    from on_core._internal.primitives import sandbox as _sandbox
+    from on_core._internal.guards import sandbox as _sandbox
 
     monkeypatch.setattr(
         _sandbox,

@@ -103,7 +103,7 @@
 
 整个仓库分三块：`src/on_core/`（无界面 Agent 内核）、`src/on_desktop/`（基于 Flet 的桌面端，只调 `on_core` 根包；与 `src/main.py`、`src/assets/` 同在 `src/` 下）与 `tests/`（含架构边界与行为测试）。
 
-下面聚焦核心 `src/on_core/`——它用一道硬边界分成**对外**和**内部**两半：前端只能从根包导入，核心实现层收在 `_internal/` 里，按**严格自上而下的 7 层（6 级单向 DAG）**组织：
+下面聚焦核心 `src/on_core/`——它用一道硬边界分成**对外**和**内部**两半：前端只能从根包导入，核心实现层收在 `_internal/` 里，由 **7 个职责域按显式有向无环图（DAG）**组织：
 
 ```text
 src/
@@ -114,31 +114,52 @@ src/
     __init__.py               # 唯一对外入口：Engine / Session / events / contracts / __version__
     engine.py · session.py    # 应用控制面与单会话句柄
     events.py · contracts.py  # 公共事件与强类型数据契约
-    _internal/                # 内部实现（前端禁止直接导入，只允许高阶向低阶单向依赖）
-      loop/                   # [Rank 5] 流程与编排（session_environment / session_orchestrator / queue / turn / tool_dispatch / session_* / session_bridge）
-      guards/                 # [Rank 4] 极简安全护栏（permissions / permissions_store / hooks）
-      input/                  # [Rank 3] 输入解析与模型上下文组装（commands / messages / tool_schemas / prompt / agent）
-      actions/                # [Rank 2] 能力与动作（tools/{files,web,shell,mcp,context,agent} · mcp 外部工具，与 model 平级独立）
-      model/                  # [Rank 2] 无状态模型适配（llm，与 actions 平级独立）
-      state/                  # [Rank 1] 业务状态与共享契约（config / memory / skills / checklist / constants / types）
-      primitives/             # [Rank 0] 无业务底层原语（persistence / shell_env / sandbox / tasks，只依赖标准库）
+    _internal/                # 内部实现（前端禁止直接导入，只允许显式 DAG 白名单内的依赖边）
+      loop/                   # 流程与编排（session_environment / session_orchestrator / queue / turn / tool_dispatch / session_* / session_bridge）
+      input/                  # 输入解析与模型上下文组装（commands / messages / tool_schemas / prompt / agent）
+      actions/                # 能力与动作（tools/{files,web,shell,mcp,context,agent} · mcp）
+      model/                  # 无状态模型适配（llm）
+      guards/                 # 安全与生命周期护栏（permissions / permissions_store / hooks / sandbox + _sandbox_*）
+      state/                  # 业务状态与共享契约（config / memory / skills / checklist / constants / types）
+      primitives/             # 无业务底层原语（confined_fs / persistence / shell_env / tasks，只依赖标准库）
 ```
 
-**内部 7 层与第 2 章流程的对应关系：**
+```text
+                      ┌──────────┐
+                      │   loop   │   编排层
+                      └────┬─────┘
+          ┌─────────┬──────┴──────┬─────────┐
+          ▼         ▼             ▼         ▼
+      ┌───────┐ ┌────────┐   ┌────────┐ ┌───────┐
+      │ input │→│actions │──→│ guards │ │ model │   四个独立职责域（仅允许显式依赖边）
+      └───┬───┘ └───┬────┘   └───┬────┘ └───┬───┘
+          │         │            │          │
+          └─────────┴─────┬──────┴──────────┘
+                          ▼
+                     ┌─────────┐
+                     │  state  │   业务状态与共享基础契约
+                     └────┬────┘
+                          ▼
+                    ┌────────────┐
+                    │ primitives │   无业务 OS / 文件系统 / 异步原语
+                    └────────────┘
+```
 
-| 层次 | 依赖级别 | 对应第 2 章阶段 | 一句话定位 |
+**内部 7 个模块与第 2 章流程、允许依赖的对应关系：**
+
+| 模块 | 允许依赖 | 对应第 2 章阶段 | 一句话定位 |
 | --- | --- | --- | --- |
-| `loop/` | Rank 5 | 2 / 3 / 4 / 5 | 管会话状态、排队、ReAct 主循环、工具调度、UI 回调桥与归档读写 |
-| `guards/` | Rank 4 | 4 | 纯安全护栏：权限门禁与前置 Hook 拦截（不含 UI 桥与命令路由） |
-| `input/` | Rank 3 | 2 / 3 / 4 | 用户输入解析（`/` 命令与 `@file`）+ 完整模型输入（`Messages`、直连 `actions/` 的静态 `tool_schemas`、提示词与角色） |
-| `actions/` | Rank 2 | 4 | 内置工具（schema 与实现同文件不分家）与 MCP 外部工具，与 `model/` 平级独立 |
-| `model/` | Rank 2 | 4 | 无状态大模型请求、流式解析、模型发现与额度查询，与 `actions/` 平级独立 |
-| `state/` | Rank 1 | 1 / 2 / 4 | 业务状态与跨会话资源（全局配置、长期记忆、技能、任务清单）及公共类型契约 |
-| `primitives/` | Rank 0 | 1 / 5 | 无业务底层原语：数据目录与原子读写、登录 shell 环境快照、三端 shell 沙箱（macOS Seatbelt / Linux Bubblewrap / Windows MXC）与后台 `TaskRegistry` |
+| `loop/` | `input`、`actions`、`model`、`guards`、`state`、`primitives` | 2 / 3 / 4 / 5 | 管会话状态、排队、ReAct 主循环、工具调度、UI 回调桥与归档读写 |
+| `guards/` | `state`、`primitives` | 4 | 安全护栏：权限门禁、前置 Hook 拦截与三端 OS Shell 沙箱（Seatbelt / Bubblewrap / MXC） |
+| `input/` | `actions`、`state`、`primitives` | 2 / 3 / 4 | 用户输入解析（`/` 命令与 `@file`）+ 完整模型输入（`Messages`、直连 `actions/` 的静态 `tool_schemas`、提示词与角色） |
+| `actions/` | `guards`（仅 `sandbox`）、`state`、`primitives` | 4 | 内置工具（schema 与实现同文件不分家）与 MCP 外部工具；直接调 `guards/sandbox` 包壳但不碰权限策略与钩子 |
+| `model/` | `state`、`primitives` | 4 | 无状态大模型请求、流式解析、模型发现与额度查询；与 `actions/`、`guards/`、`input/` 彻底隔离 |
+| `state/` | `primitives` | 1 / 2 / 4 | 业务状态与跨会话资源（全局配置、长期记忆、技能、任务清单）及公共类型契约（含 `SandboxStatus`） |
+| `primitives/` | *（无内部依赖）* | 1 / 5 | 无业务底层原语：受限根目录安全 I/O（`confined_fs`）、数据目录与原子读写（`persistence`）、登录 shell 环境快照（`shell_env`）与后台 `TaskRegistry`（`tasks`） |
 
 四条结构约束：
 
-1. **严格单向依赖**：前端只导入 `on_core` 根包；内部 7 层严格遵循 `loop(5) → guards(4) → input(3) → actions(2) / model(2) → state(1) → primitives(0)`，`actions/` 与 `model/` 互不可见，`input/` 直接向下读取 `actions/tools` 生成静态 `tool_schemas` 而无需拆分工具文件、无需循环依赖。
+1. **显式有向无环图（DAG）**：前端只导入 `on_core` 根包；内部 7 个模块的导入严格受限于上述显式白名单 `ALLOWED_DEPS`（由 `tests/test_architecture.py` 自动验证无环与边约束）。`model/` 与 `guards/` 仅依赖 `state/` 和 `primitives/`；`input/` 绝不触碰 `model/` 与 `guards/`（通过 `actions/tools` 读取静态 `tool_schemas`，通过 `state/types` 读取 `SandboxStatus`）；`actions/tools/` 仅允许调用 `guards/sandbox`，禁止触碰 `guards/permissions` 与 `guards/hooks`。
 2. **业务格式与底层原语分离**：各业务层在各自模块内负责数据结构、校验与序列化（`config` / `memory` / `skills` / `mcp` / `permissions` / `permissions_store` / `session_store`），真正落盘全部统一调用最底层 `primitives/persistence.py` 的原子写出口。
 3. **默认与运行态分离**：`config.json` 只决定新建会话的默认值；`session.json` 保存单会话自身状态；单会话临时连接绝不写磁盘。
 4. **纯决策与副作用分离**：权限怎么判只做纯计算；弹窗确认、执行工具和落盘写入都在上层流程里统一收口。
@@ -202,6 +223,7 @@ src/
 - **Human-in-the-Loop（人机协同安全门禁）**：第 1 轮“查定位、查上海天气”和第 2 轮“搜附近咖啡店、查展馆时间”全是不改环境的只读操作，可以直接放行；但改记忆、跑命令或调用外部 MCP 工具会改动真实环境。文件写入由 `write`/`edit` 工具自身的受限文件系统逻辑约束在工作区内，而不是由权限引擎判断路径。系统通过两种模式（`plan` 纯只读 / `build` 默认且必须开启 OS sandbox：放行内置工具、已启用 MCP 和 sandbox 内的 shell，静态 `shell` 的 `deny`/`confirm` 规则仍生效）配合一条线性流水线（功能开关 → `READ` 放行 → `plan` 硬门 → `sandbox` 硬门 → `shell` 规则与默认放行）建立清晰护栏。
 - **纯决策与副作用分离**：“某个操作能不能做”的判定做成无副作用的纯函数——不弹窗、不改状态、可复现，方便规则预览与严格测试；需要请用户拍板或记录“本次会话记住授权”时，再交由上层 `loop/` 经 `session_bridge` 发起确认，并把会话级临时授权关在当前对话内；权限规则文件（`permissions.json`）的落盘统一向下调用 `primitives/persistence.py`。
 - **可编程前置护栏（`hooks`）**：除内置权限规则外，外部插件也能在工具执行前（`pre_tool_use`）或压缩前（`pre_compact`）加一层自定义拦截与审计（例如禁用高危命令或校验敏感目录）；前置钩子可一票否决，且任何钩子报错都会被隔离，绝不拖垮主流程。
+- **三端 Shell 沙箱（`sandbox.py` · `_sandbox_{macos,linux,windows}.py`）**：平台分发门面下挂载三个互不干扰的纯标准库后端——macOS Seatbelt（`sandbox-exec`）、Linux Bubblewrap（`bwrap`）与 Windows MXC ProcessContainer（`wxc-exec.exe`，支持按需单文件下载）。三端统一契约：读与网络放行，写操作限制在工作区与临时目录内（不可用时严格 fail-closed 拒绝）。Linux 额外隔离 PID/IPC 命名空间（私有 `/proc`、tmpfs `/tmp` 与 `/run`、清理宿主 IPC 环境变量）；macOS 禁止 LaunchServices/AppleEvent/信号越出当前沙箱实例（同沙箱内信号放行）；普通 shell 调用结束时清理本次调用的进程组。将沙箱归属 `guards/` 使安全边界与后续可配置沙箱权限策略统一收口，且 `actions/` 只能调用 `guards/sandbox` 而看不到审批策略与钩子。
 
 ### 4.4 完整模型输入层（`_internal/input/`）
 
@@ -279,10 +301,10 @@ Messages
 
 **核心理念：把“业务数据长什么样”和“怎么与本地磁盘、操作系统打交道”彻底分开——全内核唯一零业务语义、只依赖 Python 标准库的底层原语底座。**
 
+- **受限文件系统安全原语（`confined_fs.py`）**：基于 `(st_dev, st_ino)` 根目录身份固定（`PinnedRoot`）与防符号链接/TOCTOU 遍历（POSIX `openat` + `O_NOFOLLOW | O_DIRECTORY`，Windows reparse point 校验），作为基础安全 I/O 原语被 `persistence`、`state`、`guards/sandbox`、`actions`、`input`、`loop` 共同复用。
 - **唯一磁盘写入出口（`persistence.py`）**：统一定义数据目录结构（`DataPaths`，开发期为仓库 `.on-harness/`，打包后使用各平台标准用户数据目录）并提供 JSON / 文本的**崩溃安全原子写**原语——先以受限权限（`0600` 文件 / `0700` 目录）写入同目录临时文件、强制 `fsync` 刷盘，再通过 `os.replace` 原子替换目标路径，避免进程崩溃或断电留下半截损坏的 JSON。
 - **统一复用、各管格式**：上层的业务模块（`state/config`、`state/memory`、`state/skills`、`actions/mcp`、`guards/permissions`、`guards/permissions_store`、`loop/session_store`）各自负责本领域的字段校验与序列化，需要写盘时全部统一走 `primitives/persistence.py`——既保留“一个特性一个文件”的高内聚，又让全站的目录规范、文件权限和崩溃安全在一处集中保障。
 - **登录 Shell 环境快照（`shell_env.py`）**：打包启动桌面端时常拿不到终端里的 `PATH`，该模块在进程启动时一次性探测并缓存登录 shell 环境变量，供 `shell` 工具与 MCP 子进程安全复用。
-- **三端 Shell 沙箱（`sandbox.py` · `_sandbox_{macos,linux,windows}.py`）**：极薄的平台分发门面下挂载三个互不干扰的纯标准库后端——macOS Seatbelt（`sandbox-exec`）、Linux Bubblewrap（`bwrap`）与 Windows MXC ProcessContainer（`wxc-exec.exe`，支持按需单文件下载）。三端统一契约：读与网络放行，写操作限制在工作区与临时目录内（不可用时明确降级）。Linux 额外隔离 PID/IPC 命名空间（私有 `/proc`、tmpfs `/tmp` 与 `/run`、清理宿主 IPC 环境变量）；macOS 禁止 LaunchServices/AppleEvent/信号越出当前沙箱实例（同沙箱内信号放行）；普通 shell 调用结束时清理本次调用的进程组。
 - **后台任务注册表（`tasks.py`）**：会话级 `TaskRegistry`，限制并发后台 `shell` 任务数量，完成时推送一次性 `<task-result>` 通知，支持无超时的长期运行服务，清空或关闭会话时统一清理取消。
 
 ## 5. 怎么开始动手 & 代码约定
@@ -291,7 +313,7 @@ Messages
 
 1. **先跑起来体验**：运行 `python src/main.py` 发一句话，直观感受流式输出、确认弹窗和模型切换。
 2. **顺着第 2 章看 3 个核心文件**：先看应用入口 [src/on_core/engine.py](../src/on_core/engine.py)，再看单会话入口 [src/on_core/session.py](../src/on_core/session.py)，最后看 ReAct 主循环 [src/on_core/_internal/loop/turn.py](../src/on_core/_internal/loop/turn.py)。
-3. **改完跑一次检查**：`bash tests/run.sh all`（第 3 章的 7 层单向依赖边界由 `tests/test_architecture.py` 和 `tests/test_boundaries.py` 自动守护）。
+3. **改完跑一次检查**：`bash tests/run.sh all`（第 3 章的显式 DAG 依赖边界由 `tests/test_architecture.py` 和 `tests/test_boundaries.py` 自动守护）。
 
 代码约定：
 

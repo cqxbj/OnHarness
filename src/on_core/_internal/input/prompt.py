@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING
 
 from on_core.contracts import ChecklistStatus
 
-from ..primitives.sandbox import SandboxStatus
 from ..primitives.tasks import TaskResult
 from ..state.checklist import ChecklistItemInternal
+from ..state.types import SandboxStatus
 from .messages import Messages, format_context_capacity
 from .prompt_framing import render_untrusted_block
 from .prompt_task import short_task_label

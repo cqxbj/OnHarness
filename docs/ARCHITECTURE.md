@@ -112,8 +112,8 @@ architecture and boundary checks).
 
 Focusing on `src/on_core/`, it draws one hard line between its **public surface**
 and its **internal implementation**: frontends import exclusively from the root
-package, while the core layers live inside `_internal/` across **seven layers
-arranged in a strict six-rank downward-only DAG**:
+package, while the core layers live inside `_internal/` across **seven domain
+layers governed by an explicit acyclic dependency graph (DAG)**:
 
 ```text
 src/
@@ -124,31 +124,52 @@ src/
     __init__.py               # Only public entry: Engine / Session / events / contracts / __version__
     engine.py · session.py    # App control plane & per-conversation handle
     events.py · contracts.py  # Public events & strongly typed data contracts
-    _internal/                # Private implementation (frontends must never import; strict downward-only DAG)
-      loop/                   # [Rank 5] Orchestration & loop (session_environment / session_orchestrator / queue / turn / tool_dispatch / session_* / session_bridge)
-      guards/                 # [Rank 4] Minimal guardrails (permissions / permissions_store / hooks)
-      input/                  # [Rank 3] Input parsing & model context assembly (commands / messages / tool_schemas / prompt / agent)
-      actions/                # [Rank 2] Capabilities & actions (tools/{files,web,shell,mcp,context,agent} · mcp; peer to model)
-      model/                  # [Rank 2] Stateless provider adapter (llm; peer to actions)
-      state/                  # [Rank 1] Business state & shared contracts (config / memory / skills / checklist / constants / types)
-      primitives/             # [Rank 0] Domain-agnostic OS/disk/async primitives (persistence / shell_env / sandbox / tasks; stdlib-only)
+    _internal/                # Private implementation (frontends must never import; explicit DAG)
+      loop/                   # Orchestration & loop (session_environment / session_orchestrator / queue / turn / tool_dispatch / session_* / session_bridge)
+      input/                  # Input parsing & model context assembly (commands / messages / tool_schemas / prompt / agent)
+      actions/                # Capabilities & actions (tools/{files,web,shell,mcp,context,agent} · mcp)
+      model/                  # Stateless provider adapter (llm)
+      guards/                 # Security & lifecycle guardrails (permissions / permissions_store / hooks / sandbox + _sandbox_*)
+      state/                  # Business state & shared contracts (config / memory / skills / checklist / constants / types)
+      primitives/             # Domain-agnostic OS/disk/async primitives (confined_fs / persistence / shell_env / tasks; stdlib-only)
 ```
 
-**How the 7 internal layers map to Section 2's stages:**
+```text
+                      ┌──────────┐
+                      │   loop   │   Orchestration
+                      └────┬─────┘
+          ┌─────────┬──────┴──────┬─────────┐
+          ▼         ▼             ▼         ▼
+      ┌───────┐ ┌────────┐   ┌────────┐ ┌───────┐
+      │ input │→│actions │──→│ guards │ │ model │   Domain layers (explicit edges only)
+      └───┬───┘ └───┬────┘   └───┬────┘ └───┬───┘
+          │         │            │          │
+          └─────────┴─────┬──────┴──────────┘
+                          ▼
+                     ┌─────────┐
+                     │  state  │   Business state & shared leaf types
+                     └────┬────┘
+                          ▼
+                    ┌────────────┐
+                    │ primitives │   Domain-agnostic OS / FS / async primitives
+                    └────────────┘
+```
 
-| Layer | Rank | Stage | One-Line Focus |
+**How the 7 internal layers map to Section 2's stages and allowed dependencies:**
+
+| Layer | Allowed Dependencies | Stage | One-Line Focus |
 | --- | --- | --- | --- |
-| `loop/` | Rank 5 | 2 / 3 / 4 / 5 | Session state, queuing, ReAct loop, tool dispatch, session bridge, archive encode/store |
-| `guards/` | Rank 4 | 4 | Pure guardrails: permission gates and pre-execution lifecycle hooks (no session bridge or command router) |
-| `input/` | Rank 3 | 2 / 3 / 4 | User input parsing (`/` commands & `@file`) + model input assembly (`Messages`, direct `tool_schemas`, prompts, profiles) |
-| `actions/` | Rank 2 | 4 | Built-in tools (schema & handler together in one file) and MCP runtime; independent peer to `model/` |
-| `model/` | Rank 2 | 4 | Stateless provider requests, streaming parse, model discovery, quota; independent peer to `actions/` |
-| `state/` | Rank 1 | 1 / 2 / 4 | Business state & cross-session assets (config, memory, skills, checklist) plus shared leaf types |
-| `primitives/` | Rank 0 | 1 / 5 | Domain-agnostic primitives: data paths & atomic writes, login-shell env snapshot, OS shell sandboxes (macOS Seatbelt / Linux Bubblewrap / Windows MXC), and background `TaskRegistry` |
+| `loop/` | `input`, `actions`, `model`, `guards`, `state`, `primitives` | 2 / 3 / 4 / 5 | Session state, queuing, ReAct loop, tool dispatch, session bridge, archive encode/store |
+| `guards/` | `state`, `primitives` | 4 | Security & lifecycle guardrails: permission gates, pre-execution hooks, and OS shell sandboxes (Seatbelt / Bubblewrap / MXC) |
+| `input/` | `actions`, `state`, `primitives` | 2 / 3 / 4 | User input parsing (`/` commands & `@file`) + model input assembly (`Messages`, direct `tool_schemas`, prompts, profiles) |
+| `actions/` | `guards` (`sandbox` only), `state`, `primitives` | 4 | Built-in tools (schema & handler together in one file) and MCP runtime; invokes `guards/sandbox` directly without seeing policy or hooks |
+| `model/` | `state`, `primitives` | 4 | Stateless provider requests, streaming parse, model discovery, quota; completely isolated from `actions`, `guards`, and `input` |
+| `state/` | `primitives` | 1 / 2 / 4 | Business state & cross-session assets (config, memory, skills, checklist) plus shared leaf types (incl. `SandboxStatus`) |
+| `primitives/` | *(none)* | 1 / 5 | Domain-agnostic primitives: bounded root-pinned filesystem I/O (`confined_fs`), data paths & atomic writes (`persistence`), login-shell env snapshot (`shell_env`), and background `TaskRegistry` (`tasks`) |
 
 Four structural invariants:
 
-1. **Strict one-way DAG**: Frontends import only from `on_core`; the seven layers depend strictly downward (`loop(5) → guards(4) → input(3) → actions(2) / model(2) → state(1) → primitives(0)`). `actions/` and `model/` are independent peers, and `input/tool_schemas.py` reads tool specs directly from `actions/tools` with zero split files and zero cycles.
+1. **Explicit acyclic DAG**: Frontends import only from `on_core`; internal imports must stay inside the explicit `ALLOWED_DEPS` adjacency table above (verified cycle-free in `tests/test_architecture.py`). `model/` and `guards/` depend only on `state/` and `primitives/`; `input/` never imports `model/` or `guards/` (reading `tool_schemas` from `actions/tools` and `SandboxStatus` from `state/types`); `actions/tools/` may only call `guards/sandbox` and never `guards/permissions` or `guards/hooks`.
 2. **Domain formats vs. low-level primitives**: Each domain module owns its own schema, validation, and store (`config`, `memory`, `skills`, `mcp`, `permissions` / `permissions_store`, `session_store`), while every physical disk write routes through `primitives/persistence.py`.
 3. **Defaults vs. live state**: `config.json` governs defaults for new sessions; `session.json` pins each chat's own state; per-session ephemeral connections never touch disk.
 4. **Pure policy vs. side effects**: Permission evaluation is pure; prompting, tool execution, and disk writes happen in upper layers.
@@ -217,6 +238,7 @@ same contract in Section 2 Stages 1–2.
 - **Human-in-the-Loop permission gates**: Round 1's location/weather lookups and Turn 2's read-only actions (searching cafes and checking exhibition hours) run automatically, whereas changing memory, running shell commands, or calling external MCP tools require graduated control. File writes are contained to the workspace by the `write`/`edit` tools themselves (through the confined filesystem primitives), not by the permission engine. Two modes (`plan` read-only / `build` default when an OS shell sandbox is active: built-in tools, enabled MCP, and sandboxed shell run automatically, with static shell `deny`/`confirm` rules) combine with three outcomes (`ALLOW` / `CONFIRM` / `DENY`) in a simple linear pipeline (`feature_gate` → `read` allow → `mode_gate` → `sandbox_gate` → `shell rules` / defaults).
 - **Pure decision vs. side effects**: Evaluating whether an action is permitted is a pure, side-effect-free function — no UI prompts, no state mutations — making rule previews and rigorous testing straightforward; triggering confirmation prompts and scoping any "allow for this session" grant to the active chat happen up in `loop/` via `session_bridge`, while `permissions.json` persists downward through `primitives/persistence.py`.
 - **Programmable pre-hooks (`hooks`)**: Beyond built-in rules, plugins can attach pre-execution checks before a tool runs (`pre_tool_use`) or before compaction (`pre_compact`) to audit or veto risky actions. Pre-hooks can veto execution cleanly, while handler failures stay strictly isolated so extensions never crash the core loop.
+- **OS shell sandboxes (`sandbox.py` · `_sandbox_{macos,linux,windows}.py`)**: A platform-dispatch guardrail over three isolated, stdlib-only backends — macOS Seatbelt (`sandbox-exec`), Linux Bubblewrap (`bwrap`), and Windows MXC ProcessContainer (`wxc-exec.exe`, with on-demand standalone download). All three enforce one contract: reads and network stay allowed while shell writes are restricted to the session workspace and temp dirs (failing closed when unavailable). Linux unshares PID/IPC namespaces (private `/proc`, tmpfs `/tmp` and `/run`, stripped host IPC env); macOS denies LaunchServices/AppleEvent/signal escape paths except signals within the same sandbox instance; a normal shell call's process group is cleaned up when it returns. Keeping sandbox enforcement in `guards/` centralizes security policy and future configurable sandbox rules alongside `permissions` without exposing approval policy to `actions/`.
 
 ### 4.4 Full Model Input Assembly (`_internal/input/`)
 
@@ -294,10 +316,10 @@ Messages
 
 **Core idea: Separate *what domain data looks like* from *how bytes reach disk and how OS subprocesses see the environment* — a single stdlib-only, domain-agnostic primitives layer at the very bottom of the stack.**
 
+- **Bounded filesystem safety (`confined_fs.py`)**: Root-pinned (`PinnedRoot` via `(st_dev, st_ino)`), symlink- and TOCTOU-safe bounded directory I/O (`openat` with `O_NOFOLLOW | O_DIRECTORY` on POSIX and reparse-point checks on Windows), shared across `persistence`, `state`, `guards/sandbox`, `actions`, `input`, and `loop`.
 - **Single physical write outlet (`persistence.py`)**: Defines the application data directory layout (`DataPaths`, `.on-harness/` in development or OS-standard per-user data dirs when packaged) and provides **crash-safe atomic write primitives** for JSON and text — writing a private temporary file (`0600` file / `0700` directory), flushing with `fsync`, and atomically swapping it into place with `os.replace` so crashes or power loss never leave half-written corrupted JSON.
 - **Shared primitives, domain-owned formats**: Every domain module above (`state/config`, `state/memory`, `state/skills`, `actions/mcp`, `guards/permissions` / `guards/permissions_store`, `loop/session_store`) keeps its own schema, validation, and serialization right next to its business rules, and routes every physical write through `primitives/persistence.py` — preserving *one feature per file* while centralizing layout, permissions, and crash safety in one place.
 - **Login-shell environment snapshot (`shell_env.py`)**: Packaged desktop launches often miss terminal `PATH` entries; this module probes and caches the user's login-shell environment once per process so `shell` tools and MCP subprocesses inherit a consistent environment safely.
-- **OS shell sandboxes (`sandbox.py` · `_sandbox_{macos,linux,windows}.py`)**: A thin platform-dispatch facade over three isolated, stdlib-only backends — macOS Seatbelt (`sandbox-exec`), Linux Bubblewrap (`bwrap`), and Windows MXC ProcessContainer (`wxc-exec.exe`, with on-demand standalone download). All three enforce one contract: reads and network stay allowed while shell writes are restricted to the session workspace and temp dirs (explicit fallback elsewhere). Linux unshares PID/IPC namespaces (private `/proc`, tmpfs `/tmp` and `/run`, stripped host IPC env); macOS denies LaunchServices/AppleEvent/signal escape paths except signals within the same sandbox instance; a normal shell call's process group is cleaned up when it returns.
 - **Background task registry (`tasks.py`)**: Session-owned lifecycle registry (`TaskRegistry`) capping concurrent background `shell` tasks, delivering one-shot completion notices (`<task-result>`), supporting no-timeout long-running services, and cancelling tasks cleanly on clear/close.
 
 ## 5. Getting Started & Code Conventions
@@ -306,7 +328,7 @@ Messages
 
 1. **Run the app**: Launch `python src/main.py` and send one message to see streaming replies, confirmation dialogs, and model switching in action.
 2. **Read 3 key files alongside Section 2**: Start with [src/on_core/engine.py](../src/on_core/engine.py), then [src/on_core/session.py](../src/on_core/session.py), and then the ReAct loop in [src/on_core/_internal/loop/turn.py](../src/on_core/_internal/loop/turn.py).
-3. **Verify any edit**: Run `bash tests/run.sh all` (the seven-layer downward-only boundaries in Section 3 are checked automatically by `tests/test_architecture.py` and `tests/test_boundaries.py`).
+3. **Verify any edit**: Run `bash tests/run.sh all` (the explicit DAG dependency boundaries in Section 3 are checked automatically by `tests/test_architecture.py` and `tests/test_boundaries.py`).
 
 Code conventions:
 

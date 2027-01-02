@@ -24,8 +24,8 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from .confined_fs import PinnedRoot, RootInput, verify_pinned_root
-from .persistence import user_dir
+from ..primitives.confined_fs import PinnedRoot, RootInput, verify_pinned_root
+from ..primitives.persistence import user_dir
 
 WXC_EXEC_ENV_VAR = "ON_HARNESS_WXC_EXEC"
 MXC_CONFIG_ENV_VAR = "MXC_CONFIG_BASE64"
@@ -699,7 +699,7 @@ def install_wxc_exec(
 
 
 # ---------------------------------------------------------------------------
-# 4. CLI entry point (python -m on_core._internal.primitives._sandbox_windows)
+# 4. CLI entry point (python -m on_core._internal.guards._sandbox_windows)
 # ---------------------------------------------------------------------------
 
 

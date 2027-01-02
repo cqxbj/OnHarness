@@ -1,7 +1,7 @@
 """Pure internal-to-contract projection helpers for :mod:`on_core.engine`.
 
 Kept at the package root beside ``engine.py`` (outside ``on_core._internal``)
-so ``on_core``'s internal seven-layer dependency invariants stay untouched.
+so ``on_core``'s internal DAG dependency invariants stay untouched.
 """
 
 from __future__ import annotations
