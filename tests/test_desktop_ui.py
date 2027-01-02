@@ -945,3 +945,159 @@ def test_sidebar_session_age_is_compact_and_right_aligned() -> None:
     assert age_text.no_wrap is True
     assert age_text.text_align == ft.TextAlign.RIGHT
     assert " " not in (age_text.value or "")
+
+
+def test_write_and_edit_cards_tint_diff_rows_and_stay_clickable_without_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Write/edit previews use green/red washes and stay clickable across memo skips."""
+    from on_desktop.state.transcript import ToolCall
+    from on_desktop.ui.chat import transcript_view as tv
+    from on_desktop.ui.theme import build_palette
+
+    opened: list[tuple[object, object]] = []
+
+    def fake_open_detail(*, title: object, content: object) -> None:
+        opened.append((title, content))
+
+    # Simulate a severed Flet @ft.memo context chain (use_optional_controller() -> None):
+    # passing on_open_tool_detail directly guarantees clicks still work after sidebar toggles.
+    monkeypatch.setattr(tv, "use_optional_controller", lambda: None)
+
+    def _render_card(call: ToolCall, palette: Any) -> ft.Container:
+        page = _FakePage()
+        token = _context_page.set(page)
+        try:
+            comp = Renderer(None).render(
+                tv.ToolCallView,
+                call,
+                palette,
+                400,
+                False,
+                on_open_tool_detail=fake_open_detail,
+            )
+            comp._state.mounted = True
+            rendered = Renderer(comp).render(comp.fn, *comp.args, **comp.kwargs)
+            assert isinstance(rendered, ft.Container)
+            return rendered
+        finally:
+            _context_page.reset(token)
+
+    for appearance in ("light", "dark"):
+        palette = build_palette(appearance)
+        tokens = tv._diff_colors(palette)
+
+        # 1. Write card: green background wash + neutral code ink, whole card clickable.
+        write_call = ToolCall(
+            id="w1",
+            name="write",
+            args={
+                "path": "/tmp/messi_dribble.html",
+                "content": '<html lang="zh-CN">\n' * 40,
+            },
+            output="ok",
+        )
+        write_card = _render_card(write_call, palette)
+        assert write_card.on_click is not None
+        assert write_card.on_hover is None  # GPU-native ink hover avoids Python hover churn
+        code_texts = [
+            ctrl
+            for ctrl in _walk(write_card)
+            if isinstance(ctrl, ft.Text) and '<html lang="zh-CN">' in (ctrl.value or "")
+        ]
+        assert code_texts
+        assert code_texts[0].style is not None
+        assert code_texts[0].style.color == palette.text
+        assert code_texts[0].no_wrap is True
+        assert code_texts[0].selectable is False
+        assert any(
+            isinstance(ctrl, ft.Container) and ctrl.bgcolor == tokens["add_bg"]
+            for ctrl in _walk(write_card)
+        )
+        all_write_texts = "\n".join(_texts(write_card))
+        assert "View full file" in all_write_texts
+        assert "Click header to view full" not in all_write_texts
+
+        opened.clear()
+        write_card.on_click(None)
+        assert len(opened) == 1
+        modal_code = [
+            ctrl
+            for ctrl in _walk(opened[0][1])
+            if isinstance(ctrl, ft.Text) and '<html lang="zh-CN">' in (ctrl.value or "")
+        ]
+        assert modal_code and modal_code[0].selectable is True
+        assert "Raw arguments" in "\n".join(_texts(opened[0][1]))
+
+        # 2. Edit card: del/add hunks use red/green washes + neutral ink, O(hunks) controls.
+        edit_call = ToolCall(
+            id="e1",
+            name="edit",
+            args={
+                "path": "/tmp/demo.py",
+                "oldString": (
+                    "def old_fn(): return 1\nkeep = True\n"
+                    + "\n".join(f"old_{i} = {i}" for i in range(15))
+                ),
+                "newString": (
+                    "def new_fn(): return 2\nkeep = True\n"
+                    + "\n".join(f"new_{i} = {i}" for i in range(15))
+                ),
+            },
+            output="ok",
+        )
+        edit_card = _render_card(edit_call, palette)
+        assert edit_card.on_click is not None
+        assert edit_card.on_hover is None
+        del_texts = [
+            ctrl
+            for ctrl in _walk(edit_card)
+            if isinstance(ctrl, ft.Text) and "def old_fn(): return 1" in (ctrl.value or "")
+        ]
+        add_texts = [
+            ctrl
+            for ctrl in _walk(edit_card)
+            if isinstance(ctrl, ft.Text) and "def new_fn(): return 2" in (ctrl.value or "")
+        ]
+        assert del_texts and del_texts[0].selectable is False
+        assert add_texts and add_texts[0].selectable is False
+        assert any(
+            isinstance(ctrl, ft.Container) and ctrl.bgcolor == tokens["del_bg"]
+            for ctrl in _walk(edit_card)
+        )
+        assert any(
+            isinstance(ctrl, ft.Container) and ctrl.bgcolor == tokens["add_bg"]
+            for ctrl in _walk(edit_card)
+        )
+        assert "View full diff" in "\n".join(_texts(edit_card))
+
+        opened.clear()
+        edit_card.on_click(None)
+        assert len(opened) == 1
+
+
+def test_app_layout_wrappers_stay_static_above_memo_context_panes() -> None:
+    """Layout containers wrapping @ft.memo panes must not subscribe to contexts.
+
+    Flet 1.2's @ft.memo skip path does not rebind child `_parent_component`
+    weakrefs when a parent re-renders; keeping `_AppShell`, `_MainFrame`, and
+    `_ContentPane` free of `use_*` subscriptions prevents context loss and
+    scheduler crashes on sidebar/theme updates.
+    """
+    import ast
+
+    app_path = Path(__file__).resolve().parents[1] / "src" / "on_desktop" / "app.py"
+    tree = ast.parse(app_path.read_text(encoding="utf-8"), filename=str(app_path))
+    static_wrappers = {"_AppShell", "_MainFrame", "_ContentPane"}
+    found: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name in static_wrappers:
+            found.add(node.name)
+            for child in ast.walk(node):
+                if isinstance(child, ast.Call) and isinstance(child.func, ast.Name):
+                    assert not child.func.id.startswith("use_"), (
+                        f"{node.name} must not call {child.func.id}()"
+                    )
+    assert found == static_wrappers
+
+

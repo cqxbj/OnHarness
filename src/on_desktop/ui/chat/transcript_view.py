@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import difflib
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import flet as ft
@@ -35,7 +36,7 @@ from ...state.transcript import (
 )
 from ...state.ui_state import ActivitySnapshot
 from ..context import use_optional_controller
-from ..hooks import hover_on, use_hover
+from ..hooks import use_hover
 from ..theme import (
     DEFAULT_CONTENT_WIDTH,
     DISPLAY_FONT,
@@ -376,6 +377,9 @@ def SegmentView(
     return ft.Column(controls, spacing=10, tight=True)
 
 
+MemoSegment = ft.memo(SegmentView)
+
+
 _DIFF_LINE_COUNT_CACHE: dict[int, tuple[str, int]] = {}
 
 
@@ -421,20 +425,35 @@ def _diff_preview_text(text: str, sign: str, preview_chars: int) -> tuple[str, i
 
 
 _INLINE_DIFF_MAX_CHARS = 8_000
-_INLINE_DIFF_MAX_PREVIEW_LINES = 18
+_INLINE_DIFF_MAX_PREVIEW_LINES = 14
+
+
+def _split_display_path(raw_path: str) -> tuple[str, str]:
+    """Return ``(filename, parent_prefix)`` for clean file card headers."""
+    cleaned = raw_path.strip()
+    if not cleaned:
+        return "", ""
+    path = Path(cleaned)
+    name = path.name or cleaned
+    parent = str(path.parent)
+    if parent in ("", ".") or parent == cleaned:
+        return name, ""
+    sep = "\\" if "\\" in cleaned and "/" not in cleaned else "/"
+    prefix = parent if parent.endswith(sep) else f"{parent}{sep}"
+    return name, prefix
 
 
 def _diff_colors(palette: Palette) -> dict[str, str]:
-    """Ultra-light editorial red/green tokens: neutral code ink + whisper tints."""
+    """Clean red/green diff washes with crisp neutral code ink."""
     if palette.is_dark:
         return {
-            "add_bg": "#112119",
-            "add_gutter_bg": "#14291e",
+            "add_bg": "#10261b",
+            "add_gutter_bg": "#153324",
             "add_sign": "#4ade80",
             "add_pill_bg": "#152b1f",
             "add_pill_fg": "#4ade80",
-            "del_bg": "#261418",
-            "del_gutter_bg": "#30181d",
+            "del_bg": "#2b1419",
+            "del_gutter_bg": "#381a21",
             "del_sign": "#f87171",
             "del_pill_bg": "#30181e",
             "del_pill_fg": "#f87171",
@@ -442,14 +461,14 @@ def _diff_colors(palette: Palette) -> dict[str, str]:
             "ctx_gutter_bg": "#161922",
         }
     return {
-        "add_bg": "#f5fbf7",
-        "add_gutter_bg": "#eef8f2",
-        "add_sign": "#1c7c50",
+        "add_bg": "#eef9f2",
+        "add_gutter_bg": "#dff3e7",
+        "add_sign": "#15784c",
         "add_pill_bg": "#eef8f2",
-        "add_pill_fg": "#177047",
-        "del_bg": "#fef6f6",
-        "del_gutter_bg": "#fceeee",
-        "del_sign": "#c73542",
+        "add_pill_fg": "#15784c",
+        "del_bg": "#fdf0f1",
+        "del_gutter_bg": "#f9dfe2",
+        "del_sign": "#b82d3a",
         "del_pill_bg": "#fceeee",
         "del_pill_fg": "#b82d3a",
         "ctx_bg": "#ffffff",
@@ -457,16 +476,22 @@ def _diff_colors(palette: Palette) -> dict[str, str]:
     }
 
 
-def _diff_line_row(
-    sign: str,
-    line_text: str,
+def _diff_hunk_block(
+    gutter_text: str,
+    code_text: str,
     palette: Palette,
     tokens: dict[str, str],
     *,
     kind: str,  # "add" | "del" | "ctx"
-    line_no: int | None = None,
+    selectable: bool = True,
+    horizontal_scroll: bool = False,
+    vertical_padding: float = 4,
 ) -> ft.Container:
-    """One crisp diff line: tinted semantic gutter + neutral ink code text."""
+    """One grouped diff hunk: 1 gutter Text + 1 code Text (O(1) controls per hunk).
+
+    ``no_wrap=True`` keeps gutter lines and code lines strictly 1:1 aligned at
+    any viewport width without allocating per-line Flutter rows.
+    """
     if kind == "add":
         row_bg = tokens["add_bg"]
         gutter_bg = tokens["add_gutter_bg"]
@@ -483,27 +508,29 @@ def _diff_line_row(
         sign_fg = palette.text_tertiary
         code_fg = palette.text_secondary
 
-    gutter_children: list[ft.Control] = []
-    if line_no is not None:
-        gutter_children.append(
-            ft.Text(
-                str(line_no),
-                style=mono_style(palette, size=10, color=palette.text_tertiary),
-                text_align=ft.TextAlign.RIGHT,
-                width=22,
-            )
-        )
-    gutter_children.append(
-        ft.Text(
-            sign,
-            style=mono_style(
-                palette,
-                size=11,
-                weight=ft.FontWeight.W_600 if kind != "ctx" else ft.FontWeight.W_400,
-                color=sign_fg,
+    code_ctrl = ft.Text(
+        code_text if code_text else " ",
+        font_family=MONO_FONT,
+        style=mono_style(palette, size=11.5, color=code_fg, height=1.5),
+        no_wrap=True,
+        selectable=selectable,
+    )
+    code_pane: ft.Control = (
+        ft.Container(
+            expand=True,
+            padding=ft.Padding.symmetric(horizontal=11, vertical=vertical_padding),
+            content=ft.Row(
+                [code_ctrl],
+                scroll=ft.ScrollMode.AUTO,
+                tight=True,
             ),
-            text_align=ft.TextAlign.CENTER,
-            width=12,
+        )
+        if horizontal_scroll
+        else ft.Container(
+            expand=True,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            padding=ft.Padding.symmetric(horizontal=11, vertical=vertical_padding),
+            content=code_ctrl,
         )
     )
     return ft.Container(
@@ -512,24 +539,21 @@ def _diff_line_row(
             [
                 ft.Container(
                     bgcolor=gutter_bg,
-                    padding=ft.Padding.symmetric(horizontal=7, vertical=2),
-                    content=ft.Row(
-                        gutter_children,
-                        spacing=4,
-                        tight=True,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                ),
-                ft.Container(
-                    expand=True,
-                    padding=ft.Padding.symmetric(horizontal=10, vertical=2),
+                    padding=ft.Padding.symmetric(horizontal=9, vertical=vertical_padding),
                     content=ft.Text(
-                        line_text if line_text else " ",
+                        gutter_text,
                         font_family=MONO_FONT,
-                        style=mono_style(palette, size=11.5, color=code_fg, height=1.48),
-                        selectable=True,
+                        style=mono_style(
+                            palette,
+                            size=11.5,
+                            weight=ft.FontWeight.W_500 if kind != "ctx" else ft.FontWeight.W_400,
+                            color=sign_fg,
+                            height=1.5,
+                        ),
+                        no_wrap=True,
                     ),
                 ),
+                code_pane,
             ],
             spacing=0,
             vertical_alignment=ft.CrossAxisAlignment.START,
@@ -548,24 +572,69 @@ def _stat_pill(text: str, *, bg: str, fg: str, palette: Palette) -> ft.Container
     )
 
 
+def _preview_footer(
+    summary: str,
+    palette: Palette,
+    *,
+    action_label: str = "View full",
+) -> ft.Container:
+    soft_line = ft.Colors.with_opacity(0.5, palette.border)
+    return ft.Container(
+        bgcolor=palette.surface,
+        border=ft.Border.only(top=ft.BorderSide(0.5, soft_line)),
+        padding=ft.Padding.symmetric(horizontal=12, vertical=5.5),
+        content=ft.Row(
+            [
+                ft.Text(
+                    summary,
+                    style=mono_style(palette, size=10.5, color=palette.text_tertiary),
+                    expand=True,
+                ),
+                ft.Row(
+                    [
+                        ft.Text(
+                            action_label,
+                            size=palette.fs(10.5),
+                            weight=ft.FontWeight.W_500,
+                            color=palette.text_secondary,
+                        ),
+                        ft.Icon(
+                            ft.Icons.CHEVRON_RIGHT_ROUNDED,
+                            size=14,
+                            color=palette.text_tertiary,
+                        ),
+                    ],
+                    spacing=1,
+                    tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            ],
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+
+
 def _write_body_sections(
     added: str,
     palette: Palette,
     *,
+    path: str = "",
     preview_chars: int | None,
+    selectable: bool = True,
 ) -> tuple[list[ft.Control], list[ft.Control]]:
-    """Return ``(header_pills, body_sections)`` for one write card."""
+    """Return ``(header_pills, body_sections)`` for one O(1)-control green write card."""
+    _ = path
     tokens = _diff_colors(palette)
     line_count = _diff_line_count(added)
     if preview_chars is None:
-        shown_text, hidden_chars = added.rstrip("\n"), 0
+        shown_lines = added.splitlines()
+        hidden_lines = 0
     else:
-        shown_text, hidden_chars = _diff_preview_text(added, "", preview_chars)
-    lines = shown_text.splitlines() if shown_text else []
-    if preview_chars is not None and len(lines) > _INLINE_DIFF_MAX_PREVIEW_LINES:
-        kept = "\n".join(lines[:_INLINE_DIFF_MAX_PREVIEW_LINES])
-        hidden_chars = max(hidden_chars, max(1, len(added) - len(kept)))
-        lines = lines[:_INLINE_DIFF_MAX_PREVIEW_LINES]
+        shown_text, _hidden_chars = _diff_preview_text(added, "", preview_chars)
+        shown_lines = (shown_text.splitlines() if shown_text else [])[
+            :_INLINE_DIFF_MAX_PREVIEW_LINES
+        ]
+        hidden_lines = max(0, line_count - len(shown_lines))
 
     pills: list[ft.Control] = [
         _stat_pill(
@@ -576,71 +645,28 @@ def _write_body_sections(
         )
     ]
 
-    gutter_lines = "\n".join(f"{idx:>3} +" for idx in range(1, len(lines) + 1)) or "  1 +"
-    code_block = "\n".join(lines) if lines else "—"
-    soft_line = ft.Colors.with_opacity(0.5, palette.border)
-    body = ft.Container(
-        bgcolor=tokens["ctx_bg"],
-        content=ft.Row(
-            [
-                ft.Container(
-                    bgcolor=tokens["add_gutter_bg"],
-                    padding=ft.Padding.symmetric(horizontal=9, vertical=9),
-                    content=ft.Text(
-                        gutter_lines,
-                        font_family=MONO_FONT,
-                        style=mono_style(
-                            palette,
-                            size=11.5,
-                            weight=ft.FontWeight.W_500,
-                            color=tokens["add_sign"],
-                            height=1.55,
-                        ),
-                    ),
-                ),
-                ft.Container(
-                    expand=True,
-                    padding=ft.Padding.symmetric(horizontal=12, vertical=9),
-                    content=ft.Text(
-                        code_block,
-                        font_family=MONO_FONT,
-                        style=mono_style(
-                            palette,
-                            size=11.5,
-                            color=palette.text_body,
-                            height=1.55,
-                        ),
-                        selectable=True,
-                    ),
-                ),
-            ],
-            spacing=0,
-            vertical_alignment=ft.CrossAxisAlignment.START,
-        ),
+    display_lines = shown_lines if shown_lines else ["—"]
+    width = max(2, len(str(len(display_lines))))
+    gutter_lines = "\n".join(f"{idx:>{width}} +" for idx in range(1, len(display_lines) + 1))
+    code_block = "\n".join(display_lines)
+    body = _diff_hunk_block(
+        gutter_lines,
+        code_block,
+        palette,
+        tokens,
+        kind="add",
+        selectable=selectable,
+        horizontal_scroll=(preview_chars is None),
+        vertical_padding=8,
     )
 
     sections: list[ft.Control] = [body]
-    if hidden_chars:
+    if hidden_lines:
         sections.append(
-            ft.Container(
-                bgcolor=palette.surface,
-                border=ft.Border.only(top=ft.BorderSide(0.5, soft_line)),
-                padding=ft.Padding.symmetric(horizontal=12, vertical=5),
-                content=ft.Row(
-                    [
-                        ft.Text(
-                            f"… {hidden_chars:,} more chars",
-                            style=mono_style(palette, size=10.5, color=palette.text_tertiary),
-                            expand=True,
-                        ),
-                        ft.Text(
-                            "Click header to view full",
-                            size=palette.fs(10.5),
-                            color=palette.text_tertiary,
-                        ),
-                    ],
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
+            _preview_footer(
+                f"… {hidden_lines:,} more line{'s' if hidden_lines != 1 else ''}",
+                palette,
+                action_label="View full file",
             )
         )
     return pills, sections
@@ -650,17 +676,19 @@ def _write_card(
     added: str,
     palette: Palette,
     *,
+    path: str = "",
     preview_chars: int | None,
 ) -> ft.Container:
     """Standalone file-write card used inside the tool-detail modal."""
     tokens = _diff_colors(palette)
     pills, body_sections = _write_body_sections(
-        added, palette, preview_chars=preview_chars
+        added, palette, path=path, preview_chars=preview_chars
     )
+    filename, _parent = _split_display_path(path)
     header = ft.Container(
         bgcolor=palette.surface_raised,
         border=ft.Border.only(bottom=ft.BorderSide(1, palette.border)),
-        padding=ft.Padding.symmetric(horizontal=12, vertical=6.5),
+        padding=ft.Padding.symmetric(horizontal=12, vertical=7),
         content=ft.Row(
             [
                 ft.Container(
@@ -670,13 +698,16 @@ def _write_card(
                     bgcolor=tokens["add_sign"],
                 ),
                 ft.Text(
-                    "Written",
-                    size=palette.fs(11),
+                    filename or "Written",
+                    size=palette.fs(11.5),
                     weight=ft.FontWeight.W_600,
                     color=palette.text,
+                    font_family=MONO_FONT if filename else None,
+                    max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                    expand=True,
                 ),
                 *pills,
-                ft.Container(expand=True),
             ],
             spacing=7,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -689,7 +720,7 @@ def _write_card(
             tight=True,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
-        bgcolor=tokens["ctx_bg"],
+        bgcolor=tokens["add_bg"],
         border=ft.Border.all(1, palette.border),
         border_radius=10,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
@@ -742,9 +773,12 @@ def _edit_diff_body_sections(
     added: str,
     palette: Palette,
     *,
+    path: str = "",
     preview_chars: int | None,
+    selectable: bool = True,
 ) -> tuple[list[ft.Control], list[ft.Control]]:
-    """Return ``(stat_pills, body_sections)`` for one unified edit diff card."""
+    """Return ``(stat_pills, body_sections)`` grouped into O(hunks) controls."""
+    _ = path
     tokens = _diff_colors(palette)
     all_rows, del_count, add_count = _compute_unified_diff_rows(removed, added)
     max_rows = _INLINE_DIFF_MAX_PREVIEW_LINES if preview_chars is not None else len(all_rows)
@@ -771,49 +805,57 @@ def _edit_diff_body_sections(
             )
         )
 
-    line_controls: list[ft.Control] = [
-        _diff_line_row(
-            "+" if kind == "add" else ("−" if kind == "del" else " "),
-            text,
-            palette,
-            tokens,
-            kind=kind,
+    # Group contiguous rows of the same kind into one hunk block so a 100-line
+    # diff renders ~10 controls instead of ~700 per-line controls.
+    hunk_controls: list[ft.Control] = []
+    current_kind: str | None = None
+    current_lines: list[str] = []
+
+    def _flush_hunk() -> None:
+        if current_kind is None or not current_lines:
+            return
+        sign = "+" if current_kind == "add" else ("−" if current_kind == "del" else " ")
+        gutter = "\n".join(sign for _ in current_lines)
+        code = "\n".join(current_lines)
+        hunk_controls.append(
+            _diff_hunk_block(
+                gutter,
+                code,
+                palette,
+                tokens,
+                kind=current_kind,
+                selectable=selectable,
+                horizontal_scroll=(preview_chars is None),
+                vertical_padding=3,
+            )
         )
-        for kind, text in shown_rows
-    ]
+
+    for kind, text in shown_rows:
+        if kind != current_kind:
+            _flush_hunk()
+            current_kind = kind
+            current_lines = [text]
+        else:
+            current_lines.append(text)
+    _flush_hunk()
+
     body = ft.Container(
         bgcolor=tokens["ctx_bg"],
         content=ft.Column(
-            line_controls,
+            hunk_controls,
             spacing=0,
             tight=True,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
     )
 
-    soft_line = ft.Colors.with_opacity(0.5, palette.border)
     sections: list[ft.Control] = [body]
     if hidden_rows:
         sections.append(
-            ft.Container(
-                bgcolor=palette.surface,
-                border=ft.Border.only(top=ft.BorderSide(0.5, soft_line)),
-                padding=ft.Padding.symmetric(horizontal=12, vertical=5),
-                content=ft.Row(
-                    [
-                        ft.Text(
-                            f"… {hidden_rows} more diff line{'s' if hidden_rows != 1 else ''}",
-                            style=mono_style(palette, size=10.5, color=palette.text_tertiary),
-                            expand=True,
-                        ),
-                        ft.Text(
-                            "Click header to view full",
-                            size=palette.fs(10.5),
-                            color=palette.text_tertiary,
-                        ),
-                    ],
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
+            _preview_footer(
+                f"… {hidden_rows:,} more diff line{'s' if hidden_rows != 1 else ''}",
+                palette,
+                action_label="View full diff",
             )
         )
     return pills, sections
@@ -824,27 +866,32 @@ def _edit_diff_card(
     added: str,
     palette: Palette,
     *,
+    path: str = "",
     preview_chars: int | None,
 ) -> ft.Container:
-    """Standalone unified diff card used inside the tool-detail modal."""
+    """Standalone diff card used inside the tool-detail modal."""
     tokens = _diff_colors(palette)
     pills, body_sections = _edit_diff_body_sections(
-        removed, added, palette, preview_chars=preview_chars
+        removed, added, palette, path=path, preview_chars=preview_chars
     )
+    filename, _parent = _split_display_path(path)
     header = ft.Container(
         bgcolor=palette.surface_raised,
         border=ft.Border.only(bottom=ft.BorderSide(1, palette.border)),
-        padding=ft.Padding.symmetric(horizontal=12, vertical=6.5),
+        padding=ft.Padding.symmetric(horizontal=12, vertical=7),
         content=ft.Row(
             [
                 ft.Text(
-                    "Diff",
-                    size=palette.fs(11),
+                    filename or "Diff",
+                    size=palette.fs(11.5),
                     weight=ft.FontWeight.W_600,
                     color=palette.text,
+                    font_family=MONO_FONT if filename else None,
+                    max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                    expand=True,
                 ),
                 *pills,
-                ft.Container(expand=True),
             ],
             spacing=6,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -873,6 +920,7 @@ def _change_preview(
     inset: bool = True,
 ) -> ft.Control | None:
     """Change preview for write/edit cards."""
+    raw_path = str(call.args.get("path") or "")
     if call.name == contracts.ToolName.WRITE:
         removed = ""
         added = str(call.args.get("content") or "")
@@ -884,9 +932,9 @@ def _change_preview(
     if not removed and not added:
         return None
     card = (
-        _edit_diff_card(removed, added, palette, preview_chars=preview_chars)
+        _edit_diff_card(removed, added, palette, path=raw_path, preview_chars=preview_chars)
         if call.name == contracts.ToolName.EDIT
-        else _write_card(added, palette, preview_chars=preview_chars)
+        else _write_card(added, palette, path=raw_path, preview_chars=preview_chars)
     )
     container = ft.Container(content=card)
     if inset:
@@ -966,10 +1014,15 @@ def _detail_block(
 
 
 @ft.component
-def ToolCallView(call: ToolCall, palette: Palette, preview_chars: int, divided: bool):
-    """Self-contained bordered tool card so every tool step stands out cleanly."""
+def ToolCallView(
+    call: ToolCall,
+    palette: Palette,
+    preview_chars: int,
+    divided: bool,
+    on_open_tool_detail: Callable[..., None] | None = None,
+):
+    """Self-contained bordered tool card with GPU-native ink hover (no Python hover churn)."""
     _ = divided  # each tool now renders as its own framed card
-    hovered, hover = use_hover()
     controller = use_optional_controller()
     tool_icon, icon_fg, _icon_bg = _tool_visual(call.name, palette)
 
@@ -977,35 +1030,68 @@ def ToolCallView(call: ToolCall, palette: Palette, preview_chars: int, divided: 
     # with inline stat counts on the header — zero double-nested boxes.
     inline_pills: list[ft.Control] = []
     change_sections: list[ft.Control] = []
+    raw_path = str(call.args.get("path") or "")
     summary_text = tool_summary(call.name, call.args)
+    is_file_change = False
     if call.name == contracts.ToolName.WRITE:
         added = str(call.args.get("content") or "")
         if added:
             inline_pills, change_sections = _write_body_sections(
-                added, palette, preview_chars=preview_chars
+                added,
+                palette,
+                path=raw_path,
+                preview_chars=preview_chars,
+                selectable=False,
             )
-            summary_text = str(call.args.get("path") or summary_text)
+            summary_text = raw_path or summary_text
+            is_file_change = True
     elif call.name == contracts.ToolName.EDIT:
         removed = str(call.args.get("oldString") or "")
         added = str(call.args.get("newString") or "")
         if removed or added:
             inline_pills, change_sections = _edit_diff_body_sections(
-                removed, added, palette, preview_chars=preview_chars
+                removed,
+                added,
+                palette,
+                path=raw_path,
+                preview_chars=preview_chars,
+                selectable=False,
             )
-            summary_text = str(call.args.get("path") or summary_text)
+            summary_text = raw_path or summary_text
+            is_file_change = True
 
     has_error_body = call.output is not None and call.is_error
     has_body = bool(change_sections) or has_error_body
 
-    header_controls: list[ft.Control] = [
-        ft.Icon(tool_icon, size=14, color=icon_fg),
-        ft.Text(
-            call.name,
-            size=palette.fs(11.5),
-            weight=ft.FontWeight.W_600,
-            color=palette.text,
-        ),
-        ft.Text(
+    if is_file_change and raw_path:
+        filename, parent_prefix = _split_display_path(raw_path)
+        path_spans: list[ft.TextSpan] = [
+            ft.TextSpan(
+                filename,
+                style=mono_style(
+                    palette,
+                    size=11.5,
+                    weight=ft.FontWeight.W_600,
+                    color=palette.text,
+                ),
+            )
+        ]
+        if parent_prefix:
+            path_spans.append(
+                ft.TextSpan(
+                    f"  {parent_prefix}",
+                    style=mono_style(palette, size=10.5, color=palette.text_tertiary),
+                )
+            )
+        summary_control: ft.Control = ft.Text(
+            spans=path_spans,
+            font_family=MONO_FONT,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            expand=True,
+        )
+    else:
+        summary_control = ft.Text(
             summary_text,
             size=palette.fs(11.5),
             color=palette.text_tertiary,
@@ -1014,18 +1100,27 @@ def ToolCallView(call: ToolCall, palette: Palette, preview_chars: int, divided: 
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
             expand=True,
+        )
+
+    header_controls: list[ft.Control] = [
+        ft.Icon(tool_icon, size=14, color=icon_fg),
+        ft.Text(
+            call.name,
+            size=palette.fs(11.5),
+            weight=ft.FontWeight.W_600,
+            color=palette.text_secondary if is_file_change else palette.text,
         ),
+        summary_control,
         *inline_pills,
         _tool_status(call, palette),
         ft.Icon(
             ft.Icons.OPEN_IN_FULL_ROUNDED,
-            size=12.5,
-            color=palette.accent if hovered else ft.Colors.TRANSPARENT,
+            size=12,
+            color=ft.Colors.with_opacity(0.55, palette.text_tertiary),
         ),
     ]
 
     soft_line = ft.Colors.with_opacity(0.65, palette.border)
-    header_bg = palette.surface_raised if hovered else palette.surface
     sections: list[ft.Control] = [
         ft.Container(
             content=ft.Row(
@@ -1033,21 +1128,16 @@ def ToolCallView(call: ToolCall, palette: Palette, preview_chars: int, divided: 
                 spacing=7,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-            bgcolor=header_bg,
+            bgcolor=palette.surface,
             border=(
                 ft.Border.only(bottom=ft.BorderSide(0.5, soft_line))
                 if has_body
                 else None
             ),
-            on_hover=hover,
-            on_click=lambda _e: _open_tool_detail(call, palette, controller),
             padding=ft.Padding.symmetric(
                 horizontal=10,
-                vertical=6.5 if has_body else 5.5,
+                vertical=7 if has_body else 5.5,
             ),
-            animate=HOVER_ANIM,
-            ink=True,
-            tooltip="View tool details",
         )
     ]
     sections.extend(change_sections)
@@ -1061,7 +1151,7 @@ def ToolCallView(call: ToolCall, palette: Palette, preview_chars: int, divided: 
                     color=palette.red,
                     font_family=MONO_FONT,
                     style=mono_style(palette, size=11, color=palette.red, height=1.45),
-                    selectable=True,
+                    selectable=False,
                     max_lines=4,
                     overflow=ft.TextOverflow.ELLIPSIS,
                 ),
@@ -1075,7 +1165,7 @@ def ToolCallView(call: ToolCall, palette: Palette, preview_chars: int, divided: 
             0.75,
             ft.Colors.with_opacity(0.32, palette.red)
             if has_error_body
-            else (palette.border_strong if hovered else soft_line),
+            else soft_line,
         )
         if has_body
         else None
@@ -1089,10 +1179,20 @@ def ToolCallView(call: ToolCall, palette: Palette, preview_chars: int, divided: 
         ),
         bgcolor=palette.surface,
         border=card_border,
-        border_radius=8 if not has_body else 9,
+        border_radius=8 if not has_body else 10,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-        animate=HOVER_ANIM,
+        on_click=lambda _e: _open_tool_detail(
+            call,
+            palette,
+            controller,
+            open_detail=on_open_tool_detail,
+        ),
+        ink=True,
+        tooltip="View tool details",
     )
+
+
+MemoToolCall = ft.memo(ToolCallView)
 
 
 def _group_mix(calls: list[ToolCall]) -> str:
@@ -1155,14 +1255,53 @@ def _tool_detail_title(call: ToolCall, palette: Palette) -> ft.Row:
     )
 
 
+def _collapsible_raw_arguments(args_text: str, palette: Palette) -> ft.Column:
+    """Compact expandable raw JSON section for file-change detail modals."""
+    chevron = ft.Icon(ft.Icons.EXPAND_MORE, size=15, color=palette.text_tertiary)
+    body = _detail_block(args_text, palette)
+    body.visible = False
+    container = ft.Column([], spacing=6, tight=True)
+
+    def _toggle(_e: object = None) -> None:
+        body.visible = not body.visible
+        chevron.icon = ft.Icons.EXPAND_LESS if body.visible else ft.Icons.EXPAND_MORE
+        try:
+            container.update()
+        except RuntimeError:
+            pass
+
+    header = ft.Container(
+        content=ft.Row(
+            [
+                ft.Text(
+                    "Raw arguments",
+                    size=palette.fs(11.5),
+                    weight=ft.FontWeight.W_600,
+                    color=palette.text_secondary,
+                ),
+                chevron,
+            ],
+            spacing=4,
+            tight=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        padding=ft.Padding.symmetric(horizontal=4, vertical=2),
+        border_radius=6,
+        ink=True,
+        on_click=_toggle,
+    )
+    container.controls = [header, body]
+    return container
+
+
 def _tool_detail_body(call: ToolCall, palette: Palette) -> ft.Column:
     controls: list[ft.Control] = []
     change = _change_preview(call, palette, preview_chars=None, inset=False)
     if change is not None:
-        controls.append(_detail_label("Change", palette))
         controls.append(change)
-    controls.append(_detail_label("Arguments", palette))
-    controls.append(_detail_block(format_tool_args(call.args), palette))
+    else:
+        controls.append(_detail_label("Arguments", palette))
+        controls.append(_detail_block(format_tool_args(call.args), palette))
     controls.append(_detail_label("Result", palette))
     if call.output is None:
         controls.append(
@@ -1193,6 +1332,8 @@ def _tool_detail_body(call: ToolCall, palette: Palette) -> ft.Column:
                 color=palette.red if call.is_error else None,
             )
         )
+    if change is not None:
+        controls.append(_collapsible_raw_arguments(format_tool_args(call.args), palette))
     return ft.Column(
         controls,
         spacing=10,
@@ -1201,25 +1342,42 @@ def _tool_detail_body(call: ToolCall, palette: Palette) -> ft.Column:
     )
 
 
-def _open_tool_detail(call: ToolCall, palette: Palette, controller: Any = None) -> None:
-    if controller is None:
+def _open_tool_detail(
+    call: ToolCall,
+    palette: Palette,
+    controller: Any = None,
+    *,
+    open_detail: Callable[..., None] | None = None,
+) -> None:
+    opener = (
+        open_detail
+        if open_detail is not None
+        else (controller.dialogs.open_tool_detail if controller is not None else None)
+    )
+    if opener is None:
         return
-    controller.dialogs.open_tool_detail(
+    opener(
         title=_tool_detail_title(call, palette),
         content=_tool_detail_body(call, palette),
     )
 
 
 @ft.component
-def ToolGroupView(group: ToolGroup, palette: Palette, preview_chars: int):
+def ToolGroupView(
+    group: ToolGroup,
+    palette: Palette,
+    preview_chars: int,
+    on_open_tool_detail: Callable[..., None] | None = None,
+):
     if not group.calls:
         return ft.Container()
     rows: list[ft.Control] = [
-        ToolCallView(
+        MemoToolCall(
             call,
             palette,
             preview_chars,
             index > 0,
+            on_open_tool_detail=on_open_tool_detail,
             key=call.id or f"call{index}",  # pyright: ignore[reportCallIssue]
         )
         for index, call in enumerate(group.calls)
@@ -1232,6 +1390,9 @@ def ToolGroupView(group: ToolGroup, palette: Palette, preview_chars: int):
         tight=True,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
     )
+
+
+MemoToolGroup = ft.memo(ToolGroupView)
 
 
 def _split_turn(
@@ -1399,7 +1560,8 @@ def _duration_pill(
     )
 
 
-def _process_segment(
+@ft.component
+def _ProcessSegmentView(
     seg: Segment,
     palette: Palette,
     markdown: bool,
@@ -1435,6 +1597,9 @@ def _process_segment(
     return ft.Column(controls, spacing=8, tight=True)
 
 
+_MemoProcessSegment = ft.memo(_ProcessSegmentView)
+
+
 @ft.component
 def WorkFoldView(
     parts: list[Segment | ToolGroup],
@@ -1450,6 +1615,7 @@ def WorkFoldView(
     expanded: bool | None = None,
     on_toggle: Callable[[], None] | None = None,
     on_open_link: Callable[[str], None] | None = None,
+    on_open_tool_detail: Callable[..., None] | None = None,
 ):
     """Turn-level collapsible thread for reasoning and tool calls.
 
@@ -1461,25 +1627,10 @@ def WorkFoldView(
     """
     local_expanded, set_local_expanded = ft.use_state(False)
     is_expanded = local_expanded if expanded is None else expanded
-    hovered, hover = use_hover()
-    rail_hovered, set_rail_hovered = ft.use_state(False)
-    footer_hovered, set_footer_hovered = ft.use_state(False)
     has_content = bool(parts)
     is_open = is_expanded and has_content
 
-    def on_rail_hover(event: object) -> None:
-        value = hover_on(event)
-        if value != rail_hovered:
-            set_rail_hovered(value)
-
-    def on_footer_hover(event: object) -> None:
-        value = hover_on(event)
-        if value != footer_hovered:
-            set_footer_hovered(value)
-
     def collapse(_e: object = None) -> None:
-        set_rail_hovered(False)
-        set_footer_hovered(False)
         if expanded is None:
             set_local_expanded(False)
         elif is_expanded and on_toggle is not None:
@@ -1592,13 +1743,11 @@ def WorkFoldView(
             ft.Icon(
                 ft.Icons.EXPAND_LESS if is_open else ft.Icons.EXPAND_MORE,
                 size=15,
-                color=palette.text if hovered else palette.text_tertiary,
+                color=palette.text_tertiary,
             )
         )
 
-    if hovered and has_content:
-        header_bg = palette.surface_hover
-    elif waiting:
+    if waiting:
         header_bg = ft.Colors.with_opacity(0.10, palette.yellow)
     elif active:
         header_bg = palette.surface if palette.is_dark else palette.surface_raised
@@ -1617,9 +1766,7 @@ def WorkFoldView(
         bgcolor=header_bg,
         border_radius=8,
         padding=ft.Padding.only(left=6, right=10, top=6, bottom=6),
-        animate=HOVER_ANIM,
         ink=has_content,
-        on_hover=hover if has_content else None,
         on_click=toggle if has_content else None,
     )
 
@@ -1632,23 +1779,27 @@ def WorkFoldView(
             if isinstance(part, Segment):
                 has_prose = True
                 body_controls.append(
-                    _process_segment(part, palette, markdown, on_open_link)
+                    _MemoProcessSegment(
+                        part,
+                        palette,
+                        markdown,
+                        on_open_link,
+                        key=f"seg-{part.id}-{part_index}",  # pyright: ignore[reportCallIssue]
+                    )
                 )
             else:
                 total_calls += len(part.calls)
                 body_controls.append(
-                    ToolGroupView(
+                    MemoToolGroup(
                         part,
                         palette,
                         preview_chars,
+                        on_open_tool_detail=on_open_tool_detail,
                         key=f"grp-{part_index}",  # pyright: ignore[reportCallIssue]
                     )
                 )
 
-        rail_active = rail_hovered or footer_hovered
-        if rail_active:
-            rail_color = palette.accent
-        elif waiting:
+        if waiting:
             rail_color = ft.Colors.with_opacity(0.55, palette.yellow)
         elif active:
             rail_color = ft.Colors.with_opacity(0.45, palette.accent)
@@ -1671,14 +1822,8 @@ def WorkFoldView(
             top=2,
             bottom=2,
             width=14,
-            border=ft.Border.only(
-                left=ft.BorderSide(
-                    2 if rail_active else 1.5,
-                    rail_color,
-                )
-            ),
+            border=ft.Border.only(left=ft.BorderSide(1.5, rail_color)),
             tooltip="Collapse",
-            on_hover=on_rail_hover,
             on_click=collapse,
         )
         sections.append(
@@ -1703,28 +1848,26 @@ def WorkFoldView(
                             content=ft.Icon(
                                 ft.Icons.EXPAND_LESS,
                                 size=15,
-                                color=(palette.text if rail_active else palette.text_tertiary),
+                                color=palette.text_tertiary,
                             ),
                         ),
                         ft.Text(
                             "Collapse",
                             size=palette.fs(11.5),
                             weight=ft.FontWeight.W_500,
-                            color=(palette.text if rail_active else palette.text_tertiary),
+                            color=palette.text_tertiary,
                         ),
                     ],
                     spacing=8,
                     tight=True,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-                bgcolor=(palette.surface_hover if footer_hovered else "transparent"),
+                bgcolor="transparent",
                 border_radius=7,
                 padding=ft.Padding.only(left=6, right=10, top=4.5, bottom=4.5),
                 margin=ft.Margin.only(top=2),
-                animate=HOVER_ANIM,
                 ink=True,
                 tooltip="Collapse",
-                on_hover=on_footer_hover,
                 on_click=collapse,
             )
             sections.append(
@@ -1783,6 +1926,7 @@ def AssistantTurnView(
     expanded: bool | None = None,
     on_toggle_turn: Callable[[str], None] | None = None,
     on_open_link: Callable[[str], None] | None = None,
+    on_open_tool_detail: Callable[..., None] | None = None,
 ):
     """One assistant identity for a whole turn, including its tool loop.
 
@@ -1836,6 +1980,7 @@ def AssistantTurnView(
                 expanded=expanded,
                 on_toggle=on_toggle_fold,
                 on_open_link=on_open_link,
+                on_open_tool_detail=on_open_tool_detail,
                 key="work-fold",  # pyright: ignore[reportCallIssue]
             )
         )
@@ -1850,7 +1995,7 @@ def AssistantTurnView(
                 )
             )
         body.append(
-            SegmentView(
+            MemoSegment(
                 answer_segment,
                 palette,
                 markdown,
@@ -2192,6 +2337,7 @@ def TranscriptView(
     tasks_expanded: bool = False,
     on_close_tasks: Callable[[], None] | None = None,
     on_open_link: Callable[[str], None] | None = None,
+    on_open_tool_detail: Callable[..., None] | None = None,
     show_work: bool = True,
 ):
     # Per-turn manual overrides relative to the `show_work` default:
@@ -2280,6 +2426,7 @@ def TranscriptView(
                         is_expanded,
                         on_toggle_turn,
                         on_open_link=on_open_link,
+                        on_open_tool_detail=on_open_tool_detail,
                         key=turn_key,
                     )
                 )
@@ -2302,6 +2449,7 @@ def TranscriptView(
                         (turn_key in toggled_turns) != show_work,
                         on_toggle_turn,
                         on_open_link=on_open_link,
+                        on_open_tool_detail=on_open_tool_detail,
                         key=turn_key,
                     )
                 )
@@ -2316,21 +2464,19 @@ def TranscriptView(
                 )
             )
 
+        # Mount each turn as a direct ListView item so Flutter lazily builds
+        # and paints only turns inside the viewport instead of one giant Column.
         main_view = ft.ListView(
             [
                 ft.Row(
-                    [
-                        ft.Column(
-                            children,
-                            width=content_width,
-                            spacing=GAP_TURN,
-                            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-                        )
-                    ],
+                    [ft.Container(width=content_width, content=child)],
                     alignment=ft.MainAxisAlignment.CENTER,
                     vertical_alignment=ft.CrossAxisAlignment.START,
+                    key=f"turn-row-{child.key}" if child.key is not None else None,
                 )
+                for child in children
             ],
+            spacing=GAP_TURN,
             expand=True,
             auto_scroll=True,
             # Jump instead of the default 1s ease animation: entering a session

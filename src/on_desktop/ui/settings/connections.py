@@ -441,6 +441,7 @@ def ConnectionsPanel(
     on_delete: Callable[[str], tuple[str, bool]] | None = None,
     on_set_default: Callable[[str], tuple[str, bool]] | None = None,
     on_pick_default_model: Callable[[str], None] | None = None,
+    on_open_dialog: Callable[..., None] | None = None,
 ):
     preset_list: tuple[Any, ...] = presets
     preset_by_provider = {str(item.provider): item for item in preset_list}
@@ -476,7 +477,12 @@ def ConnectionsPanel(
         return provider_id.title() or "Custom"
 
     def _open_dialog(existing: Any | None) -> None:
-        if on_save is None or controller is None:
+        open_fn = (
+            on_open_dialog
+            if on_open_dialog is not None
+            else (controller.dialogs.open_connection_dialog if controller is not None else None)
+        )
+        if on_save is None or open_fn is None:
             return
         save_fn = on_save
 
@@ -491,7 +497,7 @@ def ConnectionsPanel(
             ):
                 on_pick_default_model(saved_name)
 
-        controller.dialogs.open_connection_dialog(
+        open_fn(
             presets=preset_list,
             existing=existing,
             default_provider=default_provider,

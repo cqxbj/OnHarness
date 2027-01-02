@@ -244,6 +244,7 @@ def SettingsView(
     on_delete_connection: Callable[[str], tuple[str, bool]] | None = None,
     on_set_default_connection: Callable[[str], tuple[str, bool]] | None = None,
     on_pick_default_model: Callable[[str], None] | None = None,
+    on_open_connection_dialog: Callable[..., None] | None = None,
     mcp_servers: tuple[contracts.McpServerOutput, ...] = (),
     mcp_config_path: str = "",
     on_save_mcp_server: Callable[[dict[str, object], str | None], Awaitable[tuple[str, bool]]]
@@ -636,6 +637,7 @@ def SettingsView(
                 on_delete=on_delete_connection,
                 on_set_default=on_set_default_connection,
                 on_pick_default_model=on_pick_default_model,
+                on_open_dialog=on_open_connection_dialog,
             )
         ],
         SettingsPanel.RUNTIME: [

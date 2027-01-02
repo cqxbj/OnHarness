@@ -404,11 +404,15 @@ class DesktopController:
                 self.sessions.save_entry(entry)
         finally:
             try:
-                await self.engine.shutdown()
+                await asyncio.wait_for(self.engine.shutdown(), timeout=5.0)
             except BaseException:  # noqa: BLE001 - best-effort cleanup
                 pass
             try:
-                await self.page.window.destroy()
+                self.page.window.prevent_close = False
+            except BaseException:  # noqa: BLE001 - the window may already be gone
+                pass
+            try:
+                await asyncio.wait_for(self.page.window.destroy(), timeout=3.0)
             except BaseException:  # noqa: BLE001 - the client may be gone
                 pass
 

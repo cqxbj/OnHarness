@@ -199,13 +199,13 @@ def _side_cell(
     kind: str,  # "del" | "add" | "ctx"
 ) -> ft.Container:
     if kind == "del":
-        bg = "#29161a" if palette.is_dark else "#fdf3f4"
-        sign_fg = "#f87171" if palette.is_dark else "#c82333"
+        bg = "#2b1419" if palette.is_dark else "#fdf0f1"
+        sign_fg = "#f87171" if palette.is_dark else "#b82d3a"
         border_col = "#52252c" if palette.is_dark else "#f4d2d6"
         code_fg = palette.text_secondary
         sign = "−"
     elif kind == "add":
-        bg = "#12241b" if palette.is_dark else "#f2fbf6"
+        bg = "#10261b" if palette.is_dark else "#eef9f2"
         sign_fg = "#4ade80" if palette.is_dark else "#15784c"
         border_col = "#1f4a33" if palette.is_dark else "#c5e8d4"
         code_fg = palette.text

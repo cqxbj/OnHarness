@@ -223,51 +223,58 @@ def _SettingsPane():
         [controller],
     )
     provider_presets = ft.use_memo(controller.engine.provider_presets, [controller])
-    return SettingsView(
-        palette,
-        content_width=content_width,
-        initial_panel=shell.settings_panel,
-        core=theme.core,
-        desktop=theme.desktop,
-        compact_at_percent_max=controller.engine.compact_at_percent_max,
-        context_window_max=controller.engine.context_window_max,
-        mcp_transport_choices=controller.engine.mcp_transport_choices,
-        on_appearance=controller.save_appearance,
-        on_chat_options=controller.save_chat_options,
-        on_save_context=controller.save_context,
-        connections=settings.connections,
-        provider_presets=provider_presets,
-        on_save_connection=controller.save_connection,
-        on_delete_connection=controller.delete_connection,
-        on_set_default_connection=controller.set_default_connection,
-        on_pick_default_model=controller.open_default_model_picker,
-        skills=settings.skills,
-        user_skills_path=settings.user_skills_path,
-        on_open_skills_folder=controller.open_skills_folder,
-        on_refresh_skills=controller.refresh_skills,
-        config_dir=settings.config_dir,
-        on_open_config_folder=controller.open_config_folder,
-        memories=settings.memories,
-        memory_projects=settings.memory_projects,
-        on_save_memory=controller.save_memory,
-        on_delete_memory=controller.delete_memory,
-        on_refresh_memories=controller.refresh_memories,
-        capabilities=settings.capabilities,
-        mcp_servers=settings.mcp_servers,
-        mcp_config_path=settings.mcp_config_path,
-        on_save_mcp_server=controller.save_mcp_server,
-        on_set_mcp_server_enabled=controller.set_mcp_server_enabled,
-        on_delete_mcp_server=controller.delete_mcp_server,
-        on_reload_mcp=controller.reload_mcp,
-        permissions=settings.permissions,
-        sandbox=settings.sandbox,
-        sandbox_installing=settings.sandbox_installing,
-        sandbox_install_message=settings.sandbox_install_message,
-        on_install_sandbox=install_sandbox,
-        on_save_permissions=controller.save_permissions,
-        on_reload_permissions=controller.reload_permissions,
-        on_preview_shell_permission=controller.preview_shell_permission,
-        on_validate_shell_permission_rule=controller.validate_shell_permission_rule,
+    if shell.page != Page.SETTINGS:
+        return ft.Container(visible=False)
+    return ft.Container(
+        visible=True,
+        expand=True,
+        content=SettingsView(
+            palette,
+            content_width=content_width,
+            initial_panel=shell.settings_panel,
+            core=theme.core,
+            desktop=theme.desktop,
+            compact_at_percent_max=controller.engine.compact_at_percent_max,
+            context_window_max=controller.engine.context_window_max,
+            mcp_transport_choices=controller.engine.mcp_transport_choices,
+            on_appearance=controller.save_appearance,
+            on_chat_options=controller.save_chat_options,
+            on_save_context=controller.save_context,
+            connections=settings.connections,
+            provider_presets=provider_presets,
+            on_save_connection=controller.save_connection,
+            on_delete_connection=controller.delete_connection,
+            on_set_default_connection=controller.set_default_connection,
+            on_pick_default_model=controller.open_default_model_picker,
+            on_open_connection_dialog=controller.dialogs.open_connection_dialog,
+            skills=settings.skills,
+            user_skills_path=settings.user_skills_path,
+            on_open_skills_folder=controller.open_skills_folder,
+            on_refresh_skills=controller.refresh_skills,
+            config_dir=settings.config_dir,
+            on_open_config_folder=controller.open_config_folder,
+            memories=settings.memories,
+            memory_projects=settings.memory_projects,
+            on_save_memory=controller.save_memory,
+            on_delete_memory=controller.delete_memory,
+            on_refresh_memories=controller.refresh_memories,
+            capabilities=settings.capabilities,
+            mcp_servers=settings.mcp_servers,
+            mcp_config_path=settings.mcp_config_path,
+            on_save_mcp_server=controller.save_mcp_server,
+            on_set_mcp_server_enabled=controller.set_mcp_server_enabled,
+            on_delete_mcp_server=controller.delete_mcp_server,
+            on_reload_mcp=controller.reload_mcp,
+            permissions=settings.permissions,
+            sandbox=settings.sandbox,
+            sandbox_installing=settings.sandbox_installing,
+            sandbox_install_message=settings.sandbox_install_message,
+            on_install_sandbox=install_sandbox,
+            on_save_permissions=controller.save_permissions,
+            on_reload_permissions=controller.reload_permissions,
+            on_preview_shell_permission=controller.preview_shell_permission,
+            on_validate_shell_permission_rule=controller.validate_shell_permission_rule,
+        ),
     )
 
 
@@ -275,10 +282,10 @@ def _SettingsPane():
 @ft.component
 def _TranscriptPane():
     controller = use_controller()
+    shell = use_shell()
     transcript_store = use_transcript()
     conversation = use_conversation()
     workspace = use_workspace()
-    composer = use_composer()
     settings = use_settings()
     theme = use_theme()
     palette = use_palette()
@@ -289,41 +296,52 @@ def _TranscriptPane():
         [controller],
     )
     # Remount per conversation so scroll-away state never leaks across sessions.
-    return TranscriptView(
-        transcript_store.transcript.items,
-        palette,
-        key=f"transcript-{conversation.active_session_id}",  # pyright: ignore[reportCallIssue]
-        content_width=content_width,
-        markdown=theme.desktop.markdown,
-        preview_chars=TOOL_RESULT_PREVIEW_CHARS,
-        workspace_name=conversation.workspace_name,
-        has_projects=bool(workspace.projects),
-        on_prompt=controller.fill_composer,
-        configured=(composer.configured or bool(settings.connections)),
-        on_connect=controller.open_settings,
-        on_open_project=pick_workspace,
-        on_create_project=controller.open_new_project_dialog,
-        busy=conversation.busy,
-        activity=conversation.activity,
-        checklist=conversation.checklist,
-        pending_inputs=conversation.pending_inputs,
-        checklist_expanded=conversation.checklist_expanded,
-        on_close_checklist=controller.close_checklist,
-        tasks=conversation.tasks,
-        tasks_now=conversation.tasks_now,
-        tasks_expanded=conversation.tasks_expanded,
-        on_close_tasks=controller.close_tasks,
-        on_open_link=controller.request_open_link,
-        show_work=theme.desktop.show_work,
+    return ft.Container(
+        visible=(shell.page == Page.CHAT),
+        expand=True,
+        content=TranscriptView(
+            transcript_store.transcript.items,
+            palette,
+            key=f"transcript-{conversation.active_session_id}",  # pyright: ignore[reportCallIssue]
+            content_width=content_width,
+            markdown=theme.desktop.markdown,
+            preview_chars=TOOL_RESULT_PREVIEW_CHARS,
+            workspace_name=conversation.workspace_name,
+            has_projects=bool(workspace.projects),
+            on_prompt=controller.fill_composer,
+            configured=(controller.configured or bool(settings.connections)),
+            on_connect=controller.open_settings,
+            on_open_project=pick_workspace,
+            on_create_project=controller.open_new_project_dialog,
+            busy=conversation.busy,
+            activity=conversation.activity,
+            checklist=conversation.checklist,
+            pending_inputs=conversation.pending_inputs,
+            checklist_expanded=conversation.checklist_expanded,
+            on_close_checklist=controller.close_checklist,
+            tasks=conversation.tasks,
+            tasks_now=conversation.tasks_now,
+            tasks_expanded=conversation.tasks_expanded,
+            on_close_tasks=controller.close_tasks,
+            on_open_link=controller.request_open_link,
+            on_open_tool_detail=controller.dialogs.open_tool_detail,
+            show_work=theme.desktop.show_work,
+        ),
     )
 
 
 @ft.memo
 @ft.component
 def _ContentPane():
-    shell = use_shell()
-    body = _SettingsPane() if shell.page == Page.SETTINGS else _TranscriptPane()
-    return ft.Container(content=body, expand=True)
+    # Keep _ContentPane static (zero use_context subscriptions): Flet 1.2's
+    # @ft.memo skip path does not rebind child `_parent_component` weakrefs when
+    # a parent re-renders, so mounting both panes statically prevents context
+    # chains from breaking on sidebar/page/theme updates.
+    return ft.Stack(
+        [_TranscriptPane(), _SettingsPane()],
+        expand=True,
+        fit=ft.StackFit.EXPAND,
+    )
 
 
 @ft.memo
@@ -413,22 +431,36 @@ def _ComposerPane():
 
 @ft.memo
 @ft.component
-def _MainFrame():
+def _MainSurfaceBg():
     palette = use_palette()
+    return ft.Container(expand=True, bgcolor=palette.bg)
+
+
+@ft.memo
+@ft.component
+def _MainFrame():
+    # Static frame (no context subscriptions) so theme updates never migrate
+    # sibling @ft.memo panes or sever their Flet context ancestor chain.
     return ft.Container(
         expand=True,
-        bgcolor=palette.bg,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-        content=ft.Column(
+        content=ft.Stack(
             [
-                _TopBarPane(),
-                _SandboxNoticePane(),
-                _ContentPane(),
-                _ComposerPane(),
+                _MainSurfaceBg(),
+                ft.Column(
+                    [
+                        _TopBarPane(),
+                        _SandboxNoticePane(),
+                        _ContentPane(),
+                        _ComposerPane(),
+                    ],
+                    expand=True,
+                    spacing=0,
+                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                ),
             ],
             expand=True,
-            spacing=0,
-            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            fit=ft.StackFit.EXPAND,
         ),
     )
 
@@ -436,9 +468,9 @@ def _MainFrame():
 @ft.memo
 @ft.component
 def _AppShell():
-    palette = use_palette()
+    # Static root shell (page.bgcolor carries palette.sidebar) so no child
+    # @ft.memo pane ever loses its AppContexts ancestor on theme changes.
     return ft.Container(
-        bgcolor=palette.sidebar,
         expand=True,
         content=ft.Stack(
             [
