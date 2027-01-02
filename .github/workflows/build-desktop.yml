@@ -92,7 +92,10 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Get-ChildItem -Force build/windows
-          Compress-Archive -Path build/windows/* -DestinationPath dist/OnHarness-windows-x64.zip -Force
+          # Keep a single top-level OnHarness/ folder inside the zip so
+          # extracting never scatters loose files into the target directory.
+          Move-Item -Path build/windows -Destination dist/OnHarness
+          Compress-Archive -Path dist/OnHarness -DestinationPath dist/OnHarness-windows-x64.zip -Force
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v6
