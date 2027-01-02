@@ -404,7 +404,8 @@ def load_core_config(path: Path) -> CoreInternal:
 def save_core_config(path: Path, config: CoreInternal) -> None:
     """Write core fields to the user JSON file, preserving unrelated keys and bad entries.
 
-    Refuses to overwrite an existing unreadable/corrupt ``config.json`` (#161).
+    Refuses to overwrite an existing unreadable/corrupt ``config.json`` (#161) or
+    one whose ``connections`` field is present and neither null nor a JSON list (#237).
     """
     payload = config.to_mapping()
     existing, error = load_json_mapping(path)
@@ -414,20 +415,31 @@ def save_core_config(path: Path, config: CoreInternal) -> None:
             "Fix or remove it before saving."
         )
     raw_connections_payload = payload["connections"]
-    if existing is not None:
-        raw_connections = existing.get("connections")
+    if existing is not None and "connections" in existing:
+        raw_connections = existing["connections"]
+        if raw_connections is not None and not isinstance(raw_connections, list):
+            raise ValueError(
+                f"Could not save over {path.name}: 'connections' must be a JSON list. "
+                "Fix or remove it before saving."
+            )
         if isinstance(raw_connections, list):
-            unparsed: list[object] = []
+            seen_names: set[str] = set()
+            preserved: list[object] = []
             for item in raw_connections:
                 if not isinstance(item, Mapping):
-                    unparsed.append(item)
+                    preserved.append(item)
                     continue
                 try:
-                    parse_connection(item)
+                    parsed = parse_connection(item)
                 except ValueError:
-                    unparsed.append(item)
-            if unparsed and isinstance(raw_connections_payload, list):
-                payload["connections"] = [*raw_connections_payload, *unparsed]
+                    preserved.append(item)
+                    continue
+                if parsed.name in seen_names:
+                    preserved.append(item)
+                    continue
+                seen_names.add(parsed.name)
+            if preserved and isinstance(raw_connections_payload, list):
+                payload["connections"] = [*raw_connections_payload, *preserved]
     write_json(path, payload, mode="merge", strict_utf8=True)
 
 
