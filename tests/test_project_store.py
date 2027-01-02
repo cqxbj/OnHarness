@@ -325,6 +325,57 @@ async def test_engine_canonicalizes_workspace_case_for_sessions_and_store(
         await session.close()
 
 
+def test_load_projects_accepts_manual_path_case_edit(tmp_path: Path) -> None:
+    ws = tmp_path / "MyProject"
+    ws.mkdir()
+    alias = _case_alias(ws)
+    if not _same_directory(ws, alias):
+        pytest.skip("requires a case-insensitive filesystem")
+
+    root = tmp_path / "projects"
+    record = store.add_project(root, ws)
+    sid = "c" * 32
+    store.save(root, sid, ws, _archive())
+    meta_path = store.project_meta_path(root, ws)
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["path"] = str(alias)
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+
+    warnings: list[str] = []
+    loaded = store.load_projects(root, warnings=warnings)
+    assert warnings == []
+    assert [item.path for item in loaded] == [record.path]
+    assert [entry.id for entry in loaded[0].sessions] == [sid]
+
+
+async def test_engine_restores_after_manual_project_path_case_edit(tmp_path: Path) -> None:
+    ws = tmp_path / "MyProject"
+    ws.mkdir()
+    alias = _case_alias(ws)
+    if not _same_directory(ws, alias):
+        pytest.skip("requires a case-insensitive filesystem")
+
+    data = tmp_path / "data"
+    async with Engine(data) as engine:
+        session = engine.create_session(ws)
+        engine.save_session(session, metadata={"title": "Edited"})
+        session_id = session.session_id
+        await session.close()
+
+    meta_path = store.project_meta_path(data / "projects", ws)
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["path"] = str(alias)
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+
+    async with Engine(data) as engine:
+        restored = engine.restore_sessions()
+        assert restored.warnings == ()
+        assert [item.session.session_id for item in restored.sessions] == [session_id]
+        assert restored.sessions[0].session.snapshot().workspace == str(ws.resolve())
+        assert [project.path for project in engine.projects()] == [str(ws.resolve())]
+        await restored.sessions[0].session.close()
+
+
 def test_project_ordering_sorting_and_tie_break(tmp_path: Path) -> None:
     ws_a = tmp_path / "a"
     ws_b = tmp_path / "b"

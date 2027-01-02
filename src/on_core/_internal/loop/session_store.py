@@ -150,6 +150,10 @@ def _decode_project(
         or not Path(path).is_absolute()
     ):
         return skip("path must be an absolute string")
+    try:
+        path = normalize_project_path(path)
+    except ValueError:
+        return skip("path must be an absolute string")
     if _project_id_for_key(path) != expected_id:
         return skip("project id does not match path")
     created_at = _valid_timestamp(raw.get("created_at"))
