@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -306,7 +307,12 @@ class DesktopController:
         self.page.theme_mode = ft.ThemeMode.LIGHT
         self.page.theme = build_flet_theme(palette)
         self.page.bgcolor = palette.sidebar
-        if self.page.window is not None:
+        if self.page.window is not None and sys.platform != "win32":
+            # On Windows, Flet's window_manager plugin applies window.bgcolor via
+            # DWM composition attributes that paint over the native title bar and
+            # hide the title text and min/max/close buttons until hovered
+            # (leanflutter/window_manager#576). page.bgcolor already covers the
+            # Flutter surface.
             self.page.window.bgcolor = palette.sidebar
 
     def open_settings(self, *, panel: SettingsPanel | str = "") -> None:
@@ -337,7 +343,13 @@ class DesktopController:
         self.settings.save_sidebar_open(next_open)
 
     def _schedule_window_size_save(self) -> None:
-        if self._closing or not self._runtime.persist or self.stores.shell.window_fullscreen:
+        if (
+            self._closing
+            or not self._runtime.persist
+            or self.stores.shell.window_fullscreen
+            or bool(getattr(self.page.window, "maximized", False))
+            or bool(getattr(self.page.window, "minimized", False))
+        ):
             return
         raw_w = getattr(self.page.window, "width", None) or getattr(self.page, "width", None)
         raw_h = getattr(self.page.window, "height", None) or getattr(self.page, "height", None)
@@ -352,7 +364,12 @@ class DesktopController:
 
         async def _debounced_save() -> None:
             await asyncio.sleep(_RESIZE_DEBOUNCE_SECONDS)
-            if not self._closing and not self.stores.shell.window_fullscreen:
+            if (
+                not self._closing
+                and not self.stores.shell.window_fullscreen
+                and not bool(getattr(self.page.window, "maximized", False))
+                and not bool(getattr(self.page.window, "minimized", False))
+            ):
                 self.settings.save_window_size(width, height)
 
         self._resize_save_task = self._runtime.run_task(_debounced_save)

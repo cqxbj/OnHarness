@@ -51,7 +51,7 @@ class DesktopConfig:
     markdown: bool = True
     show_work: bool = True
     window_width: int = 1200
-    window_height: int = 1000
+    window_height: int = 780
     sidebar_open: bool = False
 
     @classmethod

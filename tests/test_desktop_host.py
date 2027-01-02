@@ -20,6 +20,7 @@ from on_desktop.controller import DesktopController  # noqa: E402
 class FakeWindow:
     def __init__(self) -> None:
         self.destroyed = False
+        self.bgcolor: str | None = None
 
     async def destroy(self) -> None:
         self.destroyed = True
@@ -2567,3 +2568,113 @@ async def test_session_registry_phase_transitions(tmp_path: Path) -> None:
         assert registry.active is None
         assert registry.entries == {}
         await session.close()
+
+
+async def test_apply_theme_skips_window_bgcolor_on_windows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Windows keeps native titlebar chrome intact by leaving window.bgcolor unset."""
+    from on_desktop.controller import desktop_controller as dc_module
+
+    async with Engine(tmp_path / "data") as engine:
+        win_page = FakePage()
+        monkeypatch.setattr(dc_module.sys, "platform", "win32")
+        win_host = DesktopController(
+            win_page,  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            tmp_path / "desktop-win.json",
+            persist=False,
+        )
+        try:
+            win_host._apply_theme_properties()
+            assert win_page.bgcolor == win_host._runtime.palette().sidebar
+            assert win_page.window.bgcolor is None
+        finally:
+            await win_host._shutdown()
+
+    async with Engine(tmp_path / "data-mac") as engine:
+        mac_page = FakePage()
+        monkeypatch.setattr(dc_module.sys, "platform", "darwin")
+        mac_host = DesktopController(
+            mac_page,  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(),
+            tmp_path / "desktop-mac.json",
+            persist=False,
+        )
+        try:
+            mac_host._apply_theme_properties()
+            assert mac_page.bgcolor == mac_host._runtime.palette().sidebar
+            assert mac_page.window.bgcolor == mac_host._runtime.palette().sidebar
+        finally:
+            await mac_host._shutdown()
+
+
+def test_configure_window_clamps_to_work_area(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Initial window size stays comfortably inside the display work area."""
+    from on_desktop.controller import window as window_module
+
+    # 1440p @ 150% DPI scaling: 1706x912 logical work area; saved height 1000
+    # must be clamped below full work-area height so it does not fill the screen.
+    monkeypatch.setattr(window_module, "_work_area_size", lambda: (1706, 912))
+    page = FakePage()
+    window_module.configure_window(
+        page,  # type: ignore[arg-type]
+        DesktopConfig(window_width=1200, window_height=1000),
+    )
+    assert page.window.width == 1200  # type: ignore[attr-defined]
+    assert page.window.height == int(912 * window_module._MAX_WORK_AREA_RATIO)  # type: ignore[attr-defined]
+    assert page.window.min_width == 960  # type: ignore[attr-defined]
+    assert page.window.min_height == 640  # type: ignore[attr-defined]
+
+    # A smaller user-chosen size is preserved as-is.
+    window_module.configure_window(
+        page,  # type: ignore[arg-type]
+        DesktopConfig(window_width=1080, window_height=700),
+    )
+    assert page.window.width == 1080  # type: ignore[attr-defined]
+    assert page.window.height == 700  # type: ignore[attr-defined]
+
+    # Small screen (e.g. 1080p @ 150%): min_height still respected within work area.
+    monkeypatch.setattr(window_module, "_work_area_size", lambda: (1280, 672))
+    window_module.configure_window(page, DesktopConfig())  # type: ignore[arg-type]
+    assert page.window.width == int(1280 * window_module._MAX_WORK_AREA_RATIO)  # type: ignore[attr-defined]
+    assert page.window.height == 640  # type: ignore[attr-defined]
+
+
+async def test_resize_save_ignores_maximized_and_minimized_window(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Maximizing or minimizing must not overwrite the saved normal window size."""
+    from on_desktop.controller import desktop_controller as dc_module
+
+    monkeypatch.setattr(dc_module, "_RESIZE_DEBOUNCE_SECONDS", 0.01)
+    async with Engine(tmp_path / "data") as engine:
+        page = FakePage()
+        desktop_path = tmp_path / "desktop.json"
+        host = DesktopController(
+            page,  # type: ignore[arg-type]
+            engine,
+            DesktopConfig(window_width=1100, window_height=720),
+            desktop_path,
+            persist=True,
+        )
+        try:
+            page.window.width = 1706  # type: ignore[attr-defined]
+            page.window.height = 912  # type: ignore[attr-defined]
+            page.window.maximized = True  # type: ignore[attr-defined]
+            host._schedule_window_size_save()
+            await asyncio.sleep(0.05)
+            assert host.desktop_config.window_width == 1100
+            assert host.desktop_config.window_height == 720
+
+            page.window.maximized = False  # type: ignore[attr-defined]
+            page.window.minimized = True  # type: ignore[attr-defined]
+            host._schedule_window_size_save()
+            await asyncio.sleep(0.05)
+            assert host.desktop_config.window_height == 720
+        finally:
+            await host._shutdown()
