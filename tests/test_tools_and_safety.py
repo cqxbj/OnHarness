@@ -198,7 +198,7 @@ async def test_shell_environment_retries_after_probe_failure(
 def _allow_executor_without_host_sandbox(monkeypatch: pytest.MonkeyPatch) -> None:
     """In unit tests for _executor behavior, bypass wrapping only if host has no sandbox."""
     from on_core._internal.actions.tools.shell import _executor
-    from on_core._internal.primitives import sandbox as _sandbox
+    from on_core._internal.guards import sandbox as _sandbox
 
     if _sandbox.sandbox_status().enabled:
         return

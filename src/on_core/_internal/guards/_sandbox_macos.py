@@ -14,7 +14,7 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
-from .confined_fs import PinnedRoot, RootInput, verify_pinned_root
+from ..primitives.confined_fs import PinnedRoot, RootInput, verify_pinned_root
 
 _PROBE_TIMEOUT_S = 3.0
 _FIXED_SANDBOX_EXEC = Path("/usr/bin/sandbox-exec")

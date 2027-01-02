@@ -8,6 +8,7 @@ live once in ``on_core.contracts`` and are re-exported here where convenient.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal, NotRequired, TypedDict
 
@@ -88,6 +89,16 @@ class PermissionStage(StrEnum):
     RULE = "rule"
 
 
+@dataclass(frozen=True, slots=True)
+class SandboxStatus:
+    """Point-in-time availability and active backend of the shell sandbox."""
+
+    enabled: bool
+    backend: str = ""
+    reason: str = ""
+    installable: bool = False
+
+
 __all__ = [
     "ApprovalMode",
     "AssistantMessage",
@@ -95,6 +106,7 @@ __all__ = [
     "FinishReason",
     "MessageRole",
     "PermissionStage",
+    "SandboxStatus",
     "SystemMessage",
     "ToolCall",
     "ToolCallFunction",

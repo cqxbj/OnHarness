@@ -417,7 +417,7 @@ async def test_restore_missing_workspace_clamps_to_plan_mode_and_rejects_build(
     import shutil
 
     from on_core._internal.loop import session_orchestrator, tool_dispatch
-    from on_core._internal.primitives.sandbox import SandboxStatus
+    from on_core._internal.state.types import SandboxStatus
     from on_desktop.restore import load_restored
     from on_desktop.state.transcript import Transcript
     from on_desktop.state.transcript_codec import encode_transcript
@@ -579,7 +579,7 @@ async def test_missing_and_swapped_workspace_sessions_stay_locked_and_fail_close
     from on_core._internal.actions.tools.files.edit import write_file
     from on_core._internal.loop import session_orchestrator, tool_dispatch
     from on_core._internal.primitives.confined_fs import PinnedRootError
-    from on_core._internal.primitives.sandbox import SandboxStatus
+    from on_core._internal.state.types import SandboxStatus
 
     up = SandboxStatus(enabled=True, backend="seatbelt")
     monkeypatch.setattr(session_orchestrator, "sandbox_status", lambda: up)

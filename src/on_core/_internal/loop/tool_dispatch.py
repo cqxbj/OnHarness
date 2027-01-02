@@ -27,9 +27,9 @@ from ..guards.permissions import (
     decide_permission,
     default_shell_rules,
 )
+from ..guards.sandbox import sandbox_status
 from ..input.messages import Messages, append_tool_result
 from ..primitives.persistence import sanitize_utf8_text
-from ..primitives.sandbox import sandbox_status
 from ..state.constants import PARALLEL_TOOL_MAX, format_tool_error, is_tool_error
 from ..state.types import ApprovalMode, PermissionStage, ToolCall, ToolPermission
 from . import session_store as store

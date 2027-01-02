@@ -1,4 +1,4 @@
-"""Architecture invariants for on_core's seven-layer internal design."""
+"""Architecture invariants for on_core's internal explicit-DAG design."""
 
 from __future__ import annotations
 
@@ -9,14 +9,14 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 INTERNAL = SRC / "on_core" / "_internal"
 
-LAYER_ORDER = {
-    "primitives": 0,
-    "state": 1,
-    "actions": 2,
-    "model": 2,
-    "input": 3,
-    "guards": 4,
-    "loop": 5,
+ALLOWED_DEPS: dict[str, frozenset[str]] = {
+    "primitives": frozenset(),
+    "state": frozenset({"primitives"}),
+    "model": frozenset({"state", "primitives"}),
+    "guards": frozenset({"state", "primitives"}),
+    "actions": frozenset({"guards", "state", "primitives"}),
+    "input": frozenset({"actions", "state", "primitives"}),
+    "loop": frozenset({"input", "actions", "model", "guards", "state", "primitives"}),
 }
 
 
@@ -31,17 +31,37 @@ def _resolve_relative_target(path: Path, node: ast.ImportFrom) -> list[tuple[str
     return [tuple(base + [alias.name]) for alias in node.names]
 
 
+def _assert_acyclic(graph: dict[str, frozenset[str]]) -> None:
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def _visit(node: str) -> None:
+        if node in visited:
+            return
+        assert node not in visiting, f"dependency cycle involving {node!r}"
+        visiting.add(node)
+        for dep in graph[node]:
+            assert dep in graph, f"unknown dependency {dep!r} referenced by {node!r}"
+            _visit(dep)
+        visiting.remove(node)
+        visited.add(node)
+
+    for layer in graph:
+        _visit(layer)
+
+
 def test_required_layers_and_single_file_modules_exist() -> None:
     actual_layers = {
         p.name for p in INTERNAL.iterdir() if p.is_dir() and not p.name.startswith("__")
     }
-    assert actual_layers == set(LAYER_ORDER), f"layer mismatch: {actual_layers}"
-    for layer in LAYER_ORDER:
+    assert actual_layers == set(ALLOWED_DEPS), f"layer mismatch: {actual_layers}"
+    for layer in ALLOWED_DEPS:
         assert (INTERNAL / layer).is_dir(), f"missing layer directory: {layer}"
     expected_files = (
         "primitives/confined_fs.py",
         "primitives/persistence.py",
         "primitives/shell_env.py",
+        "primitives/tasks.py",
         "state/types.py",
         "state/constants.py",
         "state/config.py",
@@ -64,6 +84,10 @@ def test_required_layers_and_single_file_modules_exist() -> None:
         "guards/permissions.py",
         "guards/permissions_store.py",
         "guards/hooks.py",
+        "guards/sandbox.py",
+        "guards/_sandbox_macos.py",
+        "guards/_sandbox_linux.py",
+        "guards/_sandbox_windows.py",
         "loop/session_environment.py",
         "loop/session_orchestrator.py",
         "loop/queue.py",
@@ -77,28 +101,36 @@ def test_required_layers_and_single_file_modules_exist() -> None:
         assert (INTERNAL / rel).is_file(), f"missing module: {rel}"
 
 
-def test_layer_dependencies_point_downward_only() -> None:
+def test_layer_dependencies_follow_explicit_dag() -> None:
+    _assert_acyclic(ALLOWED_DEPS)
     violations: list[str] = []
     allowed_public = {("on_core", "version"), ("on_core", "events"), ("on_core", "contracts")}
-    for layer, own_rank in LAYER_ORDER.items():
+    for layer, allowed_targets in ALLOWED_DEPS.items():
         for path in sorted((INTERNAL / layer).rglob("*.py")):
             if "__pycache__" in path.parts:
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
-                if not isinstance(node, ast.ImportFrom):
-                    continue
-                if node.level == 0:
-                    parts = (node.module or "").split(".")
-                    if parts[:2] == ["on_core", "_internal"]:
-                        targets = [tuple(parts[2:])]
-                    elif parts[:1] == ["on_core"] and tuple(parts) not in allowed_public:
-                        violations.append(f"{path.relative_to(ROOT)} imports {node.module}")
-                        continue
+                if isinstance(node, ast.Import):
+                    targets = [
+                        tuple(alias.name.split("."))
+                        for alias in node.names
+                        if alias.name == "on_core" or alias.name.startswith("on_core.")
+                    ]
+                elif isinstance(node, ast.ImportFrom):
+                    if node.level == 0:
+                        parts = (node.module or "").split(".")
+                        if parts[:2] == ["on_core", "_internal"]:
+                            targets = [tuple(parts)]
+                        elif parts[:1] == ["on_core"] and tuple(parts) not in allowed_public:
+                            violations.append(f"{path.relative_to(ROOT)} imports {node.module}")
+                            continue
+                        else:
+                            continue
                     else:
-                        continue
+                        targets = _resolve_relative_target(path, node)
                 else:
-                    targets = _resolve_relative_target(path, node)
+                    continue
                 for target in targets:
                     if target[:2] != ("on_core", "_internal"):
                         if target in allowed_public:
@@ -109,8 +141,8 @@ def test_layer_dependencies_point_downward_only() -> None:
                         continue
                     if len(target) < 3 or target[2] == layer:
                         continue
-                    rank = LAYER_ORDER.get(target[2])
-                    if rank is None or rank >= own_rank:
+                    target_layer = target[2]
+                    if target_layer not in allowed_targets:
                         violations.append(
                             f"{path.relative_to(ROOT)} ({layer}) imports {'.'.join(target)}"
                         )
@@ -128,6 +160,7 @@ def test_prompt_module_has_no_runtime_or_feature_imports() -> None:
         "actions",
         "guards",
         "model",
+        "sandbox",
     }
     path = INTERNAL / "input" / "prompt.py"
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -137,16 +170,37 @@ def test_prompt_module_has_no_runtime_or_feature_imports() -> None:
             assert not (forbidden & parts), f"{path} imports {node.module}"
 
 
-def test_tool_modules_do_not_import_input_guards_or_loop() -> None:
-    forbidden = {"session_store", "loop", "session_orchestrator", "guards", "input", "model"}
+def test_tool_modules_import_only_sandbox_from_guards() -> None:
+    forbidden = {
+        "session_store",
+        "loop",
+        "session_orchestrator",
+        "input",
+        "model",
+        "permissions",
+        "permissions_store",
+        "hooks",
+    }
     for path in sorted((INTERNAL / "actions" / "tools").rglob("*.py")):
         if "__pycache__" in path.parts:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                parts = set((node.module or "").split("."))
-                assert not (forbidden & parts), f"{path} imports {node.module}"
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            parts = set((node.module or "").split("."))
+            assert not (forbidden & parts), f"{path} imports {node.module}"
+            targets = (
+                [tuple((node.module or "").split("."))]
+                if node.level == 0
+                else _resolve_relative_target(path, node)
+            )
+            for target in targets:
+                if target[:3] == ("on_core", "_internal", "guards"):
+                    assert target == ("on_core", "_internal", "guards", "sandbox"), (
+                        f"{path.relative_to(ROOT)} may only import guards.sandbox, "
+                        f"got {'.'.join(target)}"
+                    )
 
 
 def test_prompt_markup_lives_in_input_layer() -> None:
@@ -198,6 +252,7 @@ def test_permission_decision_has_no_io_imports() -> None:
         "primitives",
         "persistence",
         "permissions_store",
+        "sandbox",
     }
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     for node in ast.walk(tree):

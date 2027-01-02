@@ -607,7 +607,7 @@ async def test_authorize_tool_call_denies_when_sandbox_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from on_core._internal.loop import tool_dispatch
-    from on_core._internal.primitives.sandbox import SandboxStatus
+    from on_core._internal.state.types import SandboxStatus
 
     ws = tmp_path / "ws"
     ws.mkdir()
@@ -651,7 +651,7 @@ async def test_authorize_tool_call_confirm_rule_prompts_once_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from on_core._internal.loop import tool_dispatch
-    from on_core._internal.primitives.sandbox import SandboxStatus
+    from on_core._internal.state.types import SandboxStatus
 
     monkeypatch.setattr(
         tool_dispatch,
@@ -937,7 +937,7 @@ async def test_authorize_tool_call_rechecks_policy_after_lock_and_approval(
 ) -> None:
     """Issue #124: policy changes during confirm_lock wait or approval must apply."""
     from on_core._internal.loop import tool_dispatch
-    from on_core._internal.primitives.sandbox import SandboxStatus
+    from on_core._internal.state.types import SandboxStatus
 
     ws = tmp_path / "ws"
     ws.mkdir()

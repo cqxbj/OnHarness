@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from on_core.contracts import ToolName
 
-from ..actions.tools import Tool
 from ..primitives import persistence as _persistence
 from ..primitives.persistence import ROOT_NOT_OBJECT_ERROR, load_json_mapping, write_json
 from ..state.types import ApprovalMode, ToolCapability
@@ -28,11 +28,19 @@ from .permissions import (
     validate_shell_pattern,
 )
 
+
+@dataclass(frozen=True, slots=True)
+class _PreviewTool:
+    """Minimal tool descriptor used by ``preview_shell_permissions``."""
+
+    name: str
+    capability: ToolCapability
+    requires_web: bool = False
+
+
 # A lightweight placeholder tool descriptor used for shell rule preview.
-_PREVIEW_SHELL_TOOL = Tool(
+_PREVIEW_SHELL_TOOL = _PreviewTool(
     name=ToolName.SHELL,
-    description="preview",
-    parameters={},
     capability=ToolCapability.EXEC,
 )
 
