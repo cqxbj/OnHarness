@@ -1102,3 +1102,84 @@ def test_delete_removes_payload_even_when_project_metadata_is_unreadable(
 
     assert not store.record_path(root, ws, sid).exists()
     assert not store.session_dir(root, ws, sid).exists()
+
+
+def test_delete_refuses_to_follow_symlinked_sessions_directory(tmp_path: Path) -> None:
+    """Issue #231: symlinked <project_id>/sessions must never delete outside directories."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "projects"
+    victim = tmp_path / "victim_outside"
+    sid = "a" * 32
+    (victim / sid).mkdir(parents=True)
+    precious = victim / sid / "precious.txt"
+    precious.write_text("DO NOT DELETE", encoding="utf-8")
+
+    store.add_project(root, ws)
+    pdir = store.project_dir(root, ws)
+    try:
+        (pdir / store.SESSIONS_DIR_NAME).symlink_to(victim, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform")
+
+    # Branch 1: referenced session in valid project.json.
+    _write_meta(root, ws, lambda doc: doc["sessions"].append({"id": sid, "created_at": 1.0}))
+    store.delete(root, sid)
+    assert precious.read_text(encoding="utf-8") == "DO NOT DELETE"
+    # Reference is still removed from project.json.
+    meta = json.loads(store.project_meta_path(root, ws).read_text(encoding="utf-8"))
+    assert meta["sessions"] == []
+
+    # Branch 2: unreadable project.json fallback scan.
+    store.project_meta_path(root, ws).write_text("{corrupt", encoding="utf-8")
+    store.delete(root, sid)
+    assert precious.read_text(encoding="utf-8") == "DO NOT DELETE"
+
+
+def test_save_and_delete_preserve_unknown_keys_and_unparsed_session_entries(
+    tmp_path: Path,
+) -> None:
+    """Issue #232: save() and delete() preserve extra keys and skipped entries in project.json."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    root = tmp_path / "projects"
+    s1 = "1" * 32
+    s2 = "2" * 32
+    bad_sid = "3" * 32
+    _save_session(root, ws, s1)
+
+    meta_path = store.project_meta_path(root, ws)
+    doc = json.loads(meta_path.read_text(encoding="utf-8"))
+    doc["custom_top_level"] = {"keep": True}
+    doc["sessions"][0]["custom_entry_field"] = "keep-entry"
+    doc["sessions"].append({"id": bad_sid, "created_at": "bad-timestamp"})
+    doc["sessions"].append("non-mapping-entry")
+    meta_path.write_text(json.dumps(doc), encoding="utf-8")
+
+    # Adding a new session preserves unknown top-level keys, per-entry fields, and skipped entries.
+    _save_session(root, ws, s2)
+    after_save = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert after_save["custom_top_level"] == {"keep": True}
+    s1_entry = next(
+        item for item in after_save["sessions"] if isinstance(item, dict) and item.get("id") == s1
+    )
+    assert s1_entry["custom_entry_field"] == "keep-entry"
+    assert {"id": bad_sid, "created_at": "bad-timestamp"} in after_save["sessions"]
+    assert "non-mapping-entry" in after_save["sessions"]
+    assert any(
+        isinstance(item, dict) and item.get("id") == s2 for item in after_save["sessions"]
+    )
+
+    # Deleting s1 removes only s1 while preserving s2, extra keys, and skipped entries.
+    store.delete(root, s1)
+    after_delete = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert after_delete["custom_top_level"] == {"keep": True}
+    assert not any(
+        isinstance(item, dict) and item.get("id") == s1 for item in after_delete["sessions"]
+    )
+    assert any(
+        isinstance(item, dict) and item.get("id") == s2 for item in after_delete["sessions"]
+    )
+    assert {"id": bad_sid, "created_at": "bad-timestamp"} in after_delete["sessions"]
+    assert "non-mapping-entry" in after_delete["sessions"]
+

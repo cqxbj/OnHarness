@@ -31,7 +31,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
-from ..primitives.confined_fs import is_symlink_or_reparse
+from ..primitives.confined_fs import is_symlink_or_reparse, resolve_confined_dir
 from ..primitives.persistence import (
     load_json_mapping,
     normalize_project_path,
@@ -262,12 +262,88 @@ def _ensure_base(root: Path) -> Path:
     return base
 
 
+def _merge_project_document(
+    base: Path,
+    target: Path,
+    record: ProjectRecord,
+) -> dict[str, object]:
+    """Merge ``record`` onto an existing ``project.json`` preserving unknown/unparsed data.
+
+    Unknown top-level keys, extra keys on surviving session entries, and
+    skipped/unparsed entries in ``sessions`` are kept intact so unrelated
+    session saves or deletes never silently destroy unparsed metadata.
+    """
+    encoded = _encode_project(record)
+    if is_symlink_or_reparse(target):
+        raise SessionStoreError("project metadata must not be a symlink")
+    try:
+        existing, error = load_json_mapping(
+            target,
+            confined_root=base,
+            max_bytes=_PROJECT_META_MAX_BYTES,
+        )
+    except PermissionError as exc:
+        raise SessionStoreError(
+            f"could not read project metadata for {record.path}: {exc}"
+        ) from exc
+    if error is not None:
+        raise SessionStoreError(
+            f"could not read project metadata for {record.path}: {error}"
+        )
+    if existing is None:
+        return encoded
+
+    merged: dict[str, object] = dict(existing)
+    merged.update(encoded)
+    raw_sessions = existing.get("sessions")
+    if not isinstance(raw_sessions, list):
+        return merged
+
+    live_ids = {entry.id for entry in record.sessions}
+    raw_valid_by_id: dict[str, Mapping[str, object]] = {}
+    preserved_unparsed: list[object] = []
+    seen_valid: set[str] = set()
+    for item in raw_sessions:
+        if not isinstance(item, Mapping):
+            preserved_unparsed.append(item)
+            continue
+        item_id = item.get("id")
+        item_created = _valid_timestamp(item.get("created_at"))
+        if not is_valid_session_id(item_id) or item_created is None:
+            preserved_unparsed.append(item)
+            continue
+        assert isinstance(item_id, str)
+        if item_id in seen_valid:
+            # Keep duplicate entries only while that session id stays registered.
+            if item_id in live_ids:
+                preserved_unparsed.append(item)
+            continue
+        seen_valid.add(item_id)
+        if item_id in live_ids:
+            raw_valid_by_id[item_id] = item
+
+    merged_sessions: list[object] = []
+    for entry in record.sessions:
+        prior = raw_valid_by_id.get(entry.id)
+        if prior is not None:
+            updated_entry: dict[str, object] = dict(prior)
+            updated_entry["id"] = entry.id
+            updated_entry["created_at"] = entry.created_at
+            merged_sessions.append(updated_entry)
+        else:
+            merged_sessions.append({"id": entry.id, "created_at": entry.created_at})
+    merged_sessions.extend(preserved_unparsed)
+    merged["sessions"] = merged_sessions
+    return merged
+
+
 def _write_project(base: Path, record: ProjectRecord) -> None:
     target = base / _project_id_for_key(record.path) / PROJECT_META_NAME
+    document = _merge_project_document(base, target, record)
     try:
         write_json(
             target,
-            _encode_project(record),
+            document,
             mode="replace",
             max_bytes=_PROJECT_META_MAX_BYTES,
             confined_root=base,
@@ -459,6 +535,35 @@ def read_session(
     return archive, dict(extra)
 
 
+def _safe_rmtree_session_dir(
+    base: Path,
+    project_directory: Path,
+    session_id: str,
+) -> bool:
+    """Best-effort delete a session directory strictly confined under ``base``.
+
+    Refuses to traverse symlinks/reparse points at any component
+    (``base``, ``<project_id>``, ``sessions/``, or ``<session_id>``).
+    Returns True when a confined session directory was targeted for removal.
+    """
+    if is_symlink_or_reparse(base) or is_symlink_or_reparse(project_directory):
+        return False
+    sessions_dir = project_directory / SESSIONS_DIR_NAME
+    if is_symlink_or_reparse(sessions_dir) or not sessions_dir.is_dir():
+        return False
+    payload = sessions_dir / session_id
+    if is_symlink_or_reparse(payload) or not payload.is_dir():
+        return False
+    if resolve_confined_dir(base, payload, allow_internal_symlinks=False) is None:
+        logger.warning("Refused to delete unconfined session payload %s", payload)
+        return False
+    try:
+        shutil.rmtree(payload)
+    except OSError as exc:
+        logger.warning("Could not delete session payload %s: %s", payload, exc)
+    return True
+
+
 def delete(root: Path, session_id: str) -> None:
     """Remove a session reference first, then best-effort delete its payload."""
     if not is_valid_session_id(session_id):
@@ -474,10 +579,7 @@ def delete(root: Path, session_id: str) -> None:
             sessions=tuple(entry for entry in record.sessions if entry.id != session_id),
         )
         _write_project(base, updated)
-        shutil.rmtree(
-            base / _project_id_for_key(record.path) / SESSIONS_DIR_NAME / session_id,
-            ignore_errors=True,
-        )
+        _safe_rmtree_session_dir(base, base / _project_id_for_key(record.path), session_id)
         return
     # The owning project's metadata may be unreadable/skipped by load_projects;
     # still remove any payload directory matching the id so deletion is honest.
@@ -486,16 +588,10 @@ def delete(root: Path, session_id: str) -> None:
     except OSError:
         return
     for directory in directories:
-        if directory.name.startswith(".") or is_symlink_or_reparse(directory):
+        if directory.name.startswith("."):
             continue
-        payload = directory / SESSIONS_DIR_NAME / session_id
-        if is_symlink_or_reparse(payload) or not payload.is_dir():
-            continue
-        try:
-            shutil.rmtree(payload)
-        except OSError as exc:
-            logger.warning("Could not delete orphaned session payload %s: %s", payload, exc)
-        return
+        if _safe_rmtree_session_dir(base, directory, session_id):
+            return
 
 
 def remove_project(root: Path, workspace: str | Path) -> None:
