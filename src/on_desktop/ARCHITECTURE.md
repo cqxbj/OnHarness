@@ -1,81 +1,82 @@
 # Desktop Architecture
 
-`on_desktop` follows a small **Model + Observable Controller + Declarative View**
-architecture (unidirectional data flow), using Flet 1.2's native state model.
-There is no separate Store layer, no ViewModel interfaces, and no custom
-subscription hooks.
+`on_desktop` follows a strict **3-layer** architecture tailored to Flet 1.2's
+native reactive primitives (`@ft.observable`, `ft.create_context` /
+`ft.use_context`, `@ft.memo`, and Flet's batched session scheduler).
 
 ```text
-View (ui/, Flet @component)
-  │  user events / callbacks
-  ▼
-DesktopController (controller/, Flet Observable)
-  │  Engine / Session / page / OS side effects
-  ▼
-DesktopState snapshot (state/desktop_state.py)
-  │  immutable named state slices
-  ▼
-Flet auto-subscription (controller passed to App as a component argument)
+bootstrap.py (Composition Root: Engine lifecycle + DesktopController + page.render(App))
+
+  ui/         Declarative @ft.component views
+              · App binds AppContexts and mounts isolated @ft.memo panes
+              · Each pane subscribes only to its own Observable slice via use_context
+      ▲                                            │
+      │ Flet scheduler batches updates             │ user events / actions
+      │ (only subscribed @ft.memo panes re-render) ▼
+  state/      Single source of truth          controller/   Typed composition (no Mixins)
+  · models & reducers (Flet-free)             · DesktopController (plain facade, non-Observable)
+  · stores.py: domain ft.Observable slices    · sessions / workspace / settings / composer / dialogs
+                                                   │
+                                                   ▼
+                                                on_core
 ```
 
 ## Layers
 
-### Model (`on_core`, `config.py`, `restore.py`, `state/`)
+### 1. State (`state/`, `config.py`, `restore.py`)
 
-- `on_core` owns the agent runtime (`Engine`, `Session`), persistence, and
-  typed events/contracts. Desktop imports only the `on_core` root package.
-- `state/` contains passive, Flet-free desktop data models and pure reducers:
-  - `ui_state.py` — small view-state slices (`ShellState`, `WorkspaceViewState`,
-    `ConversationViewState`, `ComposerViewState`, `SettingsViewState`) plus
-    shared item/activity/suggestion models. There is intentionally no single
-    all-in-one UI state object.
-  - `desktop_state.py` — the immutable `DesktopState` snapshot composing those
-    slices with the active transcript and persisted preferences.
-  - `transcript.py` / `transcript_codec.py` — transcript reducers and the
-    versioned archive codec.
-- `config.py` persists desktop preferences; `restore.py` restores archives.
+- Pure, Flet-free models and reducers:
+  - `ui_state.py` — immutable value models (`Page`, `SettingsPanel`,
+    `ActivitySnapshot`, `SessionTab`, `ProjectItem`, `MemoryRow`, `Suggestions`,
+    `ToastMessage`) and frozen snapshot slices.
+  - `desktop_state.py` — immutable `DesktopState` snapshot assembled on demand.
+  - `transcript.py` / `transcript_codec.py` — copy-on-write transcript reducers,
+    `TranscriptStream` (with explicit `close()`), and versioned archive codec.
+- `stores.py` — the single reactive bridge in `state/`. `DesktopStores` owns 8
+  independent `ft.Observable` domain slices (`shell`, `theme`, `workspace`,
+  `conversation`, `transcript`, `composer`, `autocomplete`, `settings`).
+  - All collection fields use `tuple` or frozen dataclasses (never bare
+    `list`/`dict`) so Flet passes them through in O(1) without recursive
+    `ObservableList`/`ObservableDict` wrapping.
+  - Each slice supports atomic multi-field `update(**changes)` and caches its
+    immutable snapshot until mutated.
 
-### Controller (`controller/`)
+### 2. Controller (`controller/`)
 
-- `DesktopController` is the root application controller. It subclasses Flet's
-  native `ft.Observable` and owns the current immutable `DesktopState` snapshot
-  (`controller.state`). Updating a slice replaces the snapshot and calls
-  `notify()`; Flet automatically re-renders components that received the
-  controller as an argument.
-- Feature responsibilities are split into cohesive mixin modules that share
-  the controller's single state:
-  - `session_controller.py` — session entries, transcript events, activity,
-    per-session settings, busy lifecycle
-  - `workspace_controller.py` — project/workspace opening, tab switching,
-    closing and removing sessions
-  - `settings_controller.py` — settings mutations and engine projection caches
-  - `dialog_controller.py` — approvals, ask-user prompts, link/workspace/model
-    dialogs, modal serialization
-  - `composer_controller.py` — composer submission, autocomplete, shortcuts
-  - `window.py` / `commands.py` — window/OS helpers and desktop-local commands
-  - `session_registry.py` — `SessionEntry`/`SessionRegistry` lifecycle state
-- Controllers update controller state; they never register UI setters or mirror
-  view state. Dialogs still use Flet's imperative page overlay via `ui/dialogs`,
-  which is an intentional exception for page-level modals.
+- `DesktopController` is a plain composition root (not an `ft.Observable` and
+  not a Mixin hierarchy). It never keeps duplicate mutable mirror fields —
+  `DesktopStores` is the single source of truth.
+- Feature responsibilities live in 5 standalone, strongly typed controllers
+  sharing a small `ControllerRuntime`:
+  - `session_controller.py` — session entries, typed `on_core` event routing,
+    50 ms transcript streaming, 1 s activity ticker, per-session settings
+  - `workspace_controller.py` — project/workspace lifecycle, tab switching,
+    sidebar ordering, closing/removing sessions
+  - `settings_controller.py` — preferences persistence and lazy settings
+    projections (chat hot paths never query MCP/skills/permissions/memories)
+  - `dialog_controller.py` — single owner of all page-level modal dialogs
+    (`DialogSlot`, modal lock, tool details, connection editor, model picker,
+    approvals, ask-user, link/workspace confirmations)
+  - `composer_controller.py` — input binding, submission, local commands,
+    declarative autocomplete state, keyboard shortcuts
+  - `window.py` / `session_registry.py` / `commands.py` — window lifecycle,
+    debounced resize persistence, tracked background tasks (`_TaskTracker`),
+    `SessionPhase`/`SessionRegistry` state machine, and local slash commands.
 
-### View (`ui/`)
+### 3. View (`ui/`, `app.py`)
 
-- `ui/` contains declarative `@ft.component` functions and pure control
-  builders. Feature components are grouped by area:
-  - `shell/` — top bar and sidebar
-  - `chat/` — transcript, composer, status bar, dropdown, task/checklist panels
-  - `dialogs/` — modal builders (`DialogSlot`, approvals, model picker)
-  - `settings/` — settings page and its panels
-  - `theme.py`, `widgets.py`, `hooks.py` — shared design tokens, widgets, and
-    hooks (`use_hover`)
-- `App` receives the controller and reads `controller.state`; Flet subscribes
-  it automatically because the controller is Observable. Local component state
-  is limited to ephemeral UI concerns (form drafts, hover, expanded panels,
-  status text). Layout width and composer height use Flet's `ft.use_page_size`
-  hook directly instead of storing viewport values.
-
-## Runtime flow
-
-`bootstrap.py` owns the process-level `Engine` singleton, startup restoration,
-and mounting `DesktopController` + `App`. `app.py` is the declarative root View
-and contains no business logic; it forwards user events to controller methods.
+- `ui/context.py` provides stable Flet Contexts:
+  - `ControllerCtx` holds the non-Observable `DesktopController` (action calls
+    never trigger subscriptions).
+  - Domain `*Ctx` providers hold the stable `ft.Observable` slices (including
+    `ThemeStore`, so theme/font-size updates penetrate `@ft.memo` boundaries).
+- `app.py` is a thin root shell: `App` subscribes to no hot state and mounts
+  independent `@ft.memo` panes (`_SidebarPane`, `_TopBarPane`,
+  `_SandboxNoticePane`, `_ContentPane`, `_ComposerPane`, `AutocompleteOverlay`,
+  `ToastOverlay`).
+  - 50 ms streaming updates only `_TranscriptPane`.
+  - Autocomplete typing and arrow keys update only `AutocompleteOverlay`,
+    keeping `ComposerInput` untouched for IME stability.
+  - `ft.use_page_size` is scoped to the panes that consume viewport geometry.
+- UI modules never call `page.show_dialog`, `page.pop_dialog`, `page.overlay`,
+  or `on_core.Engine`/`Session` directly (enforced by `tests/test_boundaries.py`).

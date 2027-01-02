@@ -194,28 +194,64 @@ def _code_block(text: str, palette: Palette) -> ft.Container:
 
 def _side_cell(
     text: str | None,
-    tint: str | None,
-    palette: Palette,
     *,
-    color: str | None = None,
+    palette: Palette,
+    kind: str,  # "del" | "add" | "ctx"
 ) -> ft.Container:
+    if kind == "del":
+        bg = "#29161a" if palette.is_dark else "#fdf3f4"
+        sign_fg = "#f87171" if palette.is_dark else "#c82333"
+        border_col = "#52252c" if palette.is_dark else "#f4d2d6"
+        code_fg = palette.text_secondary
+        sign = "−"
+    elif kind == "add":
+        bg = "#12241b" if palette.is_dark else "#f2fbf6"
+        sign_fg = "#4ade80" if palette.is_dark else "#15784c"
+        border_col = "#1f4a33" if palette.is_dark else "#c5e8d4"
+        code_fg = palette.text
+        sign = "+"
+    else:
+        bg = None
+        sign_fg = palette.text_tertiary
+        border_col = None
+        code_fg = palette.text_secondary
+        sign = " "
+
+    has_text = text is not None
+    content: ft.Control = (
+        ft.Row(
+            [
+                ft.Text(
+                    sign,
+                    style=mono_style(
+                        palette,
+                        size=11,
+                        weight=ft.FontWeight.W_600 if kind != "ctx" else ft.FontWeight.W_400,
+                        color=sign_fg,
+                    ),
+                    width=12,
+                ),
+                ft.Text(
+                    text or "",
+                    size=palette.fs(11),
+                    color=code_fg,
+                    font_family=MONO_FONT,
+                    style=mono_style(palette, size=11, color=code_fg, height=1.45),
+                    selectable=True,
+                    expand=True,
+                ),
+            ],
+            spacing=5,
+            vertical_alignment=ft.CrossAxisAlignment.START,
+        )
+        if has_text
+        else ft.Text("", size=palette.fs(11))
+    )
     return ft.Container(
-        content=ft.Text(
-            text if text is not None else "",
-            size=palette.fs(11),
-            color=color or palette.text_secondary,
-            font_family=MONO_FONT,
-            style=mono_style(
-                palette,
-                size=11,
-                color=color or palette.text_secondary,
-                height=1.42,
-            ),
-            selectable=True,
-        ),
-        bgcolor=ft.Colors.with_opacity(0.11, tint) if tint else None,
-        border=ft.Border.all(1, tint) if tint else None,
-        border_radius=4,
+        content=content,
+        bgcolor=bg if has_text else None,
+        border=ft.Border.all(1, border_col) if (has_text and border_col) else None,
+        border_radius=5,
         padding=ft.Padding.symmetric(horizontal=7, vertical=3),
         expand=True,
     )
@@ -233,15 +269,13 @@ def _side_row(
         [
             _side_cell(
                 left,
-                left_tint,
-                palette,
-                color=palette.red if left_tint else None,
+                palette=palette,
+                kind="del" if left_tint else "ctx",
             ),
             _side_cell(
                 right,
-                right_tint,
-                palette,
-                color=palette.green if right_tint else None,
+                palette=palette,
+                kind="add" if right_tint else "ctx",
             ),
         ],
         spacing=6,
@@ -402,7 +436,8 @@ def _side_by_side(
             tight=True,
         ),
         bgcolor=palette.code_bg,
-        border_radius=8,
+        border=ft.Border.all(1, palette.border),
+        border_radius=10,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
     )
 

@@ -107,6 +107,15 @@ class MemoryRow:
 
 
 @dataclass(frozen=True, slots=True)
+class ToastMessage:
+    """One transient application-level notification."""
+
+    id: int
+    text: str
+    error: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class ShellState:
     """Chrome/navigation state shared by the whole window."""
 
@@ -114,6 +123,7 @@ class ShellState:
     settings_panel: SettingsPanel | str = ""
     sidebar_open: bool = False
     window_fullscreen: bool = False
+    toast: ToastMessage | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +152,8 @@ class ConversationViewState:
     tasks: tuple[contracts.TaskOutput, ...] = ()
     tasks_now: int = 0
     pending_inputs: tuple[str, ...] = ()
+    checklist_expanded: bool = False
+    tasks_expanded: bool = False
 
 
 @dataclass(frozen=True, slots=True)

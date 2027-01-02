@@ -536,6 +536,22 @@ def test_markdown_links_never_auto_follow_and_route_to_callback() -> None:
     assert no_callback.on_tap_link is None
 
 
+def test_markdown_inline_code_bg_is_translucent_for_selection_highlight() -> None:
+    """Flutter paints TextStyle.backgroundColor over selection highlights."""
+    from on_desktop.ui.chat.transcript_view import _markdown_control
+    from on_desktop.ui.theme import build_palette
+
+    for brightness in ("light", "dark"):
+        palette = build_palette(brightness)
+        md = _markdown_control("Run `sleep 9` now", palette)
+        assert md.selectable is True
+        code_style = md.md_style_sheet.code_text_style
+        assert code_style is not None
+        bg = str(code_style.bgcolor or "")
+        # Must not be a 100%-opaque #RRGGBB color (which hides selection highlights).
+        assert not (bg.startswith("#") and len(bg) == 7), bg
+
+
 def test_flet_theme_uses_palette_text_color_for_desktop_markdown() -> None:
     """Desktop Markdown code blocks inherit this default text color."""
     from on_desktop.ui.theme import build_flet_theme, build_palette

@@ -1,4 +1,4 @@
-"""Imperative page-overlay autocomplete dropdown for /command and @file."""
+"""Declarative autocomplete overlay for /command and @file completion."""
 
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ from collections.abc import Callable
 
 import flet as ft
 
-from ...state.ui_state import SuggestionMode, Suggestions
+from ...state.ui_state import Page, SuggestionMode, Suggestions
+from ..context import use_autocomplete, use_controller, use_palette, use_shell
 from ..theme import (
     MONO_FONT,
     SIDEBAR_WIDTH,
@@ -157,4 +158,30 @@ def build_autocomplete_dropdown(
         border_radius=12,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         shadow=popover_shadow(palette),
+    )
+
+
+@ft.memo
+@ft.component
+def AutocompleteOverlay():
+    """Declarative overlay subscribed only to AutocompleteStore + ShellStore.
+
+    Mounted as a sibling of the composer inside ``ft.Stack`` so typing and
+    arrow-key navigation never re-render ``ComposerInput`` (preserving IME).
+    """
+    ac = use_autocomplete()
+    shell = use_shell()
+    palette = use_palette()
+    page_width = ft.use_page_size(lambda size: float(size.width or 0))
+    if shell.page != Page.CHAT or ac.suggestions is None or not ac.suggestions.items:
+        return ft.Container(visible=False)
+    controller = use_controller()
+    return build_autocomplete_dropdown(
+        palette,
+        suggestions=ac.suggestions,
+        highlight=ac.highlight,
+        page_width=page_width,
+        sidebar_open=shell.sidebar_open,
+        composer_text=ac.composer_text,
+        on_pick=controller.pick_suggestion,
     )

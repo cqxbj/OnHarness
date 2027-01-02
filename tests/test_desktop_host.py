@@ -1089,10 +1089,14 @@ async def test_open_settings_dismisses_chat_autocomplete(tmp_path: Path, draft: 
             host.on_composer_change(draft)
             assert host._suggestions is not None
             value = host._suggestions.items[0].value
-            assert host._dropdown in page.overlay
+            assert host.stores.autocomplete.suggestions is not None
+            assert host.stores.composer.suggestions_open is True
+            # Declarative AutocompleteOverlay never pollutes page.overlay.
+            assert page.overlay == [other]
 
             host.open_settings()
             assert page.overlay == [other]
+            assert host.stores.autocomplete.suggestions is None
             assert not host._snapshot().composer.suggestions_open
 
             # Late composer events and arrow keys must not bring back the overlay.
@@ -1102,12 +1106,14 @@ async def test_open_settings_dismisses_chat_autocomplete(tmp_path: Path, draft: 
             )
             host.pick_suggestion(value)
             assert page.overlay == [other]
+            assert host.stores.autocomplete.suggestions is None
             assert host._page == "settings"
             assert host._composer_text == draft
 
             host.close_page()
             host.on_composer_change(draft)
-            assert host._dropdown in page.overlay
+            assert host.stores.autocomplete.suggestions is not None
+            assert page.overlay == [other]
         finally:
             await host._shutdown()
 
@@ -1885,7 +1891,7 @@ async def test_open_session_stops_when_closing_during_start(
             async def start_then_close(_entry: object) -> None:
                 host._closing = True
 
-            monkeypatch.setattr(host, "_start_session", start_then_close)
+            monkeypatch.setattr(host.sessions, "start_session", start_then_close)
             assert await host._open_session(ws) is False
             assert host._startup_warnings == []
         finally:
@@ -1923,7 +1929,7 @@ async def test_new_chat_and_activate_workspace_stop_when_closing(
                 calls.append("add_project")
                 return SimpleNamespace(path=str(Path(path).resolve()))
 
-            monkeypatch.setattr(host, "_open_session", open_and_close)
+            monkeypatch.setattr(host.workspace, "open_session", open_and_close)
             monkeypatch.setattr(engine, "add_project", record_add_project)
             await host.new_chat(ws)
             assert calls == ["open"]
@@ -1960,7 +1966,7 @@ async def test_new_chat_none_stops_after_discard_drafts_when_closing(
             async def discard_then_close(*, keep: str = "") -> None:
                 host._closing = True
 
-            monkeypatch.setattr(host, "_discard_drafts", discard_then_close)
+            monkeypatch.setattr(host.workspace, "discard_drafts", discard_then_close)
             await host.new_chat(None)
             assert host._active_id == "sentinel"
         finally:
@@ -2001,7 +2007,7 @@ async def test_remove_project_stops_when_closing_after_await(
             async def close_then_close(_session: object) -> None:
                 host._closing = True
 
-            monkeypatch.setattr(host, "_close_quietly", close_then_close)
+            monkeypatch.setattr(host.sessions, "close_quietly", close_then_close)
             await host.remove_project(ws_a)
             assert host._active_id == ""
             assert remove_calls == []

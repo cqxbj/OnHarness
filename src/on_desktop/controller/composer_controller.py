@@ -1,23 +1,15 @@
-# pyright: reportAttributeAccessIssue=false
-"""Composer input, autocomplete, shortcut handling, and turn submission."""
+"""Composer input, declarative autocomplete state, shortcuts, and turn submission."""
 
 from __future__ import annotations
 
 import asyncio
-import logging
+from collections.abc import Callable
 
+import flet as ft
 from flet.controls.page import KeyboardEvent
 
-from ..state.transcript import (
-    add_note,
-)
-from ..state.ui_state import (
-    Page,
-    Suggestion,
-    SuggestionMode,
-    Suggestions,
-)
-from ..ui.chat.dropdown import build_autocomplete_dropdown
+from ..state.transcript import add_note
+from ..state.ui_state import Page, Suggestion, SuggestionMode, Suggestions
 from .commands import (
     CLEAR_CONVERSATION_COMMAND as _CLEAR_CONVERSATION_COMMAND,
 )
@@ -27,35 +19,62 @@ from .commands import (
 from .commands import (
     HOST_COMMANDS as _HOST_COMMANDS,
 )
+from .dialog_controller import DialogController
+from .runtime import ControllerRuntime
+from .session_controller import SessionController
 from .session_registry import SessionEntry
+from .workspace_controller import WorkspaceController
 
-logger = logging.getLogger(__name__)
 
+class ComposerController:
+    """Owns composer input binding, autocomplete state, shortcuts, and submission."""
 
-class ComposerControllerMixin:
-    """Composer input, autocomplete, shortcut, and turn submission logic."""
+    def __init__(
+        self,
+        runtime: ControllerRuntime,
+        sessions: SessionController,
+        workspace: WorkspaceController,
+        dialogs: DialogController,
+        *,
+        open_settings: Callable[..., None],
+        close_page: Callable[[], None],
+        toggle_sidebar: Callable[[], None],
+    ) -> None:
+        self._rt = runtime
+        self._sessions = sessions
+        self._workspace = workspace
+        self._dialogs = dialogs
+        self._open_settings = open_settings
+        self._close_page = close_page
+        self._toggle_sidebar = toggle_sidebar
+        self._input_field: ft.TextField | None = None
+
+    @property
+    def input_field(self) -> ft.TextField | None:
+        return self._input_field
+
+    def bind_input(self, field: ft.TextField | None) -> None:
+        """Store the live uncontrolled TextField without notifying any Observable."""
+        self._input_field = field
 
     def _read_composer_text(self) -> str:
-        field = self.composer_input
+        field = self._input_field
         if field is None:
             return ""
         return str(field.value or "").strip()
 
     def _is_local_command_text(self, text: str) -> bool:
-        return text in (
-            _CLEAR_CONVERSATION_COMMAND,
-            _DELETE_SESSION_COMMAND,
-        )
+        return text in (_CLEAR_CONVERSATION_COMMAND, _DELETE_SESSION_COMMAND)
 
-    async def _handle_local_command(self, entry: SessionEntry, text: str) -> bool:
+    async def handle_local_command(self, entry: SessionEntry, text: str) -> bool:
         """Handle desktop-local slash commands at their queue boundary."""
         if text == _CLEAR_CONVERSATION_COMMAND:
             if not entry.draft:
-                await self._clear_conversation(entry)
+                await self._sessions.clear_conversation(entry)
             return True
         if text == _DELETE_SESSION_COMMAND:
             if not entry.draft:
-                await self._remove_session_entry(entry.session.session_id, entry)
+                await self._workspace.remove_session_entry(entry.session.session_id, entry)
             return True
         return False
 
@@ -64,12 +83,6 @@ class ComposerControllerMixin:
         entry: SessionEntry,
         text: str,
     ) -> asyncio.Future[str | None]:
-        """Enqueue input and promote a draft before the async turn starts.
-
-        ``Session.submit()`` schedules the queue drain asynchronously. Promoting
-        here closes the window where a just-submitted draft still looked
-        discardable to ``switch_session``/``_discard_drafts`` (#44).
-        """
         completion = entry.session.submit(text)
         if not self._is_local_command_text(text):
             entry.promote()
@@ -77,82 +90,82 @@ class ComposerControllerMixin:
 
     def submit_current(self) -> None:
         """Queue the composer text with core; rendering follows core callbacks."""
-        if self._closing or self._active_id not in self._entries:
+        entry = self._rt.active_entry()
+        if self._rt.closing or entry is None:
             return
-        if self._suggestions is not None and self._suggestions.items:
-            self.pick_suggestion(self._suggestions.items[self._highlight].value)
+        ac = self._rt.stores.autocomplete
+        if ac.suggestions is not None and ac.suggestions.items:
+            self.pick_suggestion(ac.suggestions.items[ac.highlight].value)
             return
-        entry = self.active
         if entry.closing or not entry.session.status().workspace_available:
             return
         text = self._read_composer_text()
         if not text:
             return
-        if not self.configured and not self._is_local_command_text(text):
-            self.open_settings()
+        if not self._rt.configured and not self._is_local_command_text(text):
+            self._open_settings()
             return
-        self._seed_composer("")
+        self.seed_composer("")
         try:
             self._submit_entry_text(entry, text)
         except Exception as exc:  # noqa: BLE001 - surface submit rejection
-            self._event(entry, add_note, f"{type(exc).__name__}: {exc}")
-        self._refresh()
+            self._sessions.emit_event(entry, add_note, f"{type(exc).__name__}: {exc}")
+        self._workspace.sync_workspace()
+        self._sessions.sync_active_chat()
 
     async def send_current(self) -> None:
         """Compatibility helper: enqueue composer text and wait until idle."""
-        if self._closing or self._active_id not in self._entries:
+        entry = self._rt.active_entry()
+        if self._rt.closing or entry is None:
             return
-        if self._suggestions is not None and self._suggestions.items:
-            self.pick_suggestion(self._suggestions.items[self._highlight].value)
+        ac = self._rt.stores.autocomplete
+        if ac.suggestions is not None and ac.suggestions.items:
+            self.pick_suggestion(ac.suggestions.items[ac.highlight].value)
             return
-        if self._page != Page.CHAT:
-            self.close_page()
-        entry = self.active
+        if self._rt.stores.shell.page != Page.CHAT:
+            self._close_page()
         if entry.closing or not entry.session.status().workspace_available:
             return
         text = self._read_composer_text()
         if not text:
             return
-        if not self._is_local_command_text(text) and not self.configured:
-            self.open_settings()
+        if not self._is_local_command_text(text) and not self._rt.configured:
+            self._open_settings()
             return
-        self._seed_composer("")
+        self.seed_composer("")
         completion = self._submit_entry_text(entry, text)
-        self._refresh()
+        self._workspace.sync_workspace()
+        self._sessions.sync_active_chat()
         try:
             await completion
         except Exception:  # noqa: BLE001 - turn errors are reported via callbacks
             pass
 
     def fill_composer(self, prompt: str) -> None:
-        if self._page != Page.CHAT:
-            self.close_page()
-        # Remount the input with the prompt as its seed; autofocus focuses it.
-        self._seed_composer(prompt)
+        if self._rt.stores.shell.page != Page.CHAT:
+            self._close_page()
+        self.seed_composer(prompt)
 
     def on_composer_change(self, text: str) -> None:
-        """Detect a trailing /command or @file token and push autocomplete.
+        """Detect a trailing /command or @file token and update autocomplete state.
 
-        Reads the live text only; the input stays uncontrolled (value prop is
-        the seed), so IME composition is never disturbed. Suggestions render as
-        a separate list, not by patching the field.
+        Only ``AutocompleteStore`` (and ``ComposerStore.suggestions_open`` on
+        open/close transitions) notifies, keeping ``ComposerInput`` untouched so
+        IME composition is never interrupted.
         """
-        if self._page != Page.CHAT:
+        if self._rt.stores.shell.page != Page.CHAT:
             return
-        self._composer_text = text
-        self._suggestions = self._compute_suggestions(text)
-        self._highlight = 0
-        self._render_dropdown()
+        suggestions = self.compute_suggestions(text)
+        self._publish_autocomplete(suggestions, highlight=0, composer_text=text)
 
-    def _compute_suggestions(self, text: str) -> Suggestions | None:
-        if not text or text[-1].isspace() or self._active_id not in self._entries:
+    def compute_suggestions(self, text: str) -> Suggestions | None:
+        entry = self._rt.active_entry()
+        if not text or text[-1].isspace() or entry is None:
             return None
         token = text.rsplit(maxsplit=1)[-1]
         if token.startswith("/") and text.strip() == token:
-            # Commands complete one path segment at a time. Selecting a group
-            # inserts its trailing slash and reopens this menu for its children.
-            host_commands = () if self.active.draft else _HOST_COMMANDS
-            infos = (*self.session.commands(), *host_commands)
+            host_commands = () if entry.draft else _HOST_COMMANDS
+            infos = (*entry.session.commands(), *host_commands)
             *parents, query = token[1:].split("/")
             for parent in parents:
                 group = next(
@@ -174,21 +187,22 @@ class ComposerControllerMixin:
             ]
             return Suggestions(SuggestionMode.COMMAND, token, tuple(items)) if items else None
         if token.startswith("@"):
-            items = tuple(Suggestion(path, path) for path in self.session.suggest_files(token[1:]))[
-                :8
-            ]
+            items = tuple(
+                Suggestion(path, path) for path in entry.session.suggest_files(token[1:])
+            )[:8]
             return Suggestions(SuggestionMode.FILE, token, items) if items else None
         return None
 
     def pick_suggestion(self, value: str) -> None:
         """Complete a leaf, or enter a command group and show its children."""
-        if self._closing or self._suggestions is None:
+        ac = self._rt.stores.autocomplete
+        if self._rt.closing or ac.suggestions is None:
             return
-        suggestions = self._suggestions
+        suggestions = ac.suggestions
         item = next((item for item in suggestions.items if item.value == value), None)
         if item is None:
             return
-        current = self._composer_text
+        current = ac.composer_text
         token = suggestions.token
         head = current[: len(current) - len(token)] if current.endswith(token) else current
         if suggestions.mode == SuggestionMode.COMMAND:
@@ -197,90 +211,74 @@ class ComposerControllerMixin:
                 completed += "/"
         else:
             completed = f"{head}@{item.value} "
-        self._suggestions = None
-        self._render_dropdown()
+        self.clear_suggestions()
         self.fill_composer(completed)
         if suggestions.mode == SuggestionMode.COMMAND and not item.executable:
             self.on_composer_change(completed)
 
-    def _on_keyboard(self, e: KeyboardEvent) -> None:
+    def clear_suggestions(self) -> None:
+        ac = self._rt.stores.autocomplete
+        self._publish_autocomplete(None, highlight=0, composer_text=ac.composer_text)
+
+    def _publish_autocomplete(
+        self,
+        suggestions: Suggestions | None,
+        *,
+        highlight: int,
+        composer_text: str,
+    ) -> None:
+        open_now = suggestions is not None and bool(suggestions.items)
+        self._rt.stores.autocomplete.update(
+            suggestions=suggestions if open_now else None,
+            highlight=highlight if open_now else 0,
+            composer_text=composer_text,
+        )
+        self._rt.stores.composer.update(suggestions_open=open_now)
+
+    def on_keyboard(self, e: KeyboardEvent) -> None:
         """Global shortcuts plus autocomplete highlight movement."""
-        if self._modal_dialog_open():
+        if self._dialogs.modal_dialog_open():
             return
         command = getattr(e, "meta", False) or getattr(e, "ctrl", False)
         if command and e.key.lower() == "b":
-            self.toggle_sidebar()
+            self._toggle_sidebar()
             return
         if command and e.key.lower() == "n":
-            self.page.run_task(self.new_chat)
+            self._rt.run_task(self._workspace.new_chat)
             return
         if command and e.key.lower() == "o":
-            self.page.run_task(self.pick_workspace)
+            self._rt.run_task(self._dialogs.pick_workspace)
             return
         if command and e.key.isdigit() and e.key != "0":
-            ids = [sid for sid, item in self._entries.items() if not item.draft]
+            ids = self._workspace.ordered_session_ids()
             index = int(e.key) - 1
             if 0 <= index < len(ids):
-                self.switch_session(ids[index])
+                self._workspace.switch_session(ids[index])
             return
-        if self._page != Page.CHAT or self._suggestions is None or not self._suggestions.items:
+        ac = self._rt.stores.autocomplete
+        if (
+            self._rt.stores.shell.page != Page.CHAT
+            or ac.suggestions is None
+            or not ac.suggestions.items
+        ):
             return
         key = e.key.lower().replace(" ", "")
-        count = len(self._suggestions.items)
+        count = len(ac.suggestions.items)
         if key in ("arrowdown", "down"):
-            self._highlight = (self._highlight + 1) % count
+            ac.update(highlight=(ac.highlight + 1) % count)
         elif key in ("arrowup", "up"):
-            self._highlight = (self._highlight - 1) % count
-        else:
-            return
-        self._render_dropdown()
+            ac.update(highlight=(ac.highlight - 1) % count)
 
-    def _render_dropdown(self) -> None:
-        """Show/hide the autocomplete as a page overlay, imperatively.
+    def seed_composer(self, text: str) -> None:
+        composer = self._rt.stores.composer
+        composer.update(seed_nonce=composer.seed_nonce + 1, seed_text=text)
+        self._publish_autocomplete(None, highlight=0, composer_text=text)
 
-        The dropdown lives in ``page.overlay``, NOT in the composer's render
-        tree, so showing it never re-renders (and thus never remounts or resets)
-        the IME-sensitive TextField. Only page-level overlay + update here.
-        """
-        overlay = self.page.overlay
-        if self._dropdown is not None:
-            if self._dropdown in overlay:
-                overlay.remove(self._dropdown)
-            self._dropdown = None
-        suggestions = self._suggestions
-        open_now = suggestions is not None and bool(suggestions.items)
-        if open_now != self._suggestions_open:
-            self._suggestions_open = open_now
-            self.update_composer(suggestions_open=open_now)
-        if open_now and suggestions is not None:
-            self._dropdown = build_autocomplete_dropdown(
-                self._palette(),
-                suggestions=suggestions,
-                highlight=self._highlight,
-                page_width=float(getattr(self.page, "width", 0) or 0),
-                sidebar_open=self._sidebar_open,
-                composer_text=self._composer_text,
-                on_pick=self.pick_suggestion,
-            )
-            overlay.append(self._dropdown)
-        self.page.update()
-
-    def _seed_composer(self, text: str) -> None:
-        current_seed = self.state.composer_seed
-        self.set_composer_seed((current_seed[0] + 1, text))
-        # A programmatic clear/fill remounts the field, so it never fires
-        # on_change — dismiss the autocomplete explicitly here (send, fill,
-        # pick all route through this).
-        self._composer_text = text
-        if self._suggestions is not None:
-            self._suggestions = None
-            self._render_dropdown()
-
-    async def _focus_composer(self) -> None:
+    async def focus_composer(self) -> None:
         """Best-effort focus; the client may already be gone."""
-        if self._closing or self.composer_input is None:
+        if self._rt.closing or self._input_field is None:
             return
         try:
-            await self.composer_input.focus()
+            await self._input_field.focus()
         except Exception:  # noqa: BLE001 - focus is best-effort
             pass

@@ -1,19 +1,23 @@
-"""Page/window and OS launcher helpers for the desktop controller layer."""
+"""Page/window, background task tracking, and OS launcher helpers."""
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from pathlib import Path
+from typing import Any
 
 import flet as ft
 from flet.controls.page import TaskFuture
 
 from ..config import DesktopConfig
+
+logger = logging.getLogger(__name__)
 
 
 def _open_target(target: str) -> None:
@@ -91,6 +95,52 @@ class _WindowLifetime:
             return False
         self._shutdown_started = True
         return True
+
+
+class _TaskTracker:
+    """Tracks background page tasks, reports uncaught errors, and cancels on exit."""
+
+    def __init__(
+        self,
+        page: ft.Page,
+        *,
+        on_error: Callable[[Exception], None] | None = None,
+    ) -> None:
+        self._page = page
+        self._on_error = on_error
+        self._tasks: set[Any] = set()
+
+    def spawn(
+        self,
+        handler: Callable[..., Awaitable[Any]],
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:
+        """Schedule an async task via ``page.run_task`` and track its lifetime."""
+
+        async def _guarded() -> Any:
+            try:
+                return await handler(*args, **kwargs)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - isolate background task failures
+                logger.exception("Unhandled desktop task error in %s", handler)
+                if self._on_error is not None:
+                    self._on_error(exc)
+                return None
+
+        task = self._page.run_task(_guarded)
+        if task is not None and hasattr(task, "add_done_callback"):
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+        return task
+
+    def cancel_all(self) -> None:
+        """Cancel every still-running tracked task (used during shutdown)."""
+        for task in list(self._tasks):
+            if hasattr(task, "done") and not task.done():
+                task.cancel()
+        self._tasks.clear()
 
 
 class _ActivityTicker:

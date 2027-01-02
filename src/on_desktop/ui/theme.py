@@ -209,6 +209,7 @@ class Palette:
     border: str
     border_strong: str
     text: str
+    text_body: str
     text_secondary: str
     text_tertiary: str
     accent: str
@@ -218,6 +219,8 @@ class Palette:
     yellow: str
     red: str
     code_bg: str
+    inline_code_fg: str
+    inline_code_bg: str | None
     shadow: str
     font_scale: float = 1.0
 
@@ -252,11 +255,16 @@ _LIGHT_BASE = {
     "border": "#e7e7ea",
     "border_strong": "#d3d3d9",
     "text": "#111114",
+    "text_body": "#27272e",
     "text_secondary": "#4d4d57",
     # Tertiary text carries 10.5-11px labels; clears WCAG AA (4.8:1+)
     # against bg, surface, surface_raised, hover, and sidebar alike.
     "text_tertiary": "#666671",
-    "code_bg": "#f6f6f8",
+    "code_bg": "#f8f8fb",
+    # Crisp neutral ink over a whisper-light translucent tint: no color clash,
+    # no muddy dark-gray slab, and keeps Flutter's SelectionArea highlight visible.
+    "inline_code_fg": "#18181c",
+    "inline_code_bg": ft.Colors.with_opacity(0.04, "#111114"),
     "green": "#15784c",
     "yellow": "#9a5b00",
     "red": "#cc2431",
@@ -274,9 +282,12 @@ _DARK_BASE = {
     "border": "#222630",
     "border_strong": "#333947",
     "text": "#f2f4f8",
+    "text_body": "#d6dbe6",
     "text_secondary": "#9ca4b4",
     "text_tertiary": "#818a9c",
-    "code_bg": "#0b0d11",
+    "code_bg": "#12151c",
+    "inline_code_fg": "#e8ecf4",
+    "inline_code_bg": ft.Colors.with_opacity(0.08, "#f2f4f8"),
     "green": "#3cd084",
     "yellow": "#ebb643",
     # Doubles as the Stop button fill, so it reads cleanly both as text on

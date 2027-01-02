@@ -1,9 +1,14 @@
-"""Desktop controller composition root: lifecycle, window, and state publishing.
+"""Desktop controller composition root: lifecycle, window, and sub-controllers.
 
-The controller owns the immutable :class:`DesktopState` snapshot and is itself a
-Flet ``Observable``; passing the controller to ``App`` lets Flet auto-subscribe
-the root component and schedule re-renders on :meth:`notify`. Feature
-responsibilities are split across cohesive controller mixins in this package.
+``DesktopController`` is a plain coordinator (not an ``ft.Observable`` and not
+a Mixin hierarchy). It owns :class:`DesktopStores` (domain-scoped Flet
+Observable slices) and composes five strongly typed feature controllers:
+
+- ``sessions`` — session lifecycle, events, streaming, activity, per-session settings
+- ``workspace`` — project/workspace lifecycle and tab navigation
+- ``settings`` — preferences, settings mutations, and lazy engine projections
+- ``dialogs`` — unified modal dialogs and serialization
+- ``composer`` — composer input, declarative autocomplete, shortcuts, submission
 """
 
 from __future__ import annotations
@@ -11,68 +16,45 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-import time
-from collections.abc import Sequence
-from dataclasses import replace
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import flet as ft
+from flet.controls.page import KeyboardEvent
 
-from on_core import Engine, contracts
+from on_core import Engine, Session, contracts, events
 
-from ..config import DesktopConfig
-from ..formatting import (
-    format_workspace,
-)
+from ..config import MIN_WINDOW_SIZE, DesktopConfig
 from ..restore import RestoredSessionOutput
 from ..state.desktop_state import DesktopState
-from ..state.transcript import (
-    Transcript,
-)
+from ..state.stores import DesktopStores
+from ..state.transcript import Transcript
 from ..state.ui_state import (
-    ComposerViewState,
-    ConversationViewState,
+    ActivitySnapshot,
     MemoryRow,
     Page,
     ProjectItem,
-    SessionTab,
     SettingsPanel,
-    SettingsViewState,
-    ShellState,
     Suggestions,
-    WorkspaceViewState,
 )
-from ..ui.theme import (
-    Palette,
-    build_flet_theme,
-    normalize_font_size,
-    resolve_palette,
-)
-from .composer_controller import ComposerControllerMixin
-from .dialog_controller import DialogControllerMixin
-from .session_controller import SessionControllerMixin
-from .session_registry import SessionRegistry
-from .settings_controller import SettingsControllerMixin
-from .window import (
-    _ActivityTicker,
-    _WindowLifetime,
-    configure_window,
-)
-from .workspace_controller import WorkspaceControllerMixin
+from ..ui.theme import build_flet_theme
+from .composer_controller import ComposerController
+from .dialog_controller import DialogController
+from .runtime import ControllerRuntime
+from .session_controller import SessionController
+from .session_registry import SessionEntry, SessionRegistry
+from .settings_controller import SettingsController
+from .window import _WindowLifetime, configure_window
+from .workspace_controller import WorkspaceController
 
 logger = logging.getLogger(__name__)
 
+_RESIZE_DEBOUNCE_SECONDS = 0.5
 
-class DesktopController(
-    SessionControllerMixin,
-    WorkspaceControllerMixin,
-    SettingsControllerMixin,
-    DialogControllerMixin,
-    ComposerControllerMixin,
-    ft.Observable,
-):
-    """Root desktop controller composing feature mixins over one observable state."""
+
+class DesktopController:
+    """Root desktop controller composing domain stores and feature controllers."""
 
     def __init__(
         self,
@@ -85,16 +67,67 @@ class DesktopController(
         startup_warnings: Sequence[str] = (),
         persist: bool = True,
     ) -> None:
-        """Seed from restored entries; mount() shows the welcome screen until a project opens."""
         self.page = page
         self.engine = engine
+        self.desktop_path = desktop_path
+
+        self.stores = DesktopStores(desktop=desktop_config, core=engine.config)
         self._registry = SessionRegistry()
-        self._active_waiters: list[asyncio.Future[None]] = []
-        self._next_created_seq = 1
+        self._lifetime = _WindowLifetime()
+        self._runtime = ControllerRuntime(
+            page=page,
+            engine=engine,
+            stores=self.stores,
+            registry=self._registry,
+            lifetime=self._lifetime,
+            desktop_path=desktop_path,
+            persist=bool(persist),
+            startup_warnings=[warning for warning in startup_warnings if warning],
+        )
+
+        # Compose strongly typed feature controllers.
+        self.sessions = SessionController(self._runtime)
+        self.workspace = WorkspaceController(self._runtime, self.sessions)
+        self.settings = SettingsController(
+            self._runtime,
+            apply_theme_properties=self._apply_theme_properties,
+            sync_composer=self.sessions.sync_composer,
+        )
+        self.dialogs = DialogController(
+            self._runtime,
+            self.sessions,
+            self.workspace,
+            open_settings=self.open_settings,
+            sync_settings=self.settings.sync_for_current_page,
+        )
+        self.composer = ComposerController(
+            self._runtime,
+            self.sessions,
+            self.workspace,
+            self.dialogs,
+            open_settings=self.open_settings,
+            close_page=self.close_page,
+            toggle_sidebar=self.toggle_sidebar,
+        )
+
+        self.sessions.bind_collaborators(
+            on_confirm=self.dialogs.confirm_tool,
+            on_ask_user=self.dialogs.ask_user,
+            on_local_command=self.composer.handle_local_command,
+            on_focus_composer=self.composer.focus_composer,
+            on_sync_workspace=self.workspace.sync_workspace,
+        )
+        self.workspace.bind_collaborators(
+            is_modal_open=self.dialogs.modal_dialog_open,
+            pick_workspace=self.dialogs.pick_workspace,
+            close_page=self.close_page,
+            clear_suggestions=self.composer.clear_suggestions,
+            seed_composer=self.composer.seed_composer,
+            focus_composer=self.composer.focus_composer,
+        )
+
         for seq, item in enumerate(reversed(restored), start=1):
-            # Restored items arrive newest-created first; assign higher seq to newer ones.
-            self._next_created_seq = seq + 1
-            self._register_entry(
+            self.sessions.register_entry(
                 item.session,
                 transcript=item.transcript,
                 title=item.title,
@@ -102,99 +135,59 @@ class DesktopController(
                 persisted=True,
                 created_seq=seq,
             )
-        self.desktop_config = desktop_config
-        self.desktop_path = desktop_path
-        self.composer_input: ft.TextField | None = None
-        self._persist = bool(persist)
-        self._startup_warnings: list[str] = [warning for warning in startup_warnings if warning]
 
-        # Window/application lifecycle: closing is one-way once shutdown starts.
-        self._lifetime = _WindowLifetime()
-        self._page: Page = Page.CHAT
-        self._settings_panel: SettingsPanel | str = ""
-        self._sidebar_open = False
-        self._fullscreen = False
-        self._sandbox_installing = False
-        self._sandbox_install_message = ""
-        self._activity_ticker = _ActivityTicker(
-            self.page,
-            should_run=lambda: (
-                not self._closing and (self._any_entry_busy() or self._any_entry_has_tasks())
-            ),
-            tick=self._tick_activity,
+        self._unsubscribe_engine: Callable[[], None] | None = self.engine.subscribe(
+            self.settings.on_engine_change
         )
-        self._picker: ft.FilePicker | None = None
-        # Serialize window-level modal dialogs (confirm_tool / ask_user) so
-        # concurrent sessions cannot stack modals and pop the wrong dialog.
-        # Session-bound dialogs only show for the active session; switching is
-        # blocked while any modal dialog is open.
-        self._modal_lock = asyncio.Lock()
-        self._open_modal_count = 0
-        self._memory_cache_dirty = True
-        self._cached_memories: tuple[MemoryRow, ...] = ()
-        self._cached_memory_projects: tuple[str, ...] = ()
-        self._unsubscribe_engine = self.engine.subscribe(self._on_engine_change)
+        self._resize_save_task: Any = None
 
-        self._suggestions: Suggestions | None = None
-        self._suggestions_open = False
-        self._composer_text = ""
-        self._dropdown: ft.Control | None = None
-        self._highlight = 0
+        self._sync_initial_state()
 
-        self._state = DesktopState(
-            shell=ShellState(),
-            workspace=WorkspaceViewState(),
-            conversation=ConversationViewState(),
-            composer=ComposerViewState(),
-            settings=SettingsViewState(),
-            transcript=Transcript([]),
-            desktop=desktop_config,
-            core=self.core_config,
-        )
-        self._refresh()
+    def _sync_initial_state(self) -> None:
+        self.workspace.sync_workspace()
+        self.sessions.sync_active_chat()
+        self.settings.sync_essential()
+
+    # ── State & observation facade ────────────────────────────────────────
 
     @property
     def core_config(self) -> contracts.RuntimeOutput:
         return self.engine.config
 
     @property
+    def desktop_config(self) -> DesktopConfig:
+        return self.stores.theme.desktop
+
+    @desktop_config.setter
+    def desktop_config(self, value: DesktopConfig) -> None:
+        self.stores.theme.set_desktop(value)
+
+    @property
     def state(self) -> DesktopState:
-        """Current immutable snapshot; Flet observes controller notifications."""
-        return self._state
+        """Current immutable snapshot assembled from the domain Observable slices."""
+        return self.stores.snapshot()
 
-    def _publish_state(self, state: DesktopState) -> None:
-        self._state = state
-        self.notify()
-
-    def _update_state_slice(self, field: str, changes: dict[str, Any]) -> None:
-        if not changes:
-            return
-        current = self._state
-        existing = getattr(current, field)
-        updated = replace(existing, **changes)
-        if updated == existing:
-            return
-        self._publish_state(replace(current, **{field: updated}))
+    def subscribe(self, fn: Callable[[Any, str | None], None]) -> Callable[[], None]:
+        """Subscribe a listener across all domain Observable slices."""
+        return self.stores.subscribe(fn)
 
     def update_shell(self, **changes: Any) -> None:
-        self._update_state_slice("shell", changes)
+        self.stores.shell.update(**changes)
 
     def update_workspace(self, **changes: Any) -> None:
-        self._update_state_slice("workspace", changes)
+        self.stores.workspace.update(**changes)
 
     def update_conversation(self, **changes: Any) -> None:
-        self._update_state_slice("conversation", changes)
+        self.stores.conversation.update(**changes)
 
     def update_composer(self, **changes: Any) -> None:
-        self._update_state_slice("composer", changes)
+        self.stores.composer.update(**changes)
 
     def update_settings(self, **changes: Any) -> None:
-        self._update_state_slice("settings", changes)
+        self.stores.settings.update(**changes)
 
     def set_transcript(self, transcript: Transcript) -> None:
-        if self._state.transcript is transcript:
-            return
-        self._publish_state(replace(self._state, transcript=transcript))
+        self.stores.transcript.set_transcript(transcript)
 
     def set_preferences(
         self,
@@ -203,234 +196,90 @@ class DesktopController(
         core: contracts.RuntimeOutput | None = None,
     ) -> None:
         changes: dict[str, Any] = {}
-        if desktop is not None and desktop != self._state.desktop:
+        if desktop is not None:
             changes["desktop"] = desktop
-        if core is not None and core != self._state.core:
+        if core is not None:
             changes["core"] = core
         if changes:
-            self._publish_state(replace(self._state, **changes))
+            self.stores.theme.update(**changes)
 
     def set_composer_seed(self, seed: tuple[int, str]) -> None:
-        if seed == self._state.composer_seed:
-            return
-        self._publish_state(replace(self._state, composer_seed=seed))
+        self.stores.composer.update(seed_nonce=seed[0], seed_text=seed[1])
+
+    def show_toast(self, text: str, *, error: bool = False) -> None:
+        self._runtime.show_toast(text, error=error)
+
+    def dismiss_toast(self, toast_id: int | None = None) -> None:
+        self._runtime.dismiss_toast(toast_id)
+
+    def run_task(
+        self,
+        handler: Callable[..., Awaitable[Any]],
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:
+        """Schedule a tracked background coroutine bound to this window's lifetime."""
+        return self._runtime.run_task(handler, *args, **kwargs)
+
+    # ── Active session & composer properties ──────────────────────────────
 
     @property
-    def _closing(self) -> bool:
-        """Whether window shutdown has started."""
-        return self._lifetime.closing
+    def active(self) -> SessionEntry:
+        return self._runtime.active
 
-    @_closing.setter
-    def _closing(self, value: bool) -> None:
-        self._lifetime.set_closing(value)
+    @property
+    def session(self) -> Session:
+        return self._runtime.active.session
 
-    def _palette(self) -> Palette:
-        return resolve_palette(
-            font_size=normalize_font_size(self.desktop_config.font_size),
-        )
+    @property
+    def configured(self) -> bool:
+        return self._runtime.configured
 
-    def _snapshot(self) -> DesktopState:
-        entry = self._entries.get(self._active_id)
-        view = entry.session.snapshot() if entry is not None else None
-        workspace = Path(view.workspace) if view is not None else None
-        active_ws_key = view.workspace if view is not None else ""
-        tabs: list[SessionTab] = []
-        sessions_by_key: dict[str, list[SessionTab]] = {}
-        for item in self._entries.values():
-            # Uncommitted blank drafts live in the main area only and do not
-            # appear in the sidebar until the user sends a message. Entries
-            # being removed also disappear immediately.
-            if item.draft or item.closing:
-                continue
-            item_view = item.session.snapshot()
-            item_workspace = Path(item_view.workspace)
-            item_key = item_view.workspace
-            item_status = item.session.status()
-            tab = SessionTab(
-                id=item.session.session_id,
-                title=item.title or "New conversation",
-                workspace_name=item_workspace.name or str(item_workspace),
-                workspace_path=format_workspace(item_workspace),
-                active=item is entry,
-                busy=item.busy,
-                unseen=item.unseen,
-                last_active_at=item.last_active_at,
-                workspace_missing=not item_status.workspace_available,
+    @property
+    def composer_input(self) -> ft.TextField | None:
+        return self.composer.input_field
+
+    @composer_input.setter
+    def composer_input(self, value: ft.TextField | None) -> None:
+        self.composer.bind_input(value)
+
+    # ── Window & app lifecycle ────────────────────────────────────────────
+
+    async def mount(self) -> None:
+        """Configure the page, start engine if needed, and bind restored sessions."""
+        self._configure_page()
+        self.page.on_keyboard_event = self.composer.on_keyboard
+        # Deliver initial window props before page.render() enters components mode.
+        self.page.update()
+        await self._center_window()
+
+        if self.engine.status().state != contracts.EngineState.RUNNING:
+            self._runtime.startup_warnings.extend(
+                await self.engine.start(include_sandbox_warning=False)
             )
-            tabs.append(tab)
-            sessions_by_key.setdefault(item_key, []).append(tab)
-        projects: list[ProjectItem] = []
-        project_entries: list[tuple[str, bool]] = [
-            (project.path, project.exists) for project in self.engine.projects()
-        ]
-        known_project_keys = {key for key, _exists in project_entries}
-        # Keep live conversations visible even when their project could not be
-        # registered in the store (for example a corrupt project manifest).
-        for key in sessions_by_key:
-            if key not in known_project_keys:
-                project_entries.append((key, Path(key).is_dir()))
-                known_project_keys.add(key)
-        for key, exists in project_entries:
-            ws_path = Path(key)
-            proj_tabs = tuple(
-                sorted(
-                    sessions_by_key.get(key, ()),
-                    key=lambda tab: (-self._entries[tab.id].created_seq, tab.id),
+
+        for session_id, entry in list(self._registry.entries.items()):
+            try:
+                await self.sessions.start_session(entry)
+            except Exception as exc:  # noqa: BLE001 - keep other sessions usable
+                self._runtime.startup_warnings.append(
+                    f"Could not restore session {session_id}: {type(exc).__name__}: {exc}"
                 )
-            )
-            projects.append(
-                ProjectItem(
-                    name=ws_path.name or key,
-                    path=format_workspace(ws_path),
-                    raw_path=key,
-                    active=(
-                        any(t.active for t in proj_tabs)
-                        or (bool(active_ws_key) and key == active_ws_key)
-                    ),
-                    exists=exists,
-                    sessions=proj_tabs,
-                )
-            )
-        perms = self.engine.permissions()
-        perms = replace(perms, path=format_workspace(perms.path))
-        memories, memory_projects = self._memories_snapshot(active_ws_key, projects)
-        connections = self.engine.connections()
-        shell = ShellState(
-            page=self._page,
-            settings_panel=self._settings_panel,
-            sidebar_open=self._sidebar_open,
-            window_fullscreen=self._fullscreen,
-        )
-        workspace_state = WorkspaceViewState(
-            projects=tuple(projects),
-            sessions=tuple(tabs),
-            sessions_busy=self._any_entry_busy(),
-        )
-        settings_state = SettingsViewState(
-            connections=connections,
-            skills=self.engine.skills(workspace),
-            memories=memories,
-            memory_projects=memory_projects,
-            user_skills_path=format_workspace(self.engine.skills_dir),
-            config_dir=format_workspace(self.engine.config_dir),
-            capabilities=self.engine.settings_capabilities(),
-            mcp_servers=self.engine.mcp_servers(),
-            mcp_config_path=format_workspace(self.engine.mcp_config_path),
-            permissions=perms,
-            sandbox=self.engine.status().sandbox,
-            sandbox_installing=self._sandbox_installing,
-            sandbox_install_message=self._sandbox_install_message,
-        )
-        if entry is None or view is None or workspace is None:
-            default_conn = next(
-                (item for item in connections if item.is_default),
-                connections[0] if connections else None,
-            )
-            conversation = ConversationViewState(
-                is_draft=bool(projects),
-                title="OnHarness" if not projects else "New conversation",
-            )
-            composer = ComposerViewState(
-                configured=self.configured,
-                connection_name=default_conn.name if default_conn is not None else "",
-                model_name=default_conn.default_model if default_conn is not None else "",
-                context_window=(
-                    default_conn.default_context_window if default_conn is not None else 300_000
-                ),
-                suggestions_open=self._suggestions_open,
-            )
-            transcript = Transcript([])
-        else:
-            active_status = entry.session.status()
-            conversation = ConversationViewState(
-                active_session_id=self._active_id,
-                busy=entry.busy,
-                is_draft=entry.draft,
-                title=entry.title or "New conversation",
-                workspace_name=workspace.name or str(workspace),
-                workspace_path=format_workspace(workspace),
-                workspace_missing=not active_status.workspace_available,
-                activity=self._activity_snapshot(entry),
-                # Hide usage until the conversation starts: before the first
-                # message there is no real usage, only the system-prompt estimate.
-                usage=(entry.session.context_usage() if entry.title is not None else None),
-                checklist=view.checklist,
-                tasks=view.tasks,
-                tasks_now=int(time.time()),
-                pending_inputs=active_status.pending_inputs,
-            )
-            composer = ComposerViewState(
-                configured=self.configured,
-                connection_name=view.connection_name,
-                model_name=view.model,
-                context_window=entry.session.context_usage().context_window,
-                agent_names=view.agent_names,
-                agent_name=view.agent_name,
-                effort=view.reasoning_effort,
-                web_search_enabled=view.web_search_enabled,
-                suggestions_open=self._suggestions_open,
-            )
-            transcript = entry.transcript
-        return DesktopState(
-            shell=shell,
-            workspace=workspace_state,
-            conversation=conversation,
-            composer=composer,
-            settings=settings_state,
-            transcript=transcript,
-            desktop=self.desktop_config,
-            core=self.core_config,
-            composer_seed=self.state.composer_seed,
-        )
+                self._registry.entries.pop(session_id, None)
+                await self.sessions.close_quietly(entry.session)
+
+        self.dialogs.attach_file_picker()
+        self.workspace.sync_workspace()
+        self.sessions.sync_active_chat()
+        self.settings.sync_all()
 
     def after_bind(self) -> None:
         """First-render follow-up: focus composer and auto-install Windows MXC."""
         sb = self.engine.status().sandbox
-        if not sb.enabled and sb.installable and not self._sandbox_installing:
-            self.page.run_task(self.install_sandbox)
-        if self.configured and self._active_id in self._entries:
-            self.page.run_task(self._focus_composer)
-
-    def _push_live_progress(self, **changes: object) -> None:
-        """Publish chat activity/usage only while the chat page is visible."""
-        if self._page == Page.CHAT:
-            self.update_conversation(**changes)
-
-    def _refresh(self) -> None:
-        if self.engine.status().state == contracts.EngineState.TERMINATED:
-            return
-        self._publish_state(self._snapshot())
-
-    async def mount(self) -> None:
-        """Configure the page; bind and start loaded sessions, or open one."""
-        self._configure_page()
-        # Page-level key events drive the autocomplete highlight (Arrow Up/Down).
-        self.page.on_keyboard_event = self._on_keyboard
-        # Deliver window props with an imperative-mode page patch, exactly
-        # like the old page.add() flow did. Once page.render() switches the
-        # session into components mode, window patches no longer reach the
-        # client, so this must happen before render.
-        self.page.update()
-        await self._center_window()
-
-        self._startup_warnings.extend(await self.engine.start(include_sandbox_warning=False))
-
-        for session_id, entry in list(self._entries.items()):
-            try:
-                await self._start_session(entry)
-            except Exception as exc:  # noqa: BLE001 - keep other sessions usable
-                self._startup_warnings.append(
-                    f"Could not restore session {session_id}: {type(exc).__name__}: {exc}"
-                )
-                self._entries.pop(session_id, None)
-                await self._close_quietly(entry.session)
-
-        # Stay project-less on every launch: restored conversations remain in
-        # the sidebar, and no default project or draft session is created until
-        # the user picks one.
-        self._picker = ft.FilePicker()
-        self.page.services.append(self._picker)
-        self._refresh()
+        if not sb.enabled and sb.installable and not self.stores.settings.sandbox_installing:
+            self._runtime.run_task(self.settings.install_sandbox)
+        if self.configured and self._runtime.active_entry() is not None:
+            self._runtime.run_task(self.composer.focus_composer)
 
     def _configure_page(self) -> None:
         self.page.title = "OnHarness"
@@ -439,7 +288,6 @@ class DesktopController(
         self.page.spacing = 0
         configure_window(self.page, self.desktop_config)
         self.page.window.on_event = self._on_window_event
-        # Arm close interception only now that the handler owns shutdown.
         self.page.window.prevent_close = True
 
     async def _center_window(self) -> None:
@@ -454,64 +302,82 @@ class DesktopController(
             pass
 
     def _apply_theme_properties(self) -> None:
-        palette = self._palette()
+        palette = self._runtime.palette()
         self.page.theme_mode = ft.ThemeMode.LIGHT
         self.page.theme = build_flet_theme(palette)
         self.page.bgcolor = palette.sidebar
         if self.page.window is not None:
             self.page.window.bgcolor = palette.sidebar
 
-    def open_settings(self, *, panel: str = "") -> None:
+    def open_settings(self, *, panel: SettingsPanel | str = "") -> None:
         if self._closing:
             return
-        self._page = Page.SETTINGS
-        if self._suggestions is not None:
-            self._suggestions = None
-            self._render_dropdown()
-        self._settings_panel = panel
-        self._invalidate_memory_cache()
-        self._refresh()
+        self.composer.clear_suggestions()
+        self.stores.shell.update(page=Page.SETTINGS, settings_panel=panel)
+        self.stores.conversation.update(checklist_expanded=False, tasks_expanded=False)
+        self.settings.sync_all(force_memories=True)
 
     def close_page(self) -> None:
-        if self._page == Page.CHAT:
+        if self.stores.shell.page == Page.CHAT:
             return
-        self._page = Page.CHAT
-        self._settings_panel = ""
-        self._refresh()
-        if not self.configured or self._active_id not in self._entries:
+        self.stores.shell.update(page=Page.CHAT, settings_panel="")
+        self.workspace.sync_workspace()
+        self.sessions.sync_active_chat()
+        self.settings.sync_essential()
+        if not self.configured or self._runtime.active_entry() is None:
             return
-        self.page.run_task(self._focus_composer)
+        self._runtime.run_task(self.composer.focus_composer)
 
     def toggle_sidebar(self) -> None:
-        """Collapse or expand the navigation sidebar."""
+        """Collapse or expand the navigation sidebar and persist the preference."""
         if self._closing:
             return
-        self._sidebar_open = not self._sidebar_open
-        self.update_shell(sidebar_open=self._sidebar_open)
-        if self._suggestions is not None and self._suggestions.items:
-            self._render_dropdown()
+        next_open = not self.stores.shell.sidebar_open
+        self.stores.shell.update(sidebar_open=next_open)
+        self.settings.save_sidebar_open(next_open)
+
+    def _schedule_window_size_save(self) -> None:
+        if self._closing or not self._runtime.persist or self.stores.shell.window_fullscreen:
+            return
+        raw_w = getattr(self.page.window, "width", None) or getattr(self.page, "width", None)
+        raw_h = getattr(self.page.window, "height", None) or getattr(self.page, "height", None)
+        if not isinstance(raw_w, (int, float)) or not isinstance(raw_h, (int, float)):
+            return
+        width, height = int(raw_w), int(raw_h)
+        if width < MIN_WINDOW_SIZE or height < MIN_WINDOW_SIZE:
+            return
+        if self._resize_save_task is not None and hasattr(self._resize_save_task, "done"):
+            if not self._resize_save_task.done():
+                self._resize_save_task.cancel()
+
+        async def _debounced_save() -> None:
+            await asyncio.sleep(_RESIZE_DEBOUNCE_SECONDS)
+            if not self._closing and not self.stores.shell.window_fullscreen:
+                self.settings.save_window_size(width, height)
+
+        self._resize_save_task = self._runtime.run_task(_debounced_save)
 
     def _begin_shutdown(self) -> None:
-        """Enter CLOSING once and schedule the single shutdown task."""
         if not self._lifetime.begin_closing():
             return
+        self.dialogs.notify_active_change()
         self.page.run_task(self._shutdown)
 
     def quit(self) -> None:
         self._begin_shutdown()
 
     async def shutdown(self) -> None:
-        """Close sessions, save stable state, release the engine, and destroy the window."""
         await self._shutdown()
 
     def _on_window_event(self, event: ft.WindowEvent) -> None:
         if event.type == ft.WindowEventType.ENTER_FULL_SCREEN:
-            self._fullscreen = True
-            self.update_shell(window_fullscreen=True)
+            self.stores.shell.update(window_fullscreen=True)
             return
         if event.type == ft.WindowEventType.LEAVE_FULL_SCREEN:
-            self._fullscreen = False
-            self.update_shell(window_fullscreen=False)
+            self.stores.shell.update(window_fullscreen=False)
+            return
+        if event.type == ft.WindowEventType.RESIZED:
+            self._schedule_window_size_save()
             return
         if event.type != ft.WindowEventType.CLOSE:
             return
@@ -520,17 +386,23 @@ class DesktopController(
     async def _shutdown(self) -> None:
         if not self._lifetime.begin_shutdown():
             return
-        self._activity_ticker.stop()
+        self._lifetime.begin_closing()
+        self.sessions.stop_ticker()
+        if self._unsubscribe_engine is not None:
+            try:
+                self._unsubscribe_engine()
+            except Exception:  # noqa: BLE001 - best-effort unsubscribe
+                pass
+            self._unsubscribe_engine = None
+        self.dialogs.notify_active_change()
+        self._runtime.tasks.cancel_all()
+        self.sessions.close_all_streams()
         try:
-            for entry in list(self._entries.values()):
-                await self._cancel_task(entry)
-            # Every turn's finally already saved its entry; save once more so
-            # a cancellation that raced the save still leaves stable state.
-            for entry in list(self._entries.values()):
-                self._save_entry(entry)
+            for entry in list(self._registry.entries.values()):
+                await self.sessions.cancel_task(entry)
+            for entry in list(self._registry.entries.values()):
+                self.sessions.save_entry(entry)
         finally:
-            # Always release engine sessions, provider clients, and MCP
-            # transports even if cancellation/save failed.
             try:
                 await self.engine.shutdown()
             except BaseException:  # noqa: BLE001 - best-effort cleanup
@@ -539,3 +411,356 @@ class DesktopController(
                 await self.page.window.destroy()
             except BaseException:  # noqa: BLE001 - the client may be gone
                 pass
+
+    # ── Public feature facade (delegates to composed controllers) ─────────
+
+    async def new_chat(self, workspace: str | Path | None = None) -> None:
+        await self.workspace.new_chat(workspace)
+
+    def switch_session(self, session_id: str) -> None:
+        self.workspace.switch_session(session_id)
+
+    def open_project_folder(self, path: str | Path) -> None:
+        self.workspace.open_project_folder(path)
+
+    async def remove_project(self, path: str | Path) -> None:
+        await self.workspace.remove_project(path)
+
+    def delete_active_session(self) -> None:
+        self.workspace.delete_active_session()
+
+    def request_close_session(self, session_id: str) -> None:
+        self.workspace.request_close_session(session_id)
+
+    def submit_current(self) -> None:
+        self.composer.submit_current()
+
+    async def send_current(self) -> None:
+        await self.composer.send_current()
+
+    def fill_composer(self, prompt: str) -> None:
+        self.composer.fill_composer(prompt)
+
+    def on_composer_change(self, text: str) -> None:
+        self.composer.on_composer_change(text)
+
+    def pick_suggestion(self, value: str) -> None:
+        self.composer.pick_suggestion(value)
+
+    async def compact_current(self) -> None:
+        await self.sessions.compact_current()
+
+    def set_agent(self, name: str) -> None:
+        self.sessions.set_agent(name)
+
+    def set_reasoning_effort(self, effort: str) -> None:
+        self.sessions.set_reasoning_effort(effort)
+
+    def set_web_search(self, enabled: bool) -> None:
+        self.sessions.set_web_search(enabled)
+
+    def set_session_connection(
+        self,
+        name: str,
+        *,
+        model: str | None = None,
+        context_window: int | None = None,
+    ) -> None:
+        self.sessions.set_session_connection(name, model=model, context_window=context_window)
+
+    def cancel_current(self) -> None:
+        self.sessions.cancel_current()
+
+    def toggle_checklist(self) -> None:
+        self.sessions.toggle_checklist()
+
+    def close_checklist(self) -> None:
+        self.sessions.close_checklist()
+
+    def toggle_tasks(self) -> None:
+        self.sessions.toggle_tasks()
+
+    def close_tasks(self) -> None:
+        self.sessions.close_tasks()
+
+    def request_open_link(self, url: str) -> None:
+        self.dialogs.request_open_link(url)
+
+    def request_remove_project(self, path: str | Path) -> None:
+        self.dialogs.request_remove_project(path)
+
+    async def pick_workspace(self) -> None:
+        await self.dialogs.pick_workspace()
+
+    async def create_workspace(self, parent: str | Path, name: str) -> Path:
+        return await self.dialogs.create_workspace(parent, name)
+
+    def open_new_project_dialog(self) -> None:
+        self.dialogs.open_new_project_dialog()
+
+    def open_model_picker(self) -> None:
+        self.dialogs.open_model_picker()
+
+    def open_default_model_picker(self, connection_name: str) -> None:
+        self.dialogs.open_default_model_picker(connection_name)
+
+    async def confirm_tool(
+        self,
+        entry: SessionEntry,
+        name: str,
+        args: dict[str, object],
+    ) -> str:
+        return await self.dialogs.confirm_tool(entry, name, args)
+
+    async def ask_user(
+        self,
+        entry: SessionEntry,
+        request: contracts.AskUserRequest,
+    ) -> contracts.AskUserResponse:
+        return await self.dialogs.ask_user(entry, request)
+
+    def save_appearance(self, desktop: DesktopConfig) -> None:
+        self.settings.save_appearance(desktop)
+
+    def save_chat_options(self, desktop: DesktopConfig) -> None:
+        self.settings.save_chat_options(desktop)
+
+    def save_context(self, changes: Mapping[str, object]) -> None:
+        self.settings.save_context(changes)
+
+    def save_memory(
+        self,
+        memory: contracts.MemoryInput | contracts.MemoryUpdateInput | Mapping[str, object],
+        memory_id: str | None = None,
+    ) -> tuple[str, bool]:
+        return self.settings.save_memory(memory, memory_id=memory_id)
+
+    def delete_memory(self, memory_id: str) -> tuple[str, bool]:
+        return self.settings.delete_memory(memory_id)
+
+    def refresh_memories(self) -> tuple[str, bool]:
+        return self.settings.refresh_memories()
+
+    def save_connection(
+        self,
+        connection: contracts.ConnectionInput | Mapping[str, object],
+        existing_name: str | None = None,
+        set_default: bool = False,
+    ) -> tuple[str, bool]:
+        return self.settings.save_connection(
+            connection,
+            existing_name=existing_name,
+            set_default=set_default,
+        )
+
+    async def list_connection_models(
+        self,
+        connection_name: str,
+        force: bool = False,
+    ) -> tuple[contracts.ModelOptionOutput, ...]:
+        return await self.settings.list_connection_models(connection_name, force=force)
+
+    def delete_connection(self, connection_name: str) -> tuple[str, bool]:
+        return self.settings.delete_connection(connection_name)
+
+    def set_default_connection(self, connection_name: str) -> tuple[str, bool]:
+        return self.settings.set_default_connection(connection_name)
+
+    def open_config_folder(self) -> None:
+        self.settings.open_config_folder()
+
+    def open_skills_folder(self) -> None:
+        self.settings.open_skills_folder()
+
+    def refresh_skills(self) -> tuple[str, bool]:
+        return self.settings.refresh_skills()
+
+    async def save_mcp_server(
+        self,
+        server: contracts.McpServerInput | Mapping[str, object],
+        existing_name: str | None = None,
+    ) -> tuple[str, bool]:
+        return await self.settings.save_mcp_server(server, existing_name=existing_name)
+
+    async def set_mcp_server_enabled(self, server_name: str, enabled: bool) -> tuple[str, bool]:
+        return await self.settings.set_mcp_server_enabled(server_name, enabled)
+
+    async def delete_mcp_server(self, server_name: str) -> tuple[str, bool]:
+        return await self.settings.delete_mcp_server(server_name)
+
+    async def reload_mcp(self) -> tuple[str, bool]:
+        return await self.settings.reload_mcp()
+
+    def save_permissions(
+        self,
+        shell_rules: contracts.ShellRules | Mapping[str, Sequence[str]],
+    ) -> tuple[str, bool]:
+        return self.settings.save_permissions(shell_rules)
+
+    def reset_permissions(self) -> tuple[str, bool]:
+        return self.settings.reset_permissions()
+
+    def reload_permissions(self) -> tuple[str, bool]:
+        return self.settings.reload_permissions()
+
+    def preview_shell_permission(
+        self,
+        shell_command: str,
+        shell_rules: Mapping[str, Sequence[str]] | None = None,
+    ) -> contracts.ShellPermissionPreviewOutput:
+        return self.settings.preview_shell_permission(shell_command, shell_rules=shell_rules)
+
+    def validate_shell_permission_rule(
+        self, action: str, pattern: str
+    ) -> contracts.RuleValidationOutput:
+        return self.settings.validate_shell_permission_rule(action, pattern)
+
+    async def install_sandbox(
+        self,
+        on_progress: Callable[[str], None] | None = None,
+    ) -> tuple[str, bool]:
+        return await self.settings.install_sandbox(on_progress=on_progress)
+
+    # ── Internal/test compatibility bridges ───────────────────────────────
+
+    @property
+    def _closing(self) -> bool:
+        return self._lifetime.closing
+
+    @_closing.setter
+    def _closing(self, value: bool) -> None:
+        self._lifetime.set_closing(value)
+
+    @property
+    def _persist(self) -> bool:
+        return self._runtime.persist
+
+    @property
+    def _startup_warnings(self) -> list[str]:
+        return self._runtime.startup_warnings
+
+    @property
+    def _entries(self) -> dict[str, SessionEntry]:
+        return self._registry.entries
+
+    @property
+    def _active_id(self) -> str:
+        return self._runtime.active_id
+
+    @_active_id.setter
+    def _active_id(self, value: str) -> None:
+        self._runtime.set_active_id(value)
+
+    @property
+    def _page(self) -> Page:
+        return self.stores.shell.page
+
+    @_page.setter
+    def _page(self, value: Page) -> None:
+        self.stores.shell.update(page=value)
+
+    @property
+    def _settings_panel(self) -> SettingsPanel | str:
+        return self.stores.shell.settings_panel
+
+    @_settings_panel.setter
+    def _settings_panel(self, value: SettingsPanel | str) -> None:
+        self.stores.shell.update(settings_panel=value)
+
+    @property
+    def _picker(self) -> ft.FilePicker | None:
+        return self.dialogs.picker
+
+    @_picker.setter
+    def _picker(self, value: ft.FilePicker | None) -> None:
+        self.dialogs.picker = value
+
+    @property
+    def _suggestions(self) -> Suggestions | None:
+        return self.stores.autocomplete.suggestions
+
+    @property
+    def _composer_text(self) -> str:
+        return self.stores.autocomplete.composer_text
+
+    @property
+    def _sandbox_installing(self) -> bool:
+        return self.stores.settings.sandbox_installing
+
+    @property
+    def _sandbox_install_message(self) -> str:
+        return self.stores.settings.sandbox_install_message
+
+    @property
+    def _memory_cache_dirty(self) -> bool:
+        return self.settings._memory_cache_dirty  # noqa: SLF001
+
+    def _refresh(self) -> None:
+        if self.engine.status().state == contracts.EngineState.TERMINATED:
+            return
+        self.workspace.sync_workspace()
+        self.sessions.sync_active_chat()
+        self.settings.sync_for_current_page()
+
+    def _snapshot(self) -> DesktopState:
+        if self.engine.status().state != contracts.EngineState.TERMINATED:
+            self.workspace.sync_workspace()
+            self.sessions.sync_active_chat()
+            self.settings.sync_all()
+        return self.stores.snapshot()
+
+    def _cancel_current(self) -> None:
+        self.sessions.cancel_current()
+
+    def _save_entry(self, entry: SessionEntry) -> None:
+        self.sessions.save_entry(entry)
+
+    def _activity_snapshot(self, entry: SessionEntry) -> ActivitySnapshot:
+        return self.sessions.activity_snapshot(entry)
+
+    def _on_event(self, entry: SessionEntry, event: events.SessionEvent) -> None:
+        self.sessions.on_event(entry, event)
+
+    def _on_keyboard(self, event: KeyboardEvent) -> None:
+        self.composer.on_keyboard(event)
+
+    def _compute_suggestions(self, text: str) -> Suggestions | None:
+        return self.composer.compute_suggestions(text)
+
+    async def _handle_local_command(self, entry: SessionEntry, text: str) -> bool:
+        return await self.composer.handle_local_command(entry, text)
+
+    async def _open_session(self, workspace: Path) -> bool:
+        return await self.workspace.open_session(workspace)
+
+    async def _close_session(self, session_id: str) -> None:
+        await self.workspace.close_session(session_id)
+
+    async def _remove_session_entry(self, session_id: str, entry: SessionEntry) -> None:
+        await self.workspace.remove_session_entry(session_id, entry)
+
+    async def _discard_drafts(self, *, keep: str = "") -> None:
+        await self.workspace.discard_drafts(keep=keep)
+
+    async def _activate_workspace(self, workspace: Path) -> None:
+        await self.workspace.activate_workspace(workspace)
+
+    async def _confirm_workspace_access(self, workspace: Path) -> bool:
+        return await self.dialogs.confirm_workspace_access(workspace)
+
+    def _modal_dialog_open(self) -> bool:
+        return self.dialogs.modal_dialog_open()
+
+    def _memories_snapshot(
+        self,
+        active_ws_key: str,
+        projects: Sequence[ProjectItem],
+    ) -> tuple[tuple[MemoryRow, ...], tuple[str, ...]]:
+        return self.settings.memories_snapshot(active_ws_key, projects)
+
+    async def _run_mcp_action(
+        self,
+        action: Callable[[], Awaitable[tuple[str, ...]]],
+        success_text: str,
+    ) -> tuple[str, bool]:
+        return await self.settings.run_mcp_action(action, success_text)
